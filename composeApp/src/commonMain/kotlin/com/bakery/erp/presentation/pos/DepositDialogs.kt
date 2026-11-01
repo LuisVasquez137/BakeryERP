@@ -75,6 +75,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.CustomerDeposit
+import com.bakery.erp.model.deliverableItems
 import com.bakery.erp.model.SalePaymentMethod
 import com.bakery.erp.model.matches
 import com.bakery.erp.model.depositDescription
@@ -643,7 +644,9 @@ fun DepositsListDialog(
     onDismiss: () -> Unit,
     onReprint: (CustomerDeposit) -> Unit,
     onRefund: (CustomerDeposit, String) -> Unit,
-    branchId: String = ""
+    branchId: String = "",
+    /** "Entregar": llena el carrito con el encargo y cobra con el anticipo aplicado. */
+    onDeliver: ((CustomerDeposit) -> Unit)? = null
 ) {
     var query by remember { mutableStateOf("") }
     var refunding by remember { mutableStateOf<CustomerDeposit?>(null) }
@@ -670,6 +673,11 @@ fun DepositsListDialog(
                             DepositRow(d, Modifier)
                             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                 TextButton(onClick = { onReprint(d) }, enabled = !isBusy) { Text("Reimprimir") }
+                                if (onDeliver != null && d.deliverableItems().isNotEmpty()) {
+                                    TextButton(onClick = { onDeliver(d) }, enabled = !isBusy) {
+                                        Text("Entregar", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                                 TextButton(onClick = { refunding = d }, enabled = !isBusy) {
                                     Text("Devolver", color = MaterialTheme.colorScheme.error)
                                 }

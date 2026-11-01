@@ -75,6 +75,8 @@ object SaleLinePriceSource {
     const val PACKAGING          = "PACKAGING"
     /** Recargo por pago con tarjeta, calculado con [CardPaymentRules]. */
     const val CARD_SURCHARGE     = "CARD_SURCHARGE"
+    /** Entrega de un anticipo ("Entregar"): el precio que se le dijo al cliente al dejarlo. */
+    const val DEPOSIT_AGREED     = "DEPOSIT_AGREED"
 }
 
 /** Clave con la que una línea de grupo entra al desglose por producto de los reportes. */

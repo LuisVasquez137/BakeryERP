@@ -35,7 +35,11 @@ data class PickupReminder(
     val balanceDue: Double? = null,
     val isHomeDelivery: Boolean = false,
     /** Dónde dejó el anticipo, si no es esta sucursal. */
-    val leftAtBranchName: String = ""
+    val leftAtBranchName: String = "",
+    /** Anticipo del que sale; vacío = pedido sin anticipo. */
+    val depositId: String = "",
+    /** El anticipo trae productos del catálogo: se puede "Entregar" (llena el carrito). */
+    val canDeliver: Boolean = false
 )
 
 enum class PickupUrgency {
@@ -127,7 +131,9 @@ fun buildPickupReminders(
             hasTime = d.deliveryAt > 0L,
             depositFolio = d.folio,
             depositRemaining = d.remaining,
-            leftAtBranchName = if (d.picksUpElsewhere) d.branchName else ""
+            leftAtBranchName = if (d.picksUpElsewhere) d.branchName else "",
+            depositId = d.id,
+            canDeliver = d.deliverableItems().isNotEmpty()
         )
     }
     val withDeposit = open.map { it.customerOrderId }.filter { it.isNotBlank() }.toSet()

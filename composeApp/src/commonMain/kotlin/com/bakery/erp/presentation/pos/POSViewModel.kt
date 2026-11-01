@@ -37,6 +37,7 @@ import com.bakery.erp.model.ReceiptLine
 import com.bakery.erp.model.Sale
 import com.bakery.erp.model.SaleLine
 import com.bakery.erp.model.SaleLinePriceSource
+import com.bakery.erp.model.deliverableItems
 import com.bakery.erp.model.SalePaymentMethod
 import com.bakery.erp.model.minimumProblem
 import com.bakery.erp.model.surchargeFor
@@ -195,6 +196,11 @@ data class POSUiState(
     val depositSavedAt: Long = 0L,
     /** Sucursales que venden: dónde puede recoger el cliente su encargo. */
     val pickupBranches: List<Branch> = emptyList(),
+    /**
+     * Anticipo que se está entregando ("Entregar"): el carrito trae su encargo y el cobro abre
+     * con este anticipo ya aplicado. Se suelta al cobrar o al vaciar el carrito.
+     */
+    val deliveringDeposit: com.bakery.erp.model.CustomerDeposit? = null,
     /** Cuándo terminó de imprimirse el último ticket: el acuse muestra "Ticket impreso". */
     val printedAt: Long = 0L,
     /**
@@ -844,10 +850,13 @@ class POSViewModel(
     }
 
     fun removeLine(key: String) {
-        _uiState.update { it.copy(cart = it.cart.filter { l -> l.key != key }) }
+        _uiState.update { s ->
+            val cart = s.cart.filter { l -> l.key != key }
+            s.copy(cart = cart, deliveringDeposit = s.deliveringDeposit.takeIf { cart.isNotEmpty() })
+        }
     }
 
-    fun clearCart() { _uiState.update { it.copy(cart = emptyList()) } }
+    fun clearCart() { _uiState.update { it.copy(cart = emptyList(), deliveringDeposit = null) } }
 
     /** Subtotal y total — sin descuento ni impuestos en MVP. */
     fun cartTotal(): Double = _uiState.value.cart.sumOf { it.subtotal }
@@ -883,6 +892,10 @@ class POSViewModel(
         split: Map<String, Double> = emptyMap()
     ) {
         val state = _uiState.value
+        // Doble toque: el segundo llega antes de que el diálogo se cierre y, con el carrito
+        // todavía lleno, registraba la misma venta dos veces (visto en Bombero, Almolonga y
+        // Democracia: dos ventas iguales a 2 ms). Mientras un cobro está en curso no entra otro.
+        if (state.isCheckingOut) return
         val session = state.session ?: run {
             _uiState.update { it.copy(error = "Sesión inválida") }; return
         }
@@ -1047,8 +1060,10 @@ class POSViewModel(
             billValues = cashBills.keys.map { it.toDouble() },
             billCounts = cashBills.values.map { it.toDouble() }
         )
+        // Se marca ANTES de lanzar la corrutina: el segundo toque corre en el mismo hilo
+        // justo después, y dentro del launch todavía no lo vería.
+        _uiState.update { it.copy(isLoading = true, isCheckingOut = true, error = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, isCheckingOut = true, error = null) }
             // Lo del anticipo que ya quedó escrito en alguna venta. Si el cobro se corta a medias,
             // se libera solo el resto: lo que pagó una cuenta ya recibida es real.
             var depositUsed = 0.0
@@ -1309,6 +1324,7 @@ class POSViewModel(
                         isLoading = false,
                         isCheckingOut = false,
                         cart = emptyList(),
+                        deliveringDeposit = null,
                         // La siguiente venta es de mostrador: quedarse en modo revendedor le
                         // cobraría barato al cliente que sigue en la fila.
                         resellerSale = null,
@@ -1340,6 +1356,80 @@ class POSViewModel(
     }
 
     // ── Anticipos de clientes ─────────────────────────────────────────────────
+
+    /**
+     * "Entregar" un anticipo: el carrito se llena con lo que encargó, al precio que se le dijo, y
+     * el cobro abre con el anticipo ya aplicado. La cajera ajusta si se lleva más o menos, cobra
+     * el saldo (si queda) y el pan sale del inventario. Antes había que volver a marcarlo a mano
+     * y, "como ya está pagado", se entregaba sin pasar por la caja: no bajaba el inventario y el
+     * anticipo quedaba abierto. También evita aplicar el anticipo a la compra de otro cliente.
+     *
+     * Se lee el anticipo de nuevo: si otra caja ya lo entregó, se dice en vez de cobrarlo dos veces.
+     */
+    fun deliverDeposit(companyId: String, depositId: String) {
+        val start = _uiState.value
+        val problem = when {
+            !ConnectionStatus.isOnline.value -> offlineMessage("entregar anticipos")
+            start.resellerSale != null -> "Termina la venta al revendedor antes de entregar un encargo."
+            start.cart.isNotEmpty() -> "Hay otra cuenta en el carrito. Cóbrala o ponla en espera antes de entregar el encargo."
+            else -> null
+        }
+        if (problem != null) { _uiState.update { it.copy(error = problem) }; return }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDepositBusy = true, error = null) }
+            val open = runCatching { depositRepository.getOpen(companyId) }.getOrElse { e ->
+                _uiState.update { it.copy(isDepositBusy = false, error = "No se pudo leer el anticipo: ${e.message}") }
+                return@launch
+            }
+            val deposit = open.firstOrNull { it.id == depositId && it.isOpen }
+            val s = _uiState.value
+            val error = when {
+                deposit == null -> "Ese anticipo ya se entregó o se devolvió."
+                s.cart.isNotEmpty() -> "Hay otra cuenta en el carrito. Cóbrala o ponla en espera antes de entregar el encargo."
+                deposit.deliverableItems().isEmpty() ->
+                    "${deposit.folio} no trae productos del catálogo: marca lo que se lleva y aplica el anticipo al cobrar."
+                else -> null
+            }
+            if (error != null || deposit == null) {
+                _uiState.update { it.copy(isDepositBusy = false, openDeposits = open, error = error) }
+                return@launch
+            }
+            val missing = mutableListOf<String>()
+            val now = Clock.System.now().toEpochMilliseconds()
+            val lines = deposit.deliverableItems().mapNotNull { item ->
+                val product = s.productsById[item.productId] ?: run { missing += item.productName; return@mapNotNull null }
+                val agreed = item.unitPrice.takeIf { it > 0.004 }
+                val current = if (agreed == null) resolveProductPrice(product) else null
+                CartLine(
+                    key = "prod_${product.id}_$now",
+                    productId = product.id,
+                    productName = product.name,
+                    quantity = item.quantity,
+                    unitPrice = agreed ?: current!!.first,
+                    priceListId = retailPriceListId,
+                    priceSource = if (agreed != null) SaleLinePriceSource.DEPOSIT_AGREED else current!!.second
+                )
+            }
+            if (lines.isEmpty()) {
+                _uiState.update {
+                    it.copy(isDepositBusy = false, openDeposits = open,
+                        error = "Los productos de ${deposit.folio} ya no están en el catálogo de la caja: márcalos a mano.")
+                }
+                return@launch
+            }
+            declinedPortionPrompts.clear()
+            _uiState.update {
+                it.copy(
+                    isDepositBusy = false,
+                    openDeposits = open,
+                    cart = lines,
+                    deliveringDeposit = deposit,
+                    notice = "Encargo ${deposit.folio} de ${deposit.customerName} en el carrito: cobra para entregarlo." +
+                        (if (missing.isEmpty()) "" else " Márcalos a mano: ${missing.joinToString()}.")
+                )
+            }
+        }
+    }
 
     /** Anticipos con saldo de todas las sucursales: el cliente recoge donde quiera. */
     fun loadOpenDeposits(companyId: String) {

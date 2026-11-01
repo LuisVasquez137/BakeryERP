@@ -192,6 +192,10 @@ fun POSScreen(
     LaunchedEffect(paymentOpen, depositsListOpen) {
         if (paymentOpen || depositsListOpen) viewModel.loadOpenDeposits(companyId)
     }
+    // "Entregar": el cobro abre con el anticipo del encargo ya aplicado (el diálogo lo marca igual).
+    LaunchedEffect(paymentOpen) {
+        if (paymentOpen) paymentDeposit = state.deliveringDeposit
+    }
     // Pedidos con saldo, para ligarles el anticipo (pasteles, encargos especiales).
     LaunchedEffect(depositReceiveOpen) {
         if (depositReceiveOpen) {
@@ -955,6 +959,7 @@ fun POSScreen(
             deposits = state.openDeposits,
             depositBranchId = state.session?.branchId.orEmpty(),
             onDepositChange = { paymentDeposit = it },
+            initialDeposit = state.deliveringDeposit,
             cardRules = state.cardRules,
             invoiceOptions = if (viewModel.canInvoice()) {
                 val billable = viewModel.invoiceableRestaurantIds()
@@ -1015,7 +1020,8 @@ fun POSScreen(
             PosRemindersListDialog(
                 pickups = r.pickups, transfers = r.incomingTransfers, nowMillis = r.nowMillis, user = user,
                 onOpenTransfer = { t -> remindersListOpen = false; onOpenTransfer(t.id) },
-                onDismiss = { remindersListOpen = false }
+                onDismiss = { remindersListOpen = false },
+                onDeliver = { p -> remindersListOpen = false; viewModel.deliverDeposit(companyId, p.depositId) }
             )
         }
         // No encima del cobro ni de la venta exitosa: espera a que la pantalla quede libre.
@@ -1024,14 +1030,16 @@ fun POSScreen(
             PosReminderAlert(
                 dialog = dialog, nowMillis = r.nowMillis, user = user,
                 onOpenTransfer = { t -> remindersViewModel?.dismissDialog(); onOpenTransfer(t.id) },
-                onDismiss = { remindersViewModel?.dismissDialog() }
+                onDismiss = { remindersViewModel?.dismissDialog() },
+                onDeliver = { p -> remindersViewModel?.dismissDialog(); viewModel.deliverDeposit(companyId, p.depositId) }
             )
         }
         if (overdueOnClose.isNotEmpty()) {
             OverduePickupsCloseDialog(
                 overdue = overdueOnClose, nowMillis = r.nowMillis,
                 onCloseAnyway = { overdueOnClose = emptyList(); goToClose(sessionId, overdueChecked = true) },
-                onDismiss = { overdueOnClose = emptyList() }
+                onDismiss = { overdueOnClose = emptyList() },
+                onDeliver = { p -> overdueOnClose = emptyList(); viewModel.deliverDeposit(companyId, p.depositId) }
             )
         }
     }
@@ -1186,7 +1194,8 @@ fun POSScreen(
             onDismiss = { depositsListOpen = false },
             onReprint = { viewModel.reprintDeposit(it) },
             onRefund = { d, reason -> user?.let { viewModel.refundDeposit(companyId, it, d, reason) } },
-            branchId = state.session?.branchId.orEmpty()
+            branchId = state.session?.branchId.orEmpty(),
+            onDeliver = { d -> depositsListOpen = false; viewModel.deliverDeposit(companyId, d.id) }
         )
     }
 

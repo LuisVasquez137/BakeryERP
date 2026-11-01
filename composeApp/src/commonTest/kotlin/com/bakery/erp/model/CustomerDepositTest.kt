@@ -113,4 +113,20 @@ class CustomerDepositTest {
         )
         assertTrue(paymentBreakdownWithDeposit(150.0, 0.0, SalePaymentMethod.CASH).isEmpty())
     }
+
+    @Test
+    fun entregarSumaElMismoProductoYOmiteLoQueNoEsDelCatalogo() {
+        val d = CustomerDeposit(items = listOf(
+            CustomerDepositItem("pirujo", "Pirujo", 100.0, 0.5),
+            CustomerDepositItem("bollo", "Bollo", 20.0, 0.75),
+            CustomerDepositItem("pirujo", "Pirujo", 100.0, 0.5),
+            CustomerDepositItem("", "Algo en texto", 1.0, 5.0),
+            CustomerDepositItem("pastel", "Pastel", 0.0, 100.0)
+        ))
+        assertEquals(
+            listOf(CustomerDepositItem("pirujo", "Pirujo", 200.0, 0.5), CustomerDepositItem("bollo", "Bollo", 20.0, 0.75)),
+            d.deliverableItems()
+        )
+        assertTrue(CustomerDeposit(description = "Almuerzo para 10", isRestaurant = true).deliverableItems().isEmpty())
+    }
 }

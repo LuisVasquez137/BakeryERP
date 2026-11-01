@@ -100,7 +100,9 @@ internal fun PosRemindersListDialog(
     nowMillis: Long,
     user: User?,
     onOpenTransfer: (StockTransfer) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** "Entregar" un anticipo: llena el carrito con su encargo. Null = sin botón. */
+    onDeliver: ((PickupReminder) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -113,7 +115,7 @@ internal fun PosRemindersListDialog(
                 }
                 if (pickups.isNotEmpty()) {
                     item { SectionTitle("Encargos por entregar") }
-                    items(pickups, key = { it.key }) { p -> PickupReminderCard(p, nowMillis) }
+                    items(pickups, key = { it.key }) { p -> PickupReminderCard(p, nowMillis, onDeliver) }
                 }
                 if (pickups.isEmpty() && transfers.isEmpty()) {
                     item { Text("No hay nada pendiente.", color = BrandColors.MutedSlate) }
@@ -131,7 +133,9 @@ internal fun PosReminderAlert(
     nowMillis: Long,
     user: User?,
     onOpenTransfer: (StockTransfer) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** "Entregar" un anticipo: llena el carrito con su encargo. Null = sin botón. */
+    onDeliver: ((PickupReminder) -> Unit)? = null
 ) {
     val (title, pickups, transfers) = when (dialog) {
         is PosReminderDialog.Opening -> Triple("Para hoy en esta sucursal", dialog.pickups, dialog.transfers)
@@ -158,7 +162,7 @@ internal fun PosReminderAlert(
                 if (dialog is PosReminderDialog.Opening && transfers.isNotEmpty()) item { SectionTitle("Traslados por recibir") }
                 items(transfers, key = { "t" + it.id }) { t -> TransferReminderCard(t, user, onOpenTransfer) }
                 if (dialog is PosReminderDialog.Opening && pickups.isNotEmpty()) item { SectionTitle("Encargos de hoy") }
-                items(pickups, key = { it.key }) { p -> PickupReminderCard(p, nowMillis) }
+                items(pickups, key = { it.key }) { p -> PickupReminderCard(p, nowMillis, onDeliver) }
             }
         },
         confirmButton = {
@@ -175,7 +179,8 @@ internal fun OverduePickupsCloseDialog(
     overdue: List<PickupReminder>,
     nowMillis: Long,
     onCloseAnyway: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDeliver: ((PickupReminder) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -185,11 +190,11 @@ internal fun OverduePickupsCloseDialog(
                 item {
                     Text(
                         "Ya pasó la hora de estos encargos y nadie los ha entregado. Si el cliente ya se los llevó, " +
-                            "aplica el anticipo o marca el pedido como entregado.",
+                            "tócale Entregar y cóbralo para que salga del inventario, o marca el pedido como entregado.",
                         style = MaterialTheme.typography.bodyMedium, color = BrandColors.TextSlate
                     )
                 }
-                items(overdue, key = { it.key }) { p -> PickupReminderCard(p, nowMillis) }
+                items(overdue, key = { it.key }) { p -> PickupReminderCard(p, nowMillis, onDeliver) }
             }
         },
         confirmButton = { Button(onClick = onCloseAnyway) { Text("Cerrar caja de todos modos") } },
@@ -232,9 +237,10 @@ private fun TransferReminderCard(t: StockTransfer, user: User?, onOpen: (StockTr
 }
 
 @Composable
-private fun PickupReminderCard(p: PickupReminder, nowMillis: Long) {
+private fun PickupReminderCard(p: PickupReminder, nowMillis: Long, onDeliver: ((PickupReminder) -> Unit)?) {
     val urgency = pickupUrgency(p, nowMillis, tz)
     Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.Sand, modifier = Modifier.fillMaxWidth()) {
+      Column {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(p.customerName.ifBlank { "Cliente" }, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
@@ -262,6 +268,12 @@ private fun PickupReminderCard(p: PickupReminder, nowMillis: Long) {
             }
             urgencyChip(urgency)?.let { (text, tone) -> BrandChip(text, tone, ChipEmphasis.SOLID) }
         }
+        if (onDeliver != null && p.canDeliver) {
+            Button(onClick = { onDeliver(p) }, modifier = Modifier.align(Alignment.End).padding(end = 10.dp, bottom = 10.dp)) {
+                Text("Entregar")
+            }
+        }
+      }
     }
 }
 

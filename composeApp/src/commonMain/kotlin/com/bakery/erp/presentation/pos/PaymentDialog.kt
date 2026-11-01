@@ -98,6 +98,8 @@ fun PaymentDialog(
     /** Sucursal de la caja: el buscador de anticipos muestra primero (y sin buscar, solo) los que se recogen aquí. */
     depositBranchId: String = "",
     onDepositChange: (com.bakery.erp.model.CustomerDeposit?) -> Unit = {},
+    /** Anticipo que llega ya aplicado: el del encargo que se está entregando ("Entregar"). */
+    initialDeposit: com.bakery.erp.model.CustomerDeposit? = null,
     /** Mínimo y recargo de la tarjeta (de la empresa). Por defecto, ninguno. */
     cardRules: com.bakery.erp.model.CardPaymentRules = com.bakery.erp.model.CardPaymentRules(),
     /** Método marcado al abrir: el que trae la cuenta del restaurante, para que solo se confirme. */
@@ -116,7 +118,7 @@ fun PaymentDialog(
     val isCredit = method == SalePaymentMethod.CREDIT
     // Sin descuento de colaborador en un pago dividido: premia pagar TODO de contado.
     val discountAmount = if (isCash && !splitMode && discountAccount != null) employeeDiscount else 0.0
-    var deposit by remember { mutableStateOf<com.bakery.erp.model.CustomerDeposit?>(null) }
+    var deposit by remember { mutableStateOf(initialDeposit) }
     var depositPickerOpen by remember { mutableStateOf(false) }
     // Lo que vale la venta (va en la factura) y lo que se cobra hoy: el anticipo ya se pagó en
     // otra caja u otro día. No se combina con fiado — ahí no entra dinero que descontar.
@@ -171,7 +173,12 @@ fun PaymentDialog(
     val hasExtras = (deposits != null && !isCredit) ||
         (isCash && !splitMode && discountAccounts.isNotEmpty() && employeeDiscount > 0.0)
 
+    // Un solo cobro por diálogo: el segundo toque llega antes de que el diálogo se cierre.
+    var confirmed by remember { mutableStateOf(false) }
+
     fun confirm() {
+        if (confirmed) return
+        confirmed = true
         val c = credit
         if (isCredit && c != null) onConfirmCredit(c, invoice)
         else if (splitActive) onConfirm(
@@ -409,7 +416,7 @@ fun PaymentDialog(
     val confirmButton: @Composable (Modifier) -> Unit = { m ->
         Button(
             onClick = { confirm() },
-            enabled = canConfirm,
+            enabled = canConfirm && !confirmed,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Primary),
             modifier = m.height(58.dp)

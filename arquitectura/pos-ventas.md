@@ -177,6 +177,14 @@ contar sin autorización. Decisiones tomadas con él:
   valor. Imprimir muestra "Imprimiendo ticket…" con barra al menos `MIN_PRINTING_FEEDBACK_MS`
   (1.6 s: la térmica responde en medio segundo y un parpadeo no se leía) y después "Ticket
   impreso" (`POSUiState.printedAt`).
+- **Un toque = un cobro** (1 nov 2026). Un doble toque en "Cobrar" registraba la misma venta dos
+  o tres veces. En 10 días hubo 10 casos, con ventas iguales a 2–97 ms y `checkoutId` distinto,
+  en Bombero, Almolonga y Democracia. El segundo toque llegaba antes de que el diálogo se
+  cerrara, y `isCheckingOut` se marcaba dentro del `launch`, así que el carrito seguía lleno.
+  Hay dos guardas:
+  - `PaymentDialog` tiene un `confirmed` local que desactiva el botón al primer toque.
+  - `confirmSale` sale de inmediato si `isCheckingOut` está en true, y lo marca **antes** de
+    lanzar la corrutina.
 
 ### POS: un cobro, varias ventas (cuenta del restaurante en el carrito) + "Último cobro"
 
@@ -332,6 +340,24 @@ a una gaveta hoy pero **todavía no es venta** (si cancela, se devuelve):
   "Anticipos pendientes" y "Aplicar anticipo" muestran solo los de aquí; **al buscar** salen
   también los de otras sucursales, después — el cliente que cambió de idea y vino a otra todavía
   se puede atender.
+- **"Entregar" llena el carrito con el encargo** (1 nov 2026, sin probar en dispositivo). Lo
+  pidieron las encargadas: un anticipo que lo pagaba todo no bajaba el inventario. El cobro sí
+  descontaba, pero había que volver a marcar el pan a mano y, "como ya está pagado", se entregaba
+  sin pasar por la caja. Caso real: ANT-0003, 200 pirujos en Bombero, abierto y sin ninguna venta.
+  También se vio ANT-0004 aplicado por Q12 a la compra de otro cliente. El botón está en
+  "Anticipos pendientes", en las tarjetas de los recordatorios (`PickupReminder.canDeliver/depositId`)
+  y en el aviso de encargos atrasados al cerrar caja.
+  - `POSViewModel.deliverDeposit` vuelve a leer el anticipo: si otra caja ya lo entregó, lo dice.
+  - Pide el carrito vacío y que no sea venta de revendedor. Necesita internet, igual que aplicar
+    un anticipo.
+  - Arma una línea por producto (`CustomerDeposit.deliverableItems`, que suma los repetidos) al
+    **precio que se le dijo al cliente** (`SaleLinePriceSource.DEPOSIT_AGREED`; sin precio, el de
+    hoy).
+  - Deja `deliveringDeposit` en el estado, y el cobro abre con ese anticipo aplicado
+    (`PaymentDialog.initialDeposit`). Si el encargo vale más que el anticipo, se cobra la
+    diferencia.
+  - La cajera puede ajustar cantidades antes de cobrar. Un encargo en texto (restaurante,
+    anticipos viejos) no tiene botón: se marca a mano.
 
 ### Recordatorios de la caja: encargos y traslados (31 oct 2026, función desplegada 1 nov, sin probar en dispositivo)
 
