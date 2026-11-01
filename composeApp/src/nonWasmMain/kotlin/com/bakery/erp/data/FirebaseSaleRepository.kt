@@ -660,7 +660,9 @@ class FirebaseSaleRepository(
                     invoiceWithoutDetail = checkout.invoiceWithoutDetail
                 ) else s
             }
-            set(ref, updated.toMap())
+            // `update` y no `set`: el servidor guarda en la cuenta campos que la app no conoce
+            // (`appliedBread`, `appliedRollup`, `accountedItems`) y un `set` los borraba.
+            update(ref, updated.toMap())
             updated
         }
 

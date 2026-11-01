@@ -83,6 +83,20 @@ interface DispatchRepository {
     )
 
     /**
+     * Guarda en la línea de la planta con qué se comparó al contar lo que quedó (conteo del
+     * panadero, lo que se fue a las sucursales) y quién contó. Lo lee el reporte del cuadre.
+     * [bakerCount] null = el panadero no había contado y no hubo con qué comparar.
+     */
+    suspend fun recordPlantRemainderCount(
+        companyId: String,
+        noteId: String,
+        lineId: String,
+        bakerCount: Double?,
+        sentToBranches: Double,
+        countedByName: String
+    )
+
+    /**
      * Crea las notas que falten para los lotes ya iniciados de `(planta, día, turno)`.
      *
      * Existe porque las notas nacen en `startLot`, que las escribe **una por pedido fuente y
@@ -268,7 +282,8 @@ interface DispatchRepository {
     /**
      * Atajo cuando la planta productora es también la sucursal solicitante: la nota pasa de
      * READY directamente a DELIVERED en un solo paso (no hay reparto ni recepción remota).
-     * Suma packedQuantity al FinishedProductStock de la sucursal y registra el Kardex RECEPCION.
+     * Suma packedQuantity al FinishedProductStock de la sucursal y registra el Kardex RECEPCION
+     * (menos lo que ya entró con [pullToPlantCounter]).
      * Valida que `originBranchId == destinationBranchId` y que no haya líneas sin precio.
      */
     suspend fun markAsLocalDispatch(
@@ -276,6 +291,22 @@ interface DispatchRepository {
         noteId: String,
         currentUser: User
     )
+
+    /**
+     * "Sacar a tienda": pan de la nota de la propia planta que pasa al mostrador mientras se
+     * sigue empacando. Entra al inventario de la planta en ese momento (`RECEPCION`), así el
+     * punto de venta no vende en negativo. [deltasByLineId] negativo corrige lo tecleado de
+     * más. Solo notas de la propia planta en DRAFT. Ver `PlantCounterPull.kt`.
+     */
+    suspend fun pullToPlantCounter(
+        companyId: String,
+        noteId: String,
+        deltasByLineId: Map<String, Double>,
+        currentUser: User
+    )
+
+    /** Notas de un lote, con sus líneas. */
+    suspend fun getNotesForLot(companyId: String, lotId: String): List<DispatchNote>
 
     /**
      * Agrega despachos en rango: cuenta por estado, mide pérdidas en tránsito

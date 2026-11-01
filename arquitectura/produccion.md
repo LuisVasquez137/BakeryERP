@@ -366,6 +366,10 @@ amasó, así que entra a la lista; lo quemado ya se amasó una vez, y sumarlo mo
 — una amasada que nunca se hace de un solo golpe, y el panadero pesaría de más. La
 reposición de lo perdido se calcula aparte, en el momento de declararla.
 
+**(29 oct 2026)** Si la planta tiene ese pan en su propia nota del lote, `completeLot` ya no lo
+ingresa: se cuenta en el empaque y entra al sacarlo a la tienda o al cerrar esa nota. Ver
+"Sacar a tienda y el cuadre del resto" en `distribucion.md`.
+
 **El extra entra al stock de la planta por el mismo camino que `plantRetainedQuantity`**
 (el excedente del mínimo de amasada): dos razones, un solo movimiento de Kardex.
 `applyMovement` lee-modifica-escribe el stock, así que dos llamadas seguidas sobre el

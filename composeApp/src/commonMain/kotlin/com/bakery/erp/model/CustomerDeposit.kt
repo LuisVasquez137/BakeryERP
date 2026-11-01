@@ -86,6 +86,8 @@ data class CustomerDeposit(
     /** Dónde se recoge: la elegida, o la misma donde se dejó el anticipo. */
     val effectivePickupBranchName: String get() = pickupBranchName.ifBlank { branchName }
     val picksUpElsewhere: Boolean get() = pickupBranchId.isNotBlank() && pickupBranchId != branchId
+    /** ¿Se recoge en [branch]? Sin sucursal de retiro (anticipos viejos), donde se dejó. */
+    fun picksUpAt(branch: String): Boolean = pickupBranchId.ifBlank { branchId } == branch
 }
 
 /** Un producto del catálogo dentro de un encargo. El precio es el de hoy: sirve de referencia. */

@@ -76,6 +76,12 @@ interface StockTransferRepository {
         fromMillis: Long
     ): Flow<List<StockTransfer>>
 
+    /**
+     * Los que van en camino hacia [branchId], en vivo: el recordatorio de la caja de "dale
+     * recibir". Solo se consulta el destino (no toda la colección): la caja lo escucha todo el día.
+     */
+    fun observeIncoming(companyId: String, branchId: String): Flow<List<StockTransfer>>
+
     /** Recibidos en el rango (por fecha de recepción), para el reporte por sucursal. */
     suspend fun getReceivedInRange(companyId: String, fromMillis: Long, untilMillis: Long): List<StockTransfer>
 }

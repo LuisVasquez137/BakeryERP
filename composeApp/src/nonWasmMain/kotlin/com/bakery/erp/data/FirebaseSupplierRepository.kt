@@ -1,5 +1,7 @@
 ﻿package com.bakery.erp.data
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.domain.SupplierRepository
 import com.bakery.erp.model.Supplier
 import dev.gitlive.firebase.firestore.DocumentSnapshot
@@ -17,6 +19,9 @@ class FirebaseSupplierRepository(
 
     override suspend fun getSuppliers(companyId: String): List<Supplier> =
         col(companyId).get().documents.map { it.toSupplier() }
+
+    override fun observeSuppliers(companyId: String): Flow<List<Supplier>> =
+        col(companyId).snapshots.map { snap -> snap.documents.map { it.toSupplier() } }
 
     override suspend fun addSupplier(companyId: String, supplier: Supplier) {
         val docRef = if (supplier.id.isEmpty()) col(companyId).document

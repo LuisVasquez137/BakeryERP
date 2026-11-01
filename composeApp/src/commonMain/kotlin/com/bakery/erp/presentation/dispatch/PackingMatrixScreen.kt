@@ -81,7 +81,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.DispatchNote
 import com.bakery.erp.model.DispatchNoteLine
+import com.bakery.erp.model.PlantRemainder
 import com.bakery.erp.model.PriceSourceTag
+import com.bakery.erp.model.isSelfDispatch
 import com.bakery.erp.model.User
 import com.bakery.erp.presentation.production.ProductionViewModel
 import com.bakery.erp.presentation.production.RecipeRef
@@ -137,6 +139,8 @@ fun PackingMatrixContent(
     val state by viewModel.packingState.collectAsState()
     val recipeRefByProductId = productionViewModel.uiState.collectAsState().value.recipeRefByProductId
     var showBranchOrderDialog by rememberSaveable { mutableStateOf(false) }
+    var showPullDialog by rememberSaveable { mutableStateOf(false) }
+    val selfNote = state.notes.firstOrNull { it.isSelfDispatch }
 
     LaunchedEffect(companyId, user.id) {
         if (companyId.isNotEmpty()) viewModel.setupPackingFor(companyId, user)
@@ -327,7 +331,12 @@ fun PackingMatrixContent(
                         )
                     },
                     shortfallByBranchProduct = state.shortfallFromEarlierShifts,
-                    focusDestinationBranchId = state.focusDestinationBranchId
+                    focusDestinationBranchId = state.focusDestinationBranchId,
+                    plantRemainders = state.plantRemainders,
+                    onOpenPlantCount = { viewModel.refreshPlantCountSources(companyId) },
+                    onSavePlantCount = { noteId, lineId, counted ->
+                        viewModel.savePlantRemainderCount(companyId, user, noteId, lineId, counted)
+                    }
                 )
             }
         }
@@ -357,6 +366,27 @@ fun PackingMatrixContent(
                     TextButton(onClick = { viewModel.clearPackingError() }) { Text("OK") }
                 }
             }
+        }
+
+        state.lastPullSummary?.let { PullSummaryBanner(it, onDismiss = { viewModel.clearPullSummary() }) }
+        // Sacar a tienda: solo si la planta tiene su propio listado en este turno.
+        if (selfNote != null) {
+            PullToCounterButton(enabled = !state.isPulling, onClick = {
+                viewModel.refreshPlantCountSources(companyId)
+                showPullDialog = true
+            })
+        }
+        if (showPullDialog && selfNote != null) {
+            PullToCounterDialog(
+                note = selfNote,
+                remainders = state.plantRemainders,
+                isPulling = state.isPulling,
+                onDismiss = { showPullDialog = false },
+                onConfirm = { units ->
+                    viewModel.pullToPlantCounter(companyId, user, units)
+                    showPullDialog = false
+                }
+            )
         }
 
         // Footer: botón global cerrar empaque
@@ -531,13 +561,42 @@ private fun MatrixOrTabs(
     onToggleCheck: (noteId: String, lineId: String, currentlyChecked: Boolean) -> Unit,
     onEditQty: (noteId: String, lineId: String, qty: Double, reason: String?, donorNoteId: String?, donorLineId: String?) -> Unit,
     shortfallByBranchProduct: Map<String, ShiftShortfall> = emptyMap(),
-    focusDestinationBranchId: String = ""
+    focusDestinationBranchId: String = "",
+    plantRemainders: Map<String, PlantRemainder> = emptyMap(),
+    onOpenPlantCount: () -> Unit = {},
+    onSavePlantCount: (noteId: String, lineId: String, countedOnRack: Double) -> Unit = { _, _, _ -> }
 ) {
+    // El pan de la planta no se marca de un toque: se cuenta lo que quedó (ver
+    // `PlantRemainderCountDialog`). Un solo diálogo para la tabla y las pestañas.
+    var plantCount by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val openPlantCount: (String, String) -> Unit = { noteId, lineId ->
+        onOpenPlantCount()
+        plantCount = noteId to lineId
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         if (maxWidth >= 720.dp) {
-            PackingMatrixTable(notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct)
+            PackingMatrixTable(notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct, openPlantCount)
         } else {
-            PackingBranchTabs(notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct, focusDestinationBranchId)
+            PackingBranchTabs(
+                notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct,
+                focusDestinationBranchId, plantRemainders, openPlantCount
+            )
+        }
+    }
+    plantCount?.let { (noteId, lineId) ->
+        val line = notes.find { it.id == noteId }?.lines?.find { it.id == lineId }
+        if (line == null) {
+            plantCount = null
+        } else {
+            PlantRemainderCountDialog(
+                line = line,
+                remainder = plantRemainders[line.productId],
+                onCancel = { plantCount = null },
+                onSave = { counted ->
+                    onSavePlantCount(noteId, lineId, counted)
+                    plantCount = null
+                }
+            )
         }
     }
 }
@@ -575,7 +634,8 @@ private fun PackingMatrixTable(
     recipeRefByProductId: Map<String, RecipeRef>,
     onToggleCheck: (noteId: String, lineId: String, currentlyChecked: Boolean) -> Unit,
     onEditQty: (noteId: String, lineId: String, qty: Double, reason: String?, donorNoteId: String?, donorLineId: String?) -> Unit,
-    shortfallByBranchProduct: Map<String, ShiftShortfall> = emptyMap()
+    shortfallByBranchProduct: Map<String, ShiftShortfall> = emptyMap(),
+    onPlantCount: (noteId: String, lineId: String) -> Unit = { _, _ -> }
 ) {
     // Build rows: union de productos. Cada nota = una columna sucursal destino.
     val rows = remember(notes) { buildMatrixRows(notes) }
@@ -670,13 +730,17 @@ private fun PackingMatrixTable(
                                                     productName = row.productName,
                                                     branchName = note.destinationBranchName
                                                 )
+                                            } else if (note.isSelfDispatch) {
+                                                onPlantCount(note.id, cell.lineId)
                                             } else {
                                                 onToggleCheck(note.id, cell.lineId, false)
                                             }
                                         }
                                     },
                                     onEdit = {
-                                        if (cell != null) {
+                                        if (cell != null && note.isSelfDispatch) {
+                                            onPlantCount(note.id, cell.lineId)
+                                        } else if (cell != null) {
                                             editTarget = EditTarget(
                                                 noteId = note.id,
                                                 lineId = cell.lineId,
@@ -821,7 +885,9 @@ private fun PackingBranchTabs(
     onToggleCheck: (noteId: String, lineId: String, currentlyChecked: Boolean) -> Unit,
     onEditQty: (noteId: String, lineId: String, qty: Double, reason: String?, donorNoteId: String?, donorLineId: String?) -> Unit,
     shortfallByBranchProduct: Map<String, ShiftShortfall> = emptyMap(),
-    focusDestinationBranchId: String = ""
+    focusDestinationBranchId: String = "",
+    plantRemainders: Map<String, PlantRemainder> = emptyMap(),
+    onPlantCount: (noteId: String, lineId: String) -> Unit = { _, _ -> }
 ) {
     // Desde el tablero de Reparto se llega con una sucursal elegida: abrir en su pestaña.
     var selectedIdx by remember(notes.map { it.id }.joinToString()) {
@@ -882,8 +948,10 @@ private fun PackingBranchTabs(
                         )
                     }
                     items(group.items, key = { it.id }) { line ->
+                    val isPlant = selectedNote.isSelfDispatch
                     MobileLineRow(
                         line = line,
+                        info = if (isPlant) plantLineInfo(line, plantRemainders[line.productId]) else null,
                         onToggle = {
                             if (line.lineCheckedAt != null) {
                                 unmarkTarget = UnmarkTarget(
@@ -892,11 +960,17 @@ private fun PackingBranchTabs(
                                     productName = line.productName,
                                     branchName = selectedNote.destinationBranchName
                                 )
+                            } else if (isPlant) {
+                                onPlantCount(selectedNote.id, line.id)
                             } else {
                                 onToggleCheck(selectedNote.id, line.id, false)
                             }
                         },
                         onEdit = {
+                            if (isPlant) {
+                                onPlantCount(selectedNote.id, line.id)
+                                return@MobileLineRow
+                            }
                             editTarget = EditTarget(
                                 noteId = selectedNote.id,
                                 lineId = line.id,
@@ -945,7 +1019,9 @@ private fun PackingBranchTabs(
 private fun MobileLineRow(
     line: DispatchNoteLine,
     onToggle: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    /** Solo en la nota de la planta: lo que ya está en tienda y lo que debería quedar. */
+    info: String? = null
 ) {
     val checked = line.lineCheckedAt != null
     val adjusted = line.packedQuantity != line.requestedQuantity
@@ -985,6 +1061,14 @@ private fun MobileLineRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                info?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DeepSeaBlue
+                    )
+                }
                 if (adjusted && !line.packedReason.isNullOrBlank()) {
                     Text(
                         "Razón: ${line.packedReason}",

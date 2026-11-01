@@ -54,7 +54,22 @@ data class DispatchNoteLine(
      * la masa con la que se horneó y con la que viaja.
      */
     val specialRecipeId: String = "",
-    val specialRecipeName: String = ""
+    val specialRecipeName: String = "",
+    /**
+     * Solo en la nota de la propia planta: lo que ya se sacó a la tienda mientras se empacaba.
+     * Entra al inventario al sacarlo, así que al cerrar la nota solo entra lo que falta
+     * ([stockStillToEnter]). [packedQuantity] sigue siendo el total que se quedó en la planta.
+     */
+    val counterPulledQuantity: Double = 0.0,
+    /**
+     * Solo en la nota de la planta, al contar lo que quedó: lo que tenía a la vista quien contó
+     * (conteo del panadero y lo que se fue a las sucursales) y su nombre. Es la foto con la que
+     * se aceptó la diferencia: el reporte del cuadre la lee tal cual, sin volver a armarla con
+     * lotes que pueden haber cambiado. Null = la línea no se contó con el cuadre.
+     */
+    val plantBakerCount: Double? = null,
+    val plantSentToBranches: Double = 0.0,
+    val plantCountedByName: String = ""
 )
 
 /** Mismo conjunto que `domain.PriceSource` pero como String para serializar. */

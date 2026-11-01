@@ -99,6 +99,50 @@ volver atrás. Y el pan cancelado —que ya estaba horneado— desaparecía del 
 
 **Agrupado por masa en empaque/recepción/detalle**: `DispatchNoteLine` no trae `recipeId` (viene de `ProductionOrderLine`, que tampoco lo tiene), así que en vez de snapshotearlo se resuelve en cliente reutilizando `ProductionUiState.recipeRefByProductId` (`ProductionViewModel.loadRecipeRefByProductIdIfNeeded`, ya cacheado) + `groupByMasa` de `presentation/production/MasaGrouping.kt` — ambos son `internal`, visibles igual desde `presentation/dispatch` porque `internal` en Kotlin es de módulo, no de paquete. `DispatchNotePackScreen`, las dos secciones de `DispatchNoteReceiveScreen` (`ArrivalChecklistSection`, `CountSection`), `DispatchNoteDetailScreen` (`LinesSection`) **y `PackingMatrixScreen.kt`** (`PackingMatrixTable` para tablet, `PackingBranchTabs` para móvil — la pestaña "Por empacar", que es la que se abre por defecto al entrar a Despacho, así que es la que más importa) reciben `productionViewModel` como parámetro nuevo solo para esto — mismo patrón que ya usaba `ProductWeightsScreen`. **Ojo**: "Despacho" tiene 4 pantallas con lista de productos, no 3 — la matriz `PackingMatrixContent` (pestaña "Por empacar" por defecto) es la que más se usa y es fácil pasarla por alto porque vive en un archivo separado (`PackingMatrixScreen.kt`) y no en `DispatchNote*Screen.kt`.
 
+### Sacar a tienda y el cuadre del resto (29 oct 2026)
+
+Cómo trabaja la planta de verdad: primero se cuenta lo de las sucursales (el piloto espera);
+si hay clientes en el mostrador de la planta se saca pan a la venta y se anotaba en un
+papelito, y el POS vendía en negativo hasta cerrar la nota de la planta; el resto se cuenta
+cuando ya salió el piloto. Y cuando salía de más no había dónde ponerlo: el pan de más ya
+había entrado solo al inventario al completar el lote, sin que nadie lo tuviera en la mano.
+Modelo puro en `model/PlantCounterPull.kt` (`PlantCounterPullTest`).
+
+- **"Sacar pan a la tienda"** (botón naranja abajo del empaque, solo si la planta tiene nota
+  propia en el turno): diálogo con buscador, un campo por pan, "+10" y un solo botón "Pasar N a
+  la tienda". `DispatchRepository.pullToPlantCounter` suma en el servidor
+  `DispatchNoteLine.counterPulledQuantity` (la línea antes que el stock) y mete `RECEPCION` a la
+  planta en ese momento. "Corregir" escribe la diferencia (movimiento negativo), nunca bajo 0.
+- **El pan de la planta se cuenta, no se marca**: en su pestaña, tocar el círculo o la cantidad
+  abre `PlantRemainderCountDialog`: contó el panadero − se fue a sucursales − ya en tienda =
+  deberían quedar. Se teclea lo que hay en el estante (el campo arranca vacío a propósito: si
+  viniera prellenado se aceptaría sin contar). `packedQuantity` = en tienda + estante; si no
+  cuadra, la razón de la línea dice "Faltan/Sobran N contra el conteo del horno" y le llega al
+  dueño en el aviso de cambios al cerrar. Ya no pide donante para subir: lo de más es de la planta.
+- **Al cerrar la nota de la planta solo entra lo que falta** (`stockStillToEnter` =
+  empacado − sacado), en `markAsLocalDispatch` y en `applyPlantAbsorption` (cancelar/restaurar).
+- **El cuadre** (`plantRemainderFor`) suma las líneas del producto en los lotes del turno
+  (sin conteo del panadero = no compara), las notas ya cerradas del turno (el listener solo trae
+  DRAFT; `refreshPlantCountSources` las lee al abrir el turno, al ir a contar y al cerrar) y lo
+  sacado. Lotes por el `lotId` de las notas, no `getActiveLotsForBranchDate` (lee todos).
+- **Un solo ingreso por pan**: `completeLot` ya no mete el pan de más ni el excedente del mínimo
+  de los productos que están en la nota propia de la planta (`getNotesForLot`); si no puede
+  leerla, ingresa como antes y avisa. `absorbLeftoverIntoPlant` salta esos productos (el
+  sobrante de las sucursales sigue en el estante y entra con el conteo), salta la nota propia
+  (su empacado es la verdad: si salió de menos ya no entra lo pedido) y solo mira las notas que
+  ese cierre sí cerró (antes también las que seguían en empaque, y se repetían al siguiente).
+- **Transición**: todos los aparatos (tablet del panadero y los de empaque) con la misma
+  versión, instalada con el empaque del día cerrado; un lote completado con la app vieja ya metió
+  su pan de más.
+- `adjustNoteLineForOrder` no borra una línea de la planta con pan ya sacado: la deja en 0 pedido.
+- **Reporte del cuadre** (sección "Cuadre del pan en la planta" del Reporte de producción,
+  `model/PlantCountReport.kt`, `PlantCountReportTest`): faltaron/sobraron, por pan y por turno
+  con quién contó y quién cerró (`packedByUserName`). Sale de la **foto que guarda cada línea al
+  contarse** (`recordPlantRemainderCount`: `plantBakerCount`, `plantSentToBranches`,
+  `plantCountedByName`), no de releer los lotes: es con lo que se aceptó la diferencia, y un lote
+  corregido después no la cambia. Las líneas sin foto (notas anteriores al cuadre) no entran: con
+  el pan de más ya ingresado solo, darían faltantes que nadie aceptó.
+
 ### Reparto — el tablero del día (oct 2026)
 
 **Despacho es solo de la planta** (`DISPATCH_PACK`): la matriz de empaque de siempre y
@@ -303,6 +347,9 @@ existencias (cloro sin conteo, conceptos de compra) no aparece. Modelo y reglas 
   Producto → la tienda; insumo → la planta (si la sucursal no tiene esa mitad, a la otra). Por eso
   Bombero no necesita partirse en dos sucursales.
 - Sin reparto por ahora (decisión del dueño): quien lo lleva va en la nota.
+- **Pantalla en blanco (arreglado 30 oct 2026)**: las barras de abajo de los tres formularios usaban
+  `AdaptiveContainer`, que llena la pantalla; en `bottomBar` tapaba todo y dejaba el botón arriba.
+  Ahora usan `ui/AdaptiveBottomBar`. Nunca se había probado en dispositivo antes de esa fecha.
 
 ## Precio por escalón en las listas (oct 2026)
 

@@ -1,5 +1,7 @@
 package com.bakery.erp.data
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.domain.ProductRepository
 import com.bakery.erp.model.BakingTechnicalSheet
 import com.bakery.erp.model.DoughFilling
@@ -35,6 +37,9 @@ class FirebaseProductRepositoryJs(
 
     override suspend fun getProducts(companyId: String): List<Product> =
         productsCol(companyId).get().documents.map { it.toProduct() }
+
+    override fun observeProducts(companyId: String): Flow<List<Product>> =
+        productsCol(companyId).snapshots.map { snap -> snap.documents.map { it.toProduct() } }
 
     override suspend fun addProduct(companyId: String, product: Product) {
         val docRef = if (product.id.isEmpty()) productsCol(companyId).document

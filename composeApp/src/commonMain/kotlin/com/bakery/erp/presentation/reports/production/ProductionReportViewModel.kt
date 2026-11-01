@@ -11,18 +11,23 @@ import com.bakery.erp.domain.report.ProductionSummary
 import com.bakery.erp.model.Branch
 import com.bakery.erp.model.PlantIssue
 import com.bakery.erp.model.PlantIssueIngredientSummary
+import com.bakery.erp.model.PlantCountReport
+import com.bakery.erp.model.buildPlantCountReport
+import com.bakery.erp.model.isSelfDispatch
 import com.bakery.erp.model.summarizePlantIssues
 import com.bakery.erp.model.User
 import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.presentation.reports.shared.ReportPeriod
 import kotlin.time.Clock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -47,7 +52,12 @@ data class ProductionReportUiState(
      * información de producción, no de inventario.
      */
     val plantIssues: List<PlantIssue> = emptyList(),
-    val plantIssueSummaries: List<PlantIssueIngredientSummary> = emptyList()
+    val plantIssueSummaries: List<PlantIssueIngredientSummary> = emptyList(),
+    /**
+     * Cuadre del pan que se quedó en la planta: faltantes y sobrantes contra el conteo del
+     * panadero, por turno y por pan, con quién contó y quién cerró el empaque.
+     */
+    val plantCount: PlantCountReport = PlantCountReport()
 )
 
 class ProductionReportViewModel(
@@ -94,9 +104,12 @@ class ProductionReportViewModel(
 
     fun reload(user: User) {
         viewModelScope.launch {
+            var plantCount = PlantCountReport()
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {
-                coroutineScope {
+                // Fuera del hilo principal: son cientos de documentos que convertir, y en el
+                // hilo de la pantalla frenaban también la llegada de las demás consultas.
+                withContext(Dispatchers.Default) {
                     val s = _uiState.value
                     val range = rangeFor(s.anchorDate, s.period)
                     val branchIds = s.selectedBranchId?.let { listOf(it) }
@@ -129,6 +142,19 @@ class ProductionReportViewModel(
                             )
                         }.getOrElse { emptyList() }
                     }
+                    // Igual que el material de planta: si falla, el reporte sale sin esta sección.
+                    val plantCountAsync = async {
+                        runCatching {
+                            val selfNotes = dispatchRepository
+                                .getNotesInRange(user.orgId, range.first, range.second - 1)
+                                .filter { it.isSelfDispatch && it.originBranchId in branchIds }
+                            val withLines = selfNotes
+                                .map { n -> async { dispatchRepository.getNote(user.orgId, n.id) } }
+                                .awaitAll().filterNotNull()
+                            buildPlantCountReport(withLines)
+                        }.getOrElse { PlantCountReport() }
+                    }
+                    plantCount = plantCountAsync.await()
                     Triple(prodAsync.await(), dispAsync.await(), issuesAsync.await())
                 }
             }.onSuccess { (prod, disp, issues) ->
@@ -138,7 +164,8 @@ class ProductionReportViewModel(
                         production = prod,
                         dispatch = disp,
                         plantIssues = issues,
-                        plantIssueSummaries = summarizePlantIssues(issues)
+                        plantIssueSummaries = summarizePlantIssues(issues),
+                        plantCount = plantCount
                     )
                 }
             }.onFailure { e ->

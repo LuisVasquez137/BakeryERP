@@ -584,15 +584,29 @@ private fun ProductPickerDialog(products: List<Product>, onDismiss: () -> Unit, 
     )
 }
 
+/**
+ * Los anticipos que le tocan a esta caja: los que se recogen en [branchId]. Los de otras
+ * sucursales solo salen al buscar (el cliente cambió de idea y vino acá), después de los de acá:
+ * en la lista de entrada eran ruido, la cajera veía a todos los clientes de la empresa.
+ */
+internal fun depositsForBranch(deposits: List<CustomerDeposit>, branchId: String, query: String): List<CustomerDeposit> {
+    val open = deposits.filter { it.isOpen && it.matches(query) }
+    if (branchId.isBlank()) return open
+    val here = open.filter { it.picksUpAt(branchId) }
+    return if (query.isBlank()) here else here + open.filterNot { it.picksUpAt(branchId) }
+}
+
 /** Elegir el anticipo del cliente al cobrar: se busca por folio, nombre o teléfono. */
 @Composable
 fun DepositPickerDialog(
     deposits: List<CustomerDeposit>,
     onDismiss: () -> Unit,
-    onSelect: (CustomerDeposit) -> Unit
+    onSelect: (CustomerDeposit) -> Unit,
+    /** Sucursal de la caja: sin buscar solo salen los que se recogen aquí. */
+    branchId: String = ""
 ) {
     var query by remember { mutableStateOf("") }
-    val found = deposits.filter { it.isOpen && it.matches(query) }
+    val found = depositsForBranch(deposits, branchId, query)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Aplicar anticipo") },
@@ -602,7 +616,8 @@ fun DepositPickerDialog(
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (found.isEmpty()) {
                     Text(
-                        if (deposits.isEmpty()) "No hay anticipos pendientes." else "Ninguno coincide.",
+                        if (query.isBlank()) "No hay anticipos para recoger en esta sucursal. Busca por folio o nombre si el cliente lo dejó para otra."
+                        else "Ninguno coincide.",
                         color = BrandColors.MutedSlate
                     )
                 }
@@ -617,8 +632,9 @@ fun DepositPickerDialog(
 }
 
 /**
- * Anticipos pendientes de aplicar, de todas las sucursales: cuánto dinero de clientes se está
- * guardando y de quién. Desde acá se reimprime el comprobante o se devuelve el anticipo.
+ * Anticipos pendientes que se recogen en esta sucursal: cuánto dinero de clientes se está
+ * guardando y de quién. Los de otras sucursales solo salen al buscar. Desde acá se reimprime el
+ * comprobante o se devuelve el anticipo.
  */
 @Composable
 fun DepositsListDialog(
@@ -626,19 +642,26 @@ fun DepositsListDialog(
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onReprint: (CustomerDeposit) -> Unit,
-    onRefund: (CustomerDeposit, String) -> Unit
+    onRefund: (CustomerDeposit, String) -> Unit,
+    branchId: String = ""
 ) {
     var query by remember { mutableStateOf("") }
     var refunding by remember { mutableStateOf<CustomerDeposit?>(null) }
-    val found = deposits.filter { it.isOpen && it.matches(query) }
-    val held = deposits.filter { it.isOpen }.sumOf { it.remaining }
+    val found = depositsForBranch(deposits, branchId, query)
+    val held = depositsForBranch(deposits, branchId, "").sumOf { it.remaining }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Anticipos pendientes") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Q ${held.fmtMoney(2)} de clientes por aplicar", fontWeight = FontWeight.SemiBold,
+                Text("Q ${held.fmtMoney(2)} de clientes por recoger aquí", fontWeight = FontWeight.SemiBold,
                     color = BrandColors.TextSlate)
+                if (found.isEmpty()) {
+                    Text(
+                        if (query.isBlank()) "Nadie tiene encargo para recoger en esta sucursal." else "Ninguno coincide.",
+                        color = BrandColors.MutedSlate
+                    )
+                }
                 OutlinedTextField(query, { query = it }, label = { Text("Folio, nombre o teléfono") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

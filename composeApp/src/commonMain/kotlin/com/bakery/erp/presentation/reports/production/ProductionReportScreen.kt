@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.DiscrepancyType
+import com.bakery.erp.model.PlantCountReport
+import com.bakery.erp.model.PlantCountRow
 import com.bakery.erp.model.ProductionWasteReason
 import com.bakery.erp.model.User
 import com.bakery.erp.model.rhythmLabel
@@ -40,6 +42,8 @@ import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.util.fmt
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import com.bakery.erp.ui.theme.BrandColors
 
 private val MONTHS = listOf(
@@ -220,6 +224,9 @@ fun ProductionReportScreen(
                         }
                     }
                     item {
+                        PlantCountSection(state.plantCount)
+                    }
+                    item {
                         // Merma de horno: pan que se amasó y se perdió. Va junto a
                         // "planeado vs producido" porque es lo que explica la diferencia
                         // entre la masa que se gastó y el pan que salió — sin esta
@@ -390,6 +397,163 @@ fun ProductionReportScreen(
     }
     LoadingOverlay(visible = state.isLoading)
     }
+}
+
+/**
+ * El cuadre del pan que se quedó en la planta: lo que se contó al final del empaque contra el
+ * conteo del panadero. Primero el total y los panes que más fallan; después cada turno con
+ * quién contó y quién cerró, y solo los panes que no cuadraron.
+ */
+@Composable
+private fun PlantCountSection(report: PlantCountReport) {
+    ReportSection(
+        title = "Cuadre del pan en la planta",
+        subtitle = "Lo que contaron al cerrar el empaque contra el conteo del panadero: " +
+            "lo que se fue a sucursales + lo sacado a tienda + lo que quedó en el estante."
+    ) {
+        if (report.shifts.isEmpty()) {
+            EmptyDataNote()
+            return@ReportSection
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CountTotal("Faltaron", report.shortUnits, BrandColors.Danger, Modifier.weight(1f))
+                CountTotal("Sobraron", report.surplusUnits, BrandColors.Success, Modifier.weight(1f))
+            }
+            if (report.uncomparedCount > 0) {
+                Text(
+                    "${report.uncomparedCount} panes se contaron antes de que el panadero " +
+                        "terminara su conteo: no hubo contra qué comparar.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BrandColors.MutedSlate
+                )
+            }
+            if (report.byProduct.isEmpty()) {
+                Text(
+                    "Todo cuadró con el panadero.",
+                    color = BrandColors.Success,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else {
+                Spacer(Modifier.height(4.dp))
+                Text("Por pan", fontWeight = FontWeight.Bold, color = ReportSlate)
+                report.byProduct.take(12).forEach { p ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                p.productName, fontWeight = FontWeight.SemiBold, color = ReportSlate,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (p.shiftsWithDifference == 1) "En 1 turno" else "En ${p.shiftsWithDifference} turnos",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandColors.MutedSlate
+                            )
+                        }
+                        if (p.shortUnits > 0) Text(
+                            "−${p.shortUnits.toInt()}",
+                            color = BrandColors.Danger, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 10.dp)
+                        )
+                        if (p.surplusUnits > 0) Text(
+                            "+${p.surplusUnits.toInt()}",
+                            color = BrandColors.Success, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 10.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(6.dp))
+            Text("Por turno", fontWeight = FontWeight.Bold, color = ReportSlate)
+            report.shifts.forEach { shift ->
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BrandColors.Sand)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${dayLabel(shift.dayMillis)} · ${shift.shiftName.ifBlank { "Turno" }} · ${shift.plantName}",
+                            fontWeight = FontWeight.SemiBold, color = ReportSlate,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (shift.shortUnits == 0.0 && shift.surplusUnits == 0.0) {
+                            Text("Cuadra", color = BrandColors.Success, fontWeight = FontWeight.Bold)
+                        }
+                        if (shift.shortUnits > 0) Text(
+                            "−${shift.shortUnits.toInt()}",
+                            color = BrandColors.Danger, fontWeight = FontWeight.Bold
+                        )
+                        if (shift.surplusUnits > 0) Text(
+                            "+${shift.surplusUnits.toInt()}",
+                            color = BrandColors.Success, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    Text(
+                        buildString {
+                            append(if (shift.isClosed) "Cerró: ${shift.closedByName.ifBlank { "—" }}" else "Sigue en empaque")
+                            if (shift.countedByNames.isNotEmpty()) append(" · Contó: ${shift.countedByNames.joinToString(", ")}")
+                            if (shift.pendingCount > 0) append(" · ${shift.pendingCount} sin contar")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandColors.MutedSlate
+                    )
+                    shift.rowsWithDifference.forEach { PlantCountRowLine(it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountTotal(label: String, units: Double, color: Color, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedSlate)
+        Text(
+            "${units.toInt()} panes", fontWeight = FontWeight.Bold, color = color,
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+@Composable
+private fun PlantCountRowLine(row: PlantCountRow) {
+    val diff = row.difference ?: return
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                row.productName, color = ReportSlate, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                if (diff < 0) "Faltan ${(-diff).toInt()}" else "Sobran ${diff.toInt()}",
+                color = if (diff < 0) BrandColors.Danger else BrandColors.Success,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        Text(
+            "Horno ${row.bakerCount?.toInt()} · sucursales ${row.sentToBranches.toInt()} · " +
+                "tienda ${row.pulledToCounter.toInt()} · estante ${row.onRack.toInt()}",
+            style = MaterialTheme.typography.labelSmall,
+            color = BrandColors.MutedSlate
+        )
+    }
+}
+
+private fun dayLabel(millis: Long): String {
+    val d = kotlin.time.Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.currentSystemDefault()).date
+    return "${d.dayOfMonth} ${MONTHS.getOrElse(d.monthNumber) { "?" }.take(3).lowercase()}"
 }
 
 @Composable

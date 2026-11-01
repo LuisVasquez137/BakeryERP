@@ -81,6 +81,8 @@ data class AppViewModels(
     val counterRemoval: com.bakery.erp.presentation.pos.CounterRemovalViewModel,
     /** Traslados de inventario entre sucursales. */
     val stockTransfer: com.bakery.erp.presentation.transfers.StockTransferViewModel,
+    /** Recordatorios de la caja: encargos por entregar y traslados por recibir. */
+    val posReminders: com.bakery.erp.presentation.pos.PosRemindersViewModel,
     val cashRegisterAdmin: CashRegisterAdminViewModel,
     val posCategoryAdmin: POSCategoryAdminViewModel,
     /** Empaques que se cobran en caja (la bolsa). */

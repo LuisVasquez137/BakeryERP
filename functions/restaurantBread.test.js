@@ -46,3 +46,32 @@ test("primer envío: todo es delta", () => {
 test("ids de platillo sin repetir y sin vacíos", () => {
   assert.deepEqual(dishIdsOf([line("a", 1), line("a", 2), { productId: null }]), ["a"]);
 });
+
+const { breadFromMovements, breadConfigChanged } = require("./restaurantBread");
+
+test("lo ya descontado sale del Kardex: salidas menos devoluciones", () => {
+  const applied = breadFromMovements([
+    { productId: "pirujo", productName: "Pirujo", quantity: -2 },
+    { productId: "pirujo", productName: "Pirujo", quantity: 1 },
+    { productId: "molde", productName: "Pan molde", quantity: -3 },
+    { productId: "molde", productName: "Pan molde", quantity: 3 },
+  ]);
+  assert.deepEqual(applied, { pirujo: { qty: 1, name: "Pirujo" } });
+});
+
+test("asignar pan después descuenta lo que faltaba, sin repetir lo ya descontado", () => {
+  const applied = breadFromMovements([{ productId: "pirujo", productName: "Pirujo con punta", quantity: -1 }]);
+  const need = breadNeedFor([line("club", 1)], dishes);
+  assert.deepEqual(breadDelta(applied, need), { molde: { qty: 3, name: "Pan molde" } });
+});
+
+test("solo cuenta como cambio el pan, no el nombre ni la última vez visto", () => {
+  const before = { dishName: "Donas", breadProductIds: [], breadQuantities: [] };
+  assert.equal(breadConfigChanged(null, { dishName: "Donas" }), false);
+  assert.equal(breadConfigChanged(before, { ...before, dishName: "Donas.", lastSeenAt: 5 }), false);
+  assert.equal(breadConfigChanged(before, { ...before, breadProductIds: ["dona"], breadQuantities: [1] }), true);
+  assert.equal(
+    breadConfigChanged({ breadProductIds: ["dona"], breadQuantities: [1] }, { breadProductIds: ["dona"], breadQuantities: [2] }),
+    true
+  );
+});

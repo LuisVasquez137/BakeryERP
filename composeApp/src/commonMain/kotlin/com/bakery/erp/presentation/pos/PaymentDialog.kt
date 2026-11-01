@@ -95,6 +95,8 @@ fun PaymentDialog(
      * elegido se avisa por [onDepositChange] (igual que el descuento) y reduce lo que se cobra.
      */
     deposits: List<com.bakery.erp.model.CustomerDeposit>? = null,
+    /** Sucursal de la caja: el buscador de anticipos muestra primero (y sin buscar, solo) los que se recogen aquí. */
+    depositBranchId: String = "",
     onDepositChange: (com.bakery.erp.model.CustomerDeposit?) -> Unit = {},
     /** Mínimo y recargo de la tarjeta (de la empresa). Por defecto, ninguno. */
     cardRules: com.bakery.erp.model.CardPaymentRules = com.bakery.erp.model.CardPaymentRules(),
@@ -507,7 +509,8 @@ fun PaymentDialog(
         DepositPickerDialog(
             deposits = deposits,
             onDismiss = { depositPickerOpen = false },
-            onSelect = { deposit = it; onDepositChange(it); depositPickerOpen = false }
+            onSelect = { deposit = it; onDepositChange(it); depositPickerOpen = false },
+            branchId = depositBranchId
         )
     }
 

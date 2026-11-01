@@ -1,5 +1,7 @@
 ﻿package com.bakery.erp.data
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.domain.IngredientRepository
 import com.bakery.erp.domain.NewStockLot
 import com.bakery.erp.domain.PurchaseLotEntry
@@ -28,6 +30,9 @@ import kotlin.time.Clock
  * catálogo entero entre en dos o tres tandas, suficientemente bajo para no inundar la red.
  */
 private const val FORMAT_FETCH_CHUNK = 25
+
+/** Marca en el insumo de que sus presentaciones cambiaron (ver `observeIngredients`). */
+private const val FORMATS_VERSION = "formatsVersion"
 
 /**
  * Los formatos de compra se guardan en una subcollección separada para evitar
@@ -89,6 +94,56 @@ class FirebaseIngredientRepository(
             }
     }
 
+    /**
+     * Escucha los insumos y vuelve a leer las presentaciones solo de los que cambiaron: un cambio
+     * en la subcolección no avisa al listener del padre, así que cada escritura de presentación
+     * marca el insumo con [FORMATS_VERSION] (ver [touchFormats]). La primera vez lee todas, igual
+     * que [getIngredients].
+     */
+    override fun observeIngredients(companyId: String): Flow<List<Ingredient>> {
+        val cache = HashMap<String, Pair<String, List<PurchaseFormat>>>()
+        return col(companyId).snapshots.map { snap ->
+            coroutineScope {
+                val docs = snap.documents
+                cache.keys.retainAll(docs.map { it.id }.toSet())
+                val known = cache.toMap()
+                val fresh = docs.chunked(FORMAT_FETCH_CHUNK).flatMap { chunk ->
+                    chunk.map { doc ->
+                        async {
+                            val stamp = "${doc.readTimestampAsMillis("updatedAt")}|" +
+                                (runCatching { doc.get<Double?>(FORMATS_VERSION) }.getOrNull() ?: 0.0)
+                            val formats = known[doc.id]?.takeIf { it.first == stamp }?.second ?: run {
+                                val fallbackUnit = runCatching { doc.get<List<String>?>("allowedUnits") }.getOrNull()
+                                    ?.firstOrNull()
+                                    ?: doc.get<String?>("baseUnit") ?: ""
+                                // Si falla no se guarda en caché: el siguiente cambio lo reintenta.
+                                runCatching {
+                                    formatCol(companyId, doc.id).get().documents.map { it.toPurchaseFormat(fallbackUnit) }
+                                }.getOrNull()
+                            }
+                            Triple(doc.id, stamp, formats) to doc.toIngredient(formats.orEmpty())
+                        }
+                    }.awaitAll()
+                }
+                // El caché se escribe aquí, de un solo hilo, no desde los `async`.
+                fresh.forEach { (key, _) -> key.third?.let { cache[key.first] = key.second to it } }
+                fresh.map { it.second }
+            }
+        }
+    }
+
+    /**
+     * Avisa a los que escuchan el catálogo que las presentaciones de [ingredientId] cambiaron.
+     * Escritura parcial (no pisa el insumo) y en Double (la web no acepta Long). Si falla, la
+     * presentación ya quedó guardada: solo tarda en verse hasta reabrir.
+     */
+    private suspend fun touchFormats(companyId: String, ingredientId: String) {
+        runCatching {
+            col(companyId).document(ingredientId)
+                .update(FORMATS_VERSION to Clock.System.now().toEpochMilliseconds().toDouble())
+        }
+    }
+
     override suspend fun addIngredient(companyId: String, ingredient: Ingredient) {
         val docRef = if (ingredient.id.isEmpty()) col(companyId).document
         else col(companyId).document(ingredient.id)
@@ -97,6 +152,8 @@ class FirebaseIngredientRepository(
         ingredient.purchaseFormats.forEach { fmt ->
             formatCol(companyId, ingredientId).document(fmt.id).set(fmt.toMap())
         }
+        // Al final: quien escucha pudo leer el insumo antes de que llegaran sus presentaciones.
+        touchFormats(companyId, ingredientId)
     }
 
     override suspend fun updateIngredient(companyId: String, ingredient: Ingredient) {
@@ -111,6 +168,7 @@ class FirebaseIngredientRepository(
         ingredient.purchaseFormats.forEach { fmt ->
             formatCol(companyId, ingredient.id).document(fmt.id).set(fmt.toMap())
         }
+        touchFormats(companyId, ingredient.id)
     }
 
     override suspend fun addPurchaseFormat(
@@ -122,6 +180,7 @@ class FirebaseIngredientRepository(
                   else formatCol(companyId, ingredientId).document(format.id)
         val saved = format.copy(id = doc.id)
         doc.set(saved.toMap())
+        touchFormats(companyId, ingredientId)
         return saved
     }
 
@@ -402,6 +461,7 @@ class FirebaseIngredientRepository(
             // nuevo borraría el nombre de factura que alguien cargó.
             "supplierItemName" to (runCatching { snap.get<String?>("supplierItemName") }.getOrNull() ?: "")
         ))
+        touchFormats(companyId, ingredientId)
     }
 
     // ── Serialización ────────────────────────────────────────────────────────

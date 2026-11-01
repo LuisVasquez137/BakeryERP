@@ -69,6 +69,11 @@ class FirebasePurchaseRepository(
     override suspend fun getPurchase(companyId: String, purchaseId: String): Purchase? =
         runCatching { col(companyId).document(purchaseId).get().toPurchase() }.getOrNull()
 
+    override fun observePurchase(companyId: String, purchaseId: String): Flow<Purchase?> =
+        col(companyId).document(purchaseId).snapshots.map { doc ->
+            if (doc.exists) runCatching { doc.toPurchase() }.getOrNull() else null
+        }
+
     override suspend fun savePurchase(companyId: String, purchase: Purchase, lines: List<PurchaseLine>) {
         val docRef = if (purchase.id.isEmpty()) col(companyId).document
                      else col(companyId).document(purchase.id)

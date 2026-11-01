@@ -22,6 +22,9 @@ import com.bakery.erp.model.ProductionLotStatus
 import com.bakery.erp.model.ProductionLot
 import com.bakery.erp.model.ProductionLotLine
 import com.bakery.erp.model.User
+import com.bakery.erp.model.counterPullError
+import com.bakery.erp.model.isSelfDispatch
+import com.bakery.erp.model.stockStillToEnter
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
@@ -69,10 +72,22 @@ class FirebaseDispatchRepository(
     override suspend fun getNotesInRange(
         companyId: String, fromMillis: Long, untilMillis: Long
     ): List<DispatchNote> =
-        notesCol(companyId).get().documents
-            .map { it.toNote() }
-            .filter { it.productionDate in fromMillis..untilMillis }
+        notesInRange(companyId, fromMillis, untilMillis + 1)
             .sortedByDescending { it.productionDate }
+
+    /**
+     * Notas con `productionDate` en `[from, until)`, filtradas en el servidor: leer la colección
+     * entera crecía cada día (en oct 2026 el reporte del mes leía las 576 notas dos veces).
+     * Todas las notas guardan la fecha como número (revisado 30 oct 2026); el filtro en memoria
+     * se queda por si llega alguna vieja con otro tipo.
+     */
+    private suspend fun notesInRange(companyId: String, fromMillis: Long, untilMillis: Long) =
+        notesCol(companyId).where {
+            ("productionDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("productionDate" lessThan untilMillis.toDouble())
+        }.get().documents
+            .map { it.toNote() }
+            .filter { it.productionDate in fromMillis until untilMillis }
 
     override suspend fun getNotesForDestination(
         companyId: String, destinationBranchId: String, fromMillis: Long, untilMillis: Long
@@ -332,6 +347,22 @@ class FirebaseDispatchRepository(
         refreshPackedUnits(companyId, noteId)
     }
 
+    override suspend fun recordPlantRemainderCount(
+        companyId: String, noteId: String, lineId: String,
+        bakerCount: Double?, sentToBranches: Double, countedByName: String
+    ) {
+        val note = getNoteHeader(companyId, noteId) ?: return
+        if (note.status != DispatchStatus.DRAFT)
+            error("Solo se puede contar el pan de la planta mientras la nota está en empaque")
+        linesCol(companyId, noteId).document(lineId).update(
+            mapOf(
+                "plantBakerCount" to bakerCount,
+                "plantSentToBranches" to sentToBranches,
+                "plantCountedByName" to countedByName
+            ).firestoreSafe()
+        )
+    }
+
     override suspend fun ensureNotesForStartedLots(
         companyId: String,
         producingBranchId: String,
@@ -529,7 +560,9 @@ class FirebaseDispatchRepository(
         var priceMissing = note.hasPriceMissing
 
         when {
-            existing != null && newRequested <= 0.0 ->
+            // Con pan ya sacado a la tienda la línea se queda (en cero pedido): es lo que
+            // dice cuánto entró, y el conteo del resto la necesita.
+            existing != null && newRequested <= 0.0 && existing.counterPulledQuantity <= 0.0 ->
                 linesCol(companyId, noteId).document(existing.id).delete()
             existing != null -> {
                 // Si el empaque todavía no tocó el número (sigue igual a lo pedido),
@@ -852,10 +885,11 @@ class FirebaseDispatchRepository(
     ) {
         val now = Clock.System.now().toEpochMilliseconds()
         val userName = currentUser.displayName.ifEmpty { currentUser.email }
-        lines.filter { it.packedQuantity > 0 }
+        // Lo que se sacó a la tienda durante el empaque ya entró al inventario.
+        lines.filter { it.stockStillToEnter() > 0 }
             .groupBy { it.productId }
             .forEach { (productId, group) ->
-                val units = group.sumOf { it.packedQuantity }
+                val units = group.sumOf { it.stockStillToEnter() }
                 runCatching {
                     finishedStockRepository.applyMovement(
                         companyId,
@@ -917,6 +951,9 @@ class FirebaseDispatchRepository(
             linesCol(companyId, noteId).document(line.id).set(
                 line.copy(receivedQuantity = line.packedQuantity).toMap()
             )
+            // Lo sacado a tienda durante el empaque ya entró: solo falta el resto.
+            val toEnter = line.stockStillToEnter()
+            if (toEnter <= 0.0) return@forEach
             finishedStockRepository.applyMovement(
                 companyId = companyId,
                 movement = FinishedStockMovement(
@@ -925,7 +962,7 @@ class FirebaseDispatchRepository(
                     branchId = note.destinationBranchId,
                     branchName = note.destinationBranchName,
                     type = FinishedMovementType.RECEPCION,
-                    quantity = line.packedQuantity,
+                    quantity = toEnter,
                     unitPriceAtMovement = line.unitWholesalePrice,
                     referenceType = FinishedMovementReference.DISPATCH,
                     referenceId = noteId,
@@ -937,21 +974,84 @@ class FirebaseDispatchRepository(
         }
     }
 
+    override suspend fun pullToPlantCounter(
+        companyId: String,
+        noteId: String,
+        deltasByLineId: Map<String, Double>,
+        currentUser: User
+    ) {
+        val note = getNote(companyId, noteId) ?: error("No se encontró el listado de la planta")
+        if (!note.isSelfDispatch) error("Solo se saca a tienda del pan de la propia planta")
+        if (note.status != DispatchStatus.DRAFT) {
+            error("El empaque de la planta ya se cerró: ese pan ya está en la tienda")
+        }
+        val linesById = note.lines.associateBy { it.id }
+        val deltas = deltasByLineId.filterValues { it != 0.0 }
+        // Todo o nada en la validación: un error a la mitad dejaría la mitad del pan adentro.
+        deltas.forEach { (lineId, delta) ->
+            val line = linesById[lineId] ?: error("Ese pan ya no está en el listado de la planta")
+            line.counterPullError(delta)?.let { error(it) }
+        }
+        val userName = currentUser.displayName.ifEmpty { currentUser.email }
+        for ((lineId, delta) in deltas) {
+            val line = linesById.getValue(lineId)
+            // La línea antes que el stock (como el encabezado en `receivePurchase`): si el
+            // movimiento falla, al cerrar la nota entra lo que falta y no se pierde pan.
+            // Suma en el servidor: dos aparatos pueden estar sacando pan a la vez.
+            linesCol(companyId, noteId).document(lineId).update(
+                mapOf("counterPulledQuantity" to incrementBy(delta))
+            )
+            finishedStockRepository.applyMovement(
+                companyId,
+                FinishedStockMovement(
+                    productId = line.productId,
+                    productName = line.productName,
+                    branchId = note.destinationBranchId,
+                    branchName = note.destinationBranchName,
+                    type = FinishedMovementType.RECEPCION,
+                    quantity = delta,
+                    unitPriceAtMovement = line.unitWholesalePrice,
+                    referenceType = FinishedMovementReference.DISPATCH,
+                    referenceId = noteId,
+                    reason = if (delta > 0) "Sacado a tienda durante el empaque"
+                             else "Corrección de lo sacado a tienda",
+                    createdByUserId = currentUser.id,
+                    createdByUserName = userName,
+                    createdAt = Clock.System.now().toEpochMilliseconds()
+                )
+            )
+        }
+        // Despierta el listener de los demás aparatos que están empacando.
+        runCatching {
+            notesCol(companyId).document(noteId).update(
+                mapOf("updatedAt" to Clock.System.now().toEpochMilliseconds()).firestoreSafe()
+            )
+        }
+    }
+
+    override suspend fun getNotesForLot(companyId: String, lotId: String): List<DispatchNote> {
+        if (lotId.isEmpty()) return emptyList()
+        return notesCol(companyId).where { "lotId" equalTo lotId }.get().documents
+            .mapNotNull { getNote(companyId, it.id) }
+    }
+
     override suspend fun aggregateDispatchInRange(
         companyId: String,
         fromMillis: Long,
         untilMillis: Long
     ): DispatchSummary = coroutineScope {
-        val notes = notesCol(companyId).get().documents
-            .map { it.toNote() }
-            .filter { it.productionDate in fromMillis until untilMillis }
+        val notes = notesInRange(companyId, fromMillis, untilMillis)
         if (notes.isEmpty()) return@coroutineScope DispatchSummary()
 
         // Solo cargamos líneas para notas DELIVERED/DELIVERED_WITH_DISCREPANCY/IN_TRANSIT/ARRIVED
         // (las que pueden tener pérdidas en tránsito). DRAFT/READY no entran al cálculo de loss.
+        // Y solo las que traen `hasDiscrepancy`: la recepción la pone con las mismas líneas que
+        // marca con `discrepancyType`, y una nota sin ella no aporta nada a las pérdidas. Leer las
+        // líneas de todas eran ~300 consultas por mes y la mayor parte de la espera del reporte
+        // (revisado 30 oct 2026: 576 notas, ninguna con discrepancia en líneas sin la bandera).
         val notesWithLines = notes.map { note ->
             async {
-                val needsLines = note.status in listOf(
+                val needsLines = note.hasDiscrepancy && note.status in listOf(
                     DispatchStatus.DELIVERED,
                     DispatchStatus.DELIVERED_WITH_DISCREPANCY,
                     DispatchStatus.ARRIVED,
@@ -1139,7 +1239,11 @@ class FirebaseDispatchRepository(
         "isSpecial" to isSpecial,
         "specialRawWeightGrams" to specialRawWeightGrams,
         "specialRecipeId" to specialRecipeId,
-        "specialRecipeName" to specialRecipeName
+        "specialRecipeName" to specialRecipeName,
+        "counterPulledQuantity" to counterPulledQuantity,
+        "plantBakerCount" to plantBakerCount,
+        "plantSentToBranches" to plantSentToBranches,
+        "plantCountedByName" to plantCountedByName
     )
 
     private fun DocumentSnapshot.toLine() = DispatchNoteLine(
@@ -1160,7 +1264,11 @@ class FirebaseDispatchRepository(
         isSpecial = runCatching { get<Boolean?>("isSpecial") }.getOrNull() ?: false,
         specialRawWeightGrams = runCatching { get<Double?>("specialRawWeightGrams") }.getOrNull() ?: 0.0,
         specialRecipeId = get<String?>("specialRecipeId") ?: "",
-        specialRecipeName = get<String?>("specialRecipeName") ?: ""
+        specialRecipeName = get<String?>("specialRecipeName") ?: "",
+        counterPulledQuantity = runCatching { get<Double?>("counterPulledQuantity") }.getOrNull() ?: 0.0,
+        plantBakerCount = runCatching { get<Double?>("plantBakerCount") }.getOrNull(),
+        plantSentToBranches = runCatching { get<Double?>("plantSentToBranches") }.getOrNull() ?: 0.0,
+        plantCountedByName = runCatching { get<String?>("plantCountedByName") }.getOrNull() ?: ""
     )
 
     private fun DocumentSnapshot.readMillis(field: String): Long =

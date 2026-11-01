@@ -326,6 +326,45 @@ a una gaveta hoy pero **todavía no es venta** (si cancela, se devuelve):
   pagos con su folio. `recordPayment` convierte el anticipo escrito a mano de un pedido viejo en
   un pago "anotado a mano" antes del primer pago real (`legacyAdvanceToMigrate`), porque el
   recálculo suma pagos y lo borraría.
+- **Cada caja ve solo los anticipos que se recogen en su sucursal** (31 oct 2026, pedido del
+  dueño: la lista mostraba a todos los clientes de la empresa). `depositsForBranch` en
+  `DepositDialogs.kt`, con `CustomerDeposit.picksUpAt` (sin sucursal de retiro = donde se dejó):
+  "Anticipos pendientes" y "Aplicar anticipo" muestran solo los de aquí; **al buscar** salen
+  también los de otras sucursales, después — el cliente que cambió de idea y vino a otra todavía
+  se puede atender.
+
+### Recordatorios de la caja: encargos y traslados (31 oct 2026, función desplegada 1 nov, sin probar en dispositivo)
+
+Pedido del dueño: que todas las cajas de la sucursal recuerden los encargos que se entregan ahí
+(con o sin anticipo) y los traslados que llegaron y nadie ha recibido.
+
+- **Franja fija sobre el catálogo** (`PosRemindersStrip`), en las dos disposiciones, solo si hay
+  algo: "Traslado de Calvario por recibir · Encargos: 1 atrasado · 3 hoy · 1 mañana". Rojo pálido
+  si hay algo atrasado, naranja si hay algo de hoy o un traslado, beige si solo de otros días. Un
+  toque abre la lista (`PosRemindersListDialog`) con el botón **Recibir** que abre el detalle del
+  traslado — o "Avísale a la encargada" si la cuenta no puede recibir (`User.canReceive`).
+- **En vivo** (`PosRemindersViewModel`, compartido en `AppViewModels`): `observeOpen` de anticipos,
+  `observeForDeliveryBranch` de pedidos y `observeIncoming` de traslados (consulta por destino, no
+  la colección entera), más un reloj de 30 s que mueve la urgencia sin cambios en Firestore. Lo
+  que otra caja recibe o entrega desaparece en todas. Se deja de escuchar al salir de la caja.
+- **Qué entra** (`buildPickupReminders`, `model/PosReminders.kt`): anticipos abiertos que se
+  recogen aquí + pedidos activos (no revendedor, de hace ≤7 días) que se entregan desde aquí y
+  **no tienen un anticipo abierto** (el que lo tiene sale una vez, con su folio). La hora del
+  pedido es texto libre: `parseDeliveryTime` entiende "10:00", "4:30 PM", "10 am"; si no se
+  entiende, el pedido es "de hoy" todo el día y no tiene aviso de la hora.
+- **Cuándo interrumpe** (un aviso a la vez, nunca encima del cobro ni de la venta exitosa):
+  - **Al abrir la caja**, una vez por turno y día: los encargos de hoy/atrasados y los traslados.
+  - **Después de una venta** (al cerrar la venta exitosa, que es cuando el cliente ya se fue):
+    primero el traslado — si llegó uno nuevo o pasaron **30 min** desde el último aviso
+    (`transferNagDue`); "Más tarde" reinicia la cuenta. Si no, "recogen en la próxima hora", una
+    vez por encargo. Cuándo se avisó vive en memoria del aparato: es de la cajera de esa caja.
+  - **Al cerrar caja** con encargos que ya pasaron de hora: aviso con "Cerrar de todos modos",
+    no bloquea (el cliente puede venir mañana, y bloquear invita a "entregarlo" sin entregarlo).
+- **A las 2 horas sin recibir, aviso al dueño** desde el servidor (`functions/transferReminders.js`,
+  cada 15 min; lógica en `transferOverdue.js` con pruebas): notificación a la sucursal destino
+  con permiso `VIEW_CASH_AUDIT` hacia el detalle del traslado. Una sola vez: marca
+  `overdueNotifiedAt` en el traslado, en transacción. Lo hace el servidor porque tiene que pasar
+  aunque ninguna tablet esté abierta.
 
 ### Venta a revendedor (oct 2026)
 
@@ -676,6 +715,17 @@ lleva cada platillo. La cocina no anota nada.
   su pan.
 - No va al P&L (igual que la venta: el costo del pan es consumo, no gasto). El conteo ya espera
   ese pan de menos.
+- **Pan asignado después (29 oct)**: un platillo nuevo aparece en la pantalla recién al llegar su
+  primera cuenta, y esa cuenta no descontaba (pasó con la primera dona de Democracia). El trigger
+  `applyDishBreadToToday` (`restaurantDishSync.js`) escucha cambios del pan de un platillo y pone
+  al día las cuentas **de hoy** que lo traen: lo ya descontado se lee del **Kardex de la cuenta**
+  (`breadFromMovements`, no de `appliedBread`) y aplica solo la diferencia. Días anteriores no se
+  tocan. Ignora canceladas y anuladas.
+- `collectPendingSale` hacía `set()` de la cuenta entera y borraba `appliedBread`/`appliedRollup`/
+  `accountedItems` (campos solo del servidor); ahora es `update()`. Por eso las cuentas recibidas
+  antes del 29 oct no tienen `appliedBread`.
+- `tools/seed-restaurant-dishes.js` da de alta los platillos que llegaron antes de existir el
+  catálogo; `tools/inspect-dish-bread.js` revisa platillos, cuentas y Kardex (solo lectura).
 
 
 ---

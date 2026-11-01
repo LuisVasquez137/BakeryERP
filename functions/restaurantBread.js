@@ -65,4 +65,30 @@ function dishIdsOf(lines) {
   return [...new Set(lines.map((l) => l.productId).filter(Boolean))];
 }
 
-module.exports = { breadNeedFor, breadDelta, dishIdsOf };
+/**
+ * El pan que ya salió por una cuenta, sumando su Kardex (`CONSUMO_RESTAURANTE` con
+ * `referenceId` = la cuenta). Es la fuente: `appliedBread` en la venta es una copia, y las
+ * cuentas recibidas en caja antes del 29 oct la perdieron.
+ */
+function breadFromMovements(movements) {
+  const out = {};
+  for (const m of movements) {
+    if (!m.productId) continue;
+    const prev = out[m.productId] || { qty: 0, name: m.productName || "" };
+    prev.qty += -(Number(m.quantity) || 0);
+    out[m.productId] = prev;
+  }
+  for (const pid of Object.keys(out)) if (Math.abs(out[pid].qty) <= EPS) delete out[pid];
+  return out;
+}
+
+/** ¿Cambió el pan asignado al platillo? (renombrarlo o verlo llegar no cuenta). */
+function breadConfigChanged(before, after) {
+  const key = (d) => JSON.stringify([
+    (d && d.breadProductIds) || [],
+    ((d && d.breadQuantities) || []).map(Number)
+  ]);
+  return key(before) !== key(after);
+}
+
+module.exports = { breadNeedFor, breadDelta, dishIdsOf, breadFromMovements, breadConfigChanged };

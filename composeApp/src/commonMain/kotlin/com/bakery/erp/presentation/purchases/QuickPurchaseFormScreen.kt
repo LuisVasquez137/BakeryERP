@@ -60,6 +60,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -165,6 +166,12 @@ fun QuickPurchaseFormScreen(
     val currentUser = authState.user
     val snackbarHostState = remember { SnackbarHostState() }
 
+    // Catálogos en vivo mientras el formulario está abierto: lo dado de alta en otro aparato
+    // aparece sin reabrir.
+    DisposableEffect(companyId) {
+        if (companyId.isNotEmpty()) viewModel.observeCatalogs(companyId)
+        onDispose { viewModel.stopObservingCatalogs() }
+    }
     LaunchedEffect(companyId, currentUser, purchaseId) {
         if (companyId.isNotEmpty() && currentUser != null) {
             // Al corregir se usa el mismo cargador que la factura: trae la compra, sus

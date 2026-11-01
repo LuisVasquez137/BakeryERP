@@ -24,6 +24,15 @@ Firestore (y especialmente JS) no tiene group-by. Patrón: cada repo expone `agg
 ### Reportes (`presentation/reports/`)
 - **SalesReport**: día/semana/mes + sucursal. KPIs (ingresos, tickets, ticket promedio, unidades), barras por día, horizontales por método de pago, top productos, cajeros, histograma horario.
 - **ProductionReport**: día/semana/mes + planta. KPIs (lotes completados, unidades, % eficiencia, merma en tránsito), paired bars planeado vs producido, por turno, por producto (badge de variación %), discrepancias por sucursal destino.
+  Sección **"Cuadre del pan en la planta"** (oct 2026): faltantes/sobrantes de la planta contra
+  el conteo del panadero, por pan y por turno, con quién contó y quién cerró el empaque. Lee las
+  notas propias de la planta con líneas; si falla, el reporte sale sin la sección. Detalle en
+  `distribucion.md`, "Sacar a tienda y el cuadre del resto".
+  **Rango en el servidor (30 oct 2026)**: notas, lotes y pedidos tardíos se piden con
+  `where productionDate/requestedDate` en `[desde, hasta)` en vez de leer la colección entera
+  (el mes de octubre leía ~2,200 docs). Se revisó que esas tres colecciones guardan la fecha como
+  número; el filtro en memoria se queda de respaldo. Lo que sigue pesando son las líneas
+  (una lectura de subcolección por nota y por lote).
 - **FinancialReport**: mensual. KPIs (ingresos, egresos, utilidad operativa, margen %, comprado, salió de caja). P&L card. Ingresos = `SalesSummary.totalRevenue`. Egresos = `ExpenseSummary.total + PayrollSummary.totalEmployerCost`. Utilidad = ingresos − egresos − planilla − mermas. Compras y flujo de caja en secciones aparte (ver abajo). Por sucursal y mermas por razón.
 
 **Las compras entran como FLUJO DE CAJA, no como egreso del P&L.** El reporte no las conocía:

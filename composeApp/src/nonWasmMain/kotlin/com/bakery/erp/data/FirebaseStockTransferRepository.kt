@@ -253,6 +253,11 @@ class FirebaseStockTransferRepository(
             snap.documents.map { it.toTransfer() }.forBranches(branchIds, fromMillis, Long.MAX_VALUE)
         }
 
+    override fun observeIncoming(companyId: String, branchId: String): Flow<List<StockTransfer>> =
+        col(companyId).where { "destinationBranchId" equalTo branchId }.snapshots.map { snap ->
+            snap.documents.map { it.toTransfer() }.filter { it.isInTransit }.sortedBy { it.sentAt }
+        }
+
     private fun List<StockTransfer>.forBranches(
         branchIds: List<String>, fromMillis: Long, untilMillis: Long
     ): List<StockTransfer> =

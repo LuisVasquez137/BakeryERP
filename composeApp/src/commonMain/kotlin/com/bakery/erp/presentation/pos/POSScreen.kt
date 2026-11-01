@@ -116,7 +116,11 @@ fun POSScreen(
     /** Comprobantes que no son ticket de venta (anticipos de clientes). */
     documentPrinter: com.bakery.erp.domain.DocumentPrinter? = null,
     /** "Sacar del mostrador": merma, accidente o regalo con la caja abierta. */
-    counterRemovalViewModel: CounterRemovalViewModel? = null
+    counterRemovalViewModel: CounterRemovalViewModel? = null,
+    /** Recordatorios: encargos por entregar y traslados por recibir en esta sucursal. */
+    remindersViewModel: PosRemindersViewModel? = null,
+    /** Abre el traslado para recibirlo. */
+    onOpenTransfer: (transferId: String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val creditState = creditViewModel?.uiState?.collectAsState()?.value
@@ -252,11 +256,24 @@ fun POSScreen(
     LaunchedEffect(cashState.error) {
         cashState.error?.let { snackbar.showSnackbar(it); cashSessionViewModel.clearError() }
     }
+    // Recordatorios de la sucursal: se escuchan mientras la caja está abierta en pantalla.
+    val reminders = remindersViewModel?.uiState?.collectAsState()?.value
+    var remindersListOpen by remember { mutableStateOf(false) }
+    var overdueOnClose by remember { mutableStateOf<List<com.bakery.erp.model.PickupReminder>>(emptyList()) }
+    val reminderBranchId = state.session?.branchId.orEmpty()
+    LaunchedEffect(companyId, reminderBranchId, sessionId) {
+        if (reminderBranchId.isNotEmpty()) remindersViewModel?.start(companyId, reminderBranchId, sessionId)
+    }
+    // Fuera de la caja no se escucha (cuándo se avisó se conserva: volver no repite el aviso).
+    DisposableEffect(remindersViewModel) { onDispose { remindersViewModel?.stop() } }
     // No se cierra el turno con cuentas en espera ni con depósitos sin boleta (decisión del dueño).
-    fun goToClose(sessionId: String) {
+    // Los encargos atrasados solo se avisan: puede que el cliente venga mañana.
+    fun goToClose(sessionId: String, overdueChecked: Boolean = false) {
+        val overdue = if (overdueChecked) emptyList() else remindersViewModel?.overduePickups().orEmpty()
         when {
             state.heldCarts.isNotEmpty() -> closeBlockedOpen = true
             pendingDeposits.isNotEmpty() -> { pendingBlocksClose = true; pendingDepositsOpen = true }
+            overdue.isNotEmpty() -> overdueOnClose = overdue
             else -> onNavigateToClose(sessionId)
         }
     }
@@ -571,6 +588,9 @@ fun POSScreen(
             if (wide) {
                 Row(Modifier.fillMaxSize().padding(padding)) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
+                        reminders?.let { r ->
+                            PosRemindersStrip(r.pickups, r.incomingTransfers, r.nowMillis, onOpen = { remindersListOpen = true })
+                        }
                         resale?.let { ResellerSaleBanner(it, onEnd = { viewModel.endResellerSale() }) }
                         HeldCartsBar(
                             held = state.heldCarts,
@@ -636,6 +656,9 @@ fun POSScreen(
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(padding)) {
+                    reminders?.let { r ->
+                        PosRemindersStrip(r.pickups, r.incomingTransfers, r.nowMillis, onOpen = { remindersListOpen = true })
+                    }
                     resale?.let { ResellerSaleBanner(it, onEnd = { viewModel.endResellerSale() }) }
                     HeldCartsBar(
                         held = state.heldCarts,
@@ -930,6 +953,7 @@ fun POSScreen(
                 }
             },
             deposits = state.openDeposits,
+            depositBranchId = state.session?.branchId.orEmpty(),
             onDepositChange = { paymentDeposit = it },
             cardRules = state.cardRules,
             invoiceOptions = if (viewModel.canInvoice()) {
@@ -978,8 +1002,38 @@ fun POSScreen(
             },
             invoice = state.invoiceProgress,
             printedAt = state.printedAt,
-            onDismiss = { viewModel.dismissLastSale() }
+            onDismiss = {
+                viewModel.dismissLastSale()
+                // Después de cobrar es cuando se puede interrumpir: el cliente ya se fue.
+                remindersViewModel?.onSaleFinished()
+            }
         )
+    }
+
+    reminders?.let { r ->
+        if (remindersListOpen) {
+            PosRemindersListDialog(
+                pickups = r.pickups, transfers = r.incomingTransfers, nowMillis = r.nowMillis, user = user,
+                onOpenTransfer = { t -> remindersListOpen = false; onOpenTransfer(t.id) },
+                onDismiss = { remindersListOpen = false }
+            )
+        }
+        // No encima del cobro ni de la venta exitosa: espera a que la pantalla quede libre.
+        val dialog = r.dialog
+        if (dialog != null && !paymentOpen && state.lastReceiptData == null && !state.isCheckingOut) {
+            PosReminderAlert(
+                dialog = dialog, nowMillis = r.nowMillis, user = user,
+                onOpenTransfer = { t -> remindersViewModel?.dismissDialog(); onOpenTransfer(t.id) },
+                onDismiss = { remindersViewModel?.dismissDialog() }
+            )
+        }
+        if (overdueOnClose.isNotEmpty()) {
+            OverduePickupsCloseDialog(
+                overdue = overdueOnClose, nowMillis = r.nowMillis,
+                onCloseAnyway = { overdueOnClose = emptyList(); goToClose(sessionId, overdueChecked = true) },
+                onDismiss = { overdueOnClose = emptyList() }
+            )
+        }
     }
 
     if (btPickerOpen) {
@@ -1131,7 +1185,8 @@ fun POSScreen(
             isBusy = state.isDepositBusy,
             onDismiss = { depositsListOpen = false },
             onReprint = { viewModel.reprintDeposit(it) },
-            onRefund = { d, reason -> user?.let { viewModel.refundDeposit(companyId, it, d, reason) } }
+            onRefund = { d, reason -> user?.let { viewModel.refundDeposit(companyId, it, d, reason) } },
+            branchId = state.session?.branchId.orEmpty()
         )
     }
 

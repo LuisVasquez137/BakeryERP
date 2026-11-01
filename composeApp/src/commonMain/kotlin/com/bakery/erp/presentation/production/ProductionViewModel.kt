@@ -59,6 +59,7 @@ import com.bakery.erp.model.isOrderedFromPlant
 import com.bakery.erp.model.StockOrderInfo
 import com.bakery.erp.model.isTransformed
 import com.bakery.erp.model.plantIngestQuantity
+import com.bakery.erp.model.isSelfDispatch
 import com.bakery.erp.model.plantIngestReason
 import com.bakery.erp.model.SourceOrderAllocation
 import com.bakery.erp.model.ProductionLotStatus
@@ -5085,7 +5086,26 @@ class ProductionViewModel(
                 //     Las dos razones se suman en `plantIngestQuantity` para que haya
                 //     un solo lugar que ingresa a la planta y no dos que puedan divergir.
                 //     En un lote para existencia es todo lo bueno: no hay pedidos.
-                activeLines.filter { it.plantIngestQuantity(lot.isForStock) > 0.0 }.forEach { line ->
+                //
+                //     Salvo el pan que la planta tiene en su propia nota (oct 2026): ese pan
+                //     se cuenta en el empaque, que es donde alguien lo tiene en la mano, y
+                //     entra al cerrar esa nota o al sacarlo a la tienda. Meterlo también acá
+                //     lo duplicaría. Ver "Sacar a tienda" en `distribucion.md`.
+                val countedInPacking = runCatching {
+                    dispatchRepository.getNotesForLot(companyId, lot.id)
+                        .filter { it.isSelfDispatch && it.status != DispatchStatus.CANCELLED }
+                        .flatMap { n -> n.lines.map { it.productId } }
+                        .toSet()
+                }.getOrElse {
+                    warnings.add(
+                        "No se pudo revisar el listado de la planta: el pan de más entró al " +
+                            "inventario como antes. Si también lo cuentan en el empaque, revísenlo."
+                    )
+                    emptySet()
+                }
+                activeLines.filter {
+                    it.plantIngestQuantity(lot.isForStock) > 0.0 && it.productId !in countedInPacking
+                }.forEach { line ->
                     runCatching {
                         finishedStockRepository.applyMovement(
                             companyId,

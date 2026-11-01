@@ -1,5 +1,7 @@
 package com.bakery.erp.domain
 
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.model.BranchStock
 import com.bakery.erp.model.Ingredient
 import com.bakery.erp.model.PurchaseFormat
@@ -28,6 +30,12 @@ data class NewStockLot(
 
 interface IngredientRepository {
     suspend fun getIngredients(companyId: String): List<Ingredient>
+
+    /**
+     * El catálogo en vivo, con sus presentaciones: una presentación o un insumo dado de alta en
+     * otro aparato aparece en la factura que ya está abierta. Por defecto, una sola lectura.
+     */
+    fun observeIngredients(companyId: String): Flow<List<Ingredient>> = flow { emit(getIngredients(companyId)) }
     suspend fun addIngredient(companyId: String, ingredient: Ingredient)
     suspend fun updateIngredient(companyId: String, ingredient: Ingredient)
     suspend fun deleteIngredient(companyId: String, ingredientId: String)

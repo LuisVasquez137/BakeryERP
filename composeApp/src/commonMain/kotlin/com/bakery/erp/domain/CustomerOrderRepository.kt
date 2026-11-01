@@ -12,6 +12,12 @@ interface CustomerOrderRepository {
 
     fun observeOrders(companyId: String): Flow<List<CustomerOrder>>
 
+    /**
+     * Pedidos que se entregan desde [branchId] (recoge ahí o sale de ahí a domicilio), en vivo y
+     * de cualquier fecha: los recordatorios de la caja filtran por estado y día.
+     */
+    fun observeForDeliveryBranch(companyId: String, branchId: String): Flow<List<CustomerOrder>>
+
     /** Pedidos del cliente externo dado (sus propios encargos — vista del revendedor). */
     suspend fun getOrdersForCustomer(companyId: String, customerId: String): List<CustomerOrder>
 

@@ -8,6 +8,8 @@ import com.bakery.erp.model.customerDepositFolio
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.where
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlin.math.round
 import kotlin.time.Clock
 
@@ -45,6 +47,11 @@ class FirebaseCustomerDepositRepository(
             // Lo que se entrega primero, primero: es lo que hay que preparar. Sin fecha, al final.
             .sortedWith(compareBy<CustomerDeposit> { if (it.deliveryAt > 0) it.deliveryAt else Long.MAX_VALUE }
                 .thenByDescending { it.receivedAt })
+
+    override fun observeOpen(companyId: String): Flow<List<CustomerDeposit>> =
+        col(companyId).where { "status" equalTo CustomerDepositStatus.OPEN }.snapshots.map { snap ->
+            snap.documents.map { it.toDeposit() }.filter { it.isOpen }
+        }
 
     override suspend fun get(companyId: String, id: String): CustomerDeposit? =
         runCatching { col(companyId).document(id).get() }.getOrNull()

@@ -26,6 +26,12 @@ import com.bakery.erp.model.Permission
 import com.bakery.erp.model.ProductionShift
 import com.bakery.erp.model.User
 import com.bakery.erp.model.applyBranchOrder
+import com.bakery.erp.model.PlantRemainder
+import com.bakery.erp.model.PriceSourceTag
+import com.bakery.erp.model.ProductionLotLine
+import com.bakery.erp.model.isSelfDispatch
+import com.bakery.erp.model.plantRemainderFor
+import com.bakery.erp.model.plantRemainderReason
 import com.bakery.erp.model.canAccessBranch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -118,7 +124,17 @@ data class PackingMatrixUiState(
      * ([Branch.dispatchBranchOrder]). Vacío = alfabético. Se guarda en la planta y
      * no en el dispositivo: es el orden físico en que se arman las canastas.
      */
-    val branchOrder: List<String> = emptyList()
+    val branchOrder: List<String> = emptyList(),
+    /**
+     * Cuadre de cada pan que la planta tiene en su propia nota, por `productId`: lo que contó
+     * el panadero, lo que se fue a las sucursales y lo que ya está en tienda (ver
+     * `PlantCounterPull.kt`). Vacío si la planta no tiene nota propia en el turno.
+     */
+    val plantRemainders: Map<String, PlantRemainder> = emptyMap(),
+    /** "Sacar a tienda" escribiendo: bloquea el botón para que un doble toque no meta el pan dos veces. */
+    val isPulling: Boolean = false,
+    /** Acuse de lo que se acaba de pasar a la tienda. */
+    val lastPullSummary: String? = null
 )
 
 /** Unidades que un viaje anterior del día dejó debiendo, con el motivo que se anotó. */
@@ -748,6 +764,8 @@ class DispatchViewModel(
                 )
             }.onSuccess { result ->
                 _packingState.update { it.copy(isClosing = false, lastCloseResult = result) }
+                // Lo que acaba de salir sigue contando para el cuadre de la planta.
+                refreshPlantCountSources(companyId)
                 // Efectos que no deben tumbar el cierre si fallan: el turno ya cerró.
                 runCatching {
                     absorbLeftoverIntoPlant(companyId, notesAtClose, currentUser, shiftName)
@@ -778,9 +796,16 @@ class DispatchViewModel(
     ) {
         val plantId = _packingState.value.producingBranchId
         val plantName = _packingState.value.producingBranches.find { it.id == plantId }?.name.orEmpty()
+        // El pan que la planta tiene en su propia nota se cuenta al cerrarla: lo que no se
+        // mandó sigue en el estante y entra con ese conteo. Ingresarlo acá lo duplicaría.
+        val countedByPlant = notes.filter { it.isSelfDispatch }
+            .flatMap { n -> n.lines.map { it.productId } }.toSet()
         val leftoverByProduct = mutableMapOf<String, Pair<String, Double>>()
-        for (note in notes) {
+        // Solo las notas que este cierre sí cerró: una que sigue en empaque todavía puede
+        // cambiar, y se ingresaría otra vez en el siguiente cierre.
+        for (note in notes.filter { it.isReadyToClose() && !it.isSelfDispatch }) {
             for (line in note.lines) {
+                if (line.productId in countedByPlant) continue
                 val leftover = line.requestedQuantity - line.packedQuantity
                 if (leftover <= 0.0) continue
                 val previous = leftoverByProduct[line.productId]
@@ -842,8 +867,11 @@ class DispatchViewModel(
                     companyId,
                     AppNotification(
                         type = NotificationType.DISPATCH_QUANTITY_CHANGED,
-                        title = if (anyShort) "⚠ Tu envío de $shiftName va incompleto"
-                                else "⚠ Tu envío de $shiftName lleva de más",
+                        title = when {
+                            note.isSelfDispatch -> "Cuadre del pan que quedó en la planta ($shiftName)"
+                            anyShort -> "⚠ Tu envío de $shiftName va incompleto"
+                            else -> "⚠ Tu envío de $shiftName lleva de más"
+                        },
                         body = detail,
                         targetBranchIds = listOf(note.destinationBranchId),
                         requiredPermission = Permission.RECEIVE_DISPATCH.name,
@@ -857,6 +885,11 @@ class DispatchViewModel(
             }
         }
     }
+
+    /** Misma regla que `closePackingForBranchDateShift` para saber qué notas cierra. */
+    private fun DispatchNote.isReadyToClose(): Boolean =
+        lines.isNotEmpty() && lines.all { it.lineCheckedAt != null } &&
+            lines.none { it.priceSource == PriceSourceTag.NONE && it.packedQuantity > 0 }
 
     fun clearPackingError() { _packingState.update { it.copy(error = null) } }
     fun clearPackingCloseResult() { _packingState.update { it.copy(lastCloseResult = null) } }
@@ -882,6 +915,10 @@ class DispatchViewModel(
         // reaplicarlo sobre las nuevas notas mostraría marcas que no corresponden.
         pendingLineChecks.clear()
         pendingPackedQuantities.clear()
+        closedShiftNotes = emptyList()
+        shiftLotLines = emptyList()
+        plantCountSourcesLoaded = false
+        _packingState.update { it.copy(plantRemainders = emptyMap(), lastPullSummary = null) }
         val s = _packingState.value
         if (companyId.isEmpty() || s.producingBranchId.isEmpty() || s.shiftId.isEmpty()) {
             _packingState.update { it.copy(notes = emptyList(), isLoading = false) }
@@ -944,7 +981,142 @@ class DispatchViewModel(
                         { it.destinationBranchName }
                     )
                     _packingState.update { it.copy(notes = ordered, isLoading = false) }
+                    if (!plantCountSourcesLoaded) {
+                        plantCountSourcesLoaded = true
+                        refreshPlantCountSources(companyId)
+                    } else recomputePlantRemainders()
                 }
+        }
+    }
+
+    // ── Pan que se queda en la planta: sacar a tienda y cuadre del resto ─────────
+
+    /**
+     * Lo que el listener del empaque no trae: las notas del turno que ya se cerraron (el
+     * listener solo ve DRAFT, y lo que se fue en el primer viaje cuenta para el cuadre) y el
+     * conteo del panadero en los lotes. Se leen al abrir el turno y al ir a contar, no con cada
+     * marca: el cuadre se recalcula en memoria con lo que ya hay.
+     */
+    private var closedShiftNotes: List<DispatchNote> = emptyList()
+    private var shiftLotLines: List<ProductionLotLine> = emptyList()
+    private var plantCountSourcesLoaded = false
+
+    fun refreshPlantCountSources(companyId: String) {
+        val s = _packingState.value
+        if (s.notes.none { it.isSelfDispatch }) {
+            _packingState.update { it.copy(plantRemainders = emptyMap()) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val (from, until) = dayBounds(s.dayMillis)
+                val headers = repository.getNotesInRange(companyId, from, until).filter {
+                    it.originBranchId == s.producingBranchId && it.shiftId == s.shiftId &&
+                        it.status != DispatchStatus.CANCELLED
+                }
+                val draftIds = s.notes.map { it.id }.toSet()
+                val closed = coroutineScope {
+                    headers.filter { it.id !in draftIds }
+                        .map { h -> async { repository.getNote(companyId, h.id) } }
+                        .awaitAll().filterNotNull()
+                }
+                val lotIds = (headers.map { it.lotId } + s.notes.map { it.lotId })
+                    .filter { it.isNotEmpty() }.distinct()
+                val lines = coroutineScope {
+                    lotIds.map { id -> async { productionRepository.getLotLines(companyId, id) } }
+                        .awaitAll().flatten()
+                }
+                closed to lines
+            }.onSuccess { (closed, lines) ->
+                closedShiftNotes = closed
+                shiftLotLines = lines
+                recomputePlantRemainders()
+            }
+        }
+    }
+
+    private fun recomputePlantRemainders() {
+        val s = _packingState.value
+        val self = s.notes.filter { it.isSelfDispatch }
+        if (self.isEmpty()) {
+            _packingState.update { it.copy(plantRemainders = emptyMap()) }
+            return
+        }
+        val draftIds = s.notes.map { it.id }.toSet()
+        val all = s.notes + closedShiftNotes.filter { it.id !in draftIds }
+        val result = self.flatMap { it.lines }.map { it.productId }.distinct().associateWith { pid ->
+            plantRemainderFor(pid, s.producingBranchId, all, shiftLotLines)
+        }
+        _packingState.update { it.copy(plantRemainders = result) }
+    }
+
+    /**
+     * "Sacar a tienda": [unitsByLineId] son líneas de la nota de la planta y lo que se saca de
+     * cada una (negativo = corregir lo sacado de más). Entra al inventario de la tienda ya.
+     */
+    fun pullToPlantCounter(companyId: String, currentUser: User, unitsByLineId: Map<String, Double>) {
+        val s = _packingState.value
+        if (s.isPulling) return
+        val note = s.notes.firstOrNull { it.isSelfDispatch } ?: return
+        val deltas = unitsByLineId.filterValues { it != 0.0 }
+        if (deltas.isEmpty()) return
+        _packingState.update { it.copy(isPulling = true, error = null, lastPullSummary = null) }
+        viewModelScope.launch {
+            runCatching { repository.pullToPlantCounter(companyId, note.id, deltas, currentUser) }
+                .onSuccess {
+                    val names = note.lines.associate { it.id to it.productName }
+                    val detail = deltas.entries.joinToString(", ") { (lineId, units) ->
+                        val sign = if (units > 0) "" else "−"
+                        "$sign${kotlin.math.abs(units).toInt()} ${names[lineId].orEmpty()}"
+                    }
+                    // Optimista: el listener lo confirma enseguida, pero el número de "en
+                    // tienda" tiene que cambiar ya, que es lo que mira quien saca el pan.
+                    _packingState.update { st ->
+                        st.copy(
+                            isPulling = false,
+                            lastPullSummary = "Ya está en la tienda: $detail",
+                            notes = st.notes.map { n ->
+                                if (n.id != note.id) n
+                                else n.copy(lines = n.lines.map { l ->
+                                    deltas[l.id]?.let { d -> l.copy(counterPulledQuantity = l.counterPulledQuantity + d) } ?: l
+                                })
+                            }
+                        )
+                    }
+                    recomputePlantRemainders()
+                }
+                .onFailure { err ->
+                    _packingState.update { it.copy(isPulling = false, error = err.message) }
+                }
+        }
+    }
+
+    fun clearPullSummary() { _packingState.update { it.copy(lastPullSummary = null) } }
+
+    /**
+     * Cierra el conteo de un pan de la planta: [countedOnRack] es lo que quedó en el estante,
+     * sin lo que ya está en tienda. Lo que se queda en la planta es la suma de los dos, y si no
+     * cuadra con el panadero la diferencia queda escrita en la línea.
+     */
+    fun savePlantRemainderCount(
+        companyId: String, currentUser: User, noteId: String, lineId: String, countedOnRack: Double
+    ) {
+        val line = _packingState.value.notes.find { it.id == noteId }?.lines?.find { it.id == lineId } ?: return
+        val remainder = _packingState.value.plantRemainders[line.productId]
+        val reason = plantRemainderReason(remainder?.differenceFor(countedOnRack))
+        applyPackedQuantity(companyId, noteId, lineId, line.counterPulledQuantity + countedOnRack, reason)
+        if (line.lineCheckedAt == null) toggleLineChecked(companyId, noteId, lineId, currentlyChecked = false)
+        // La foto para el reporte del cuadre. Si falla no se deshace el conteo: el número
+        // empacado es lo que importa y la razón ya dice la diferencia.
+        viewModelScope.launch {
+            runCatching {
+                repository.recordPlantRemainderCount(
+                    companyId, noteId, lineId,
+                    bakerCount = remainder?.bakerCount,
+                    sentToBranches = remainder?.sentToBranches ?: 0.0,
+                    countedByName = currentUser.displayName
+                )
+            }
         }
     }
 

@@ -69,6 +69,7 @@ import com.bakery.erp.model.packagesToBaseUnitOrNull
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.ingredients.IngredientPickerDialog
 import com.bakery.erp.presentation.pos.ProductPickerDialog
+import com.bakery.erp.ui.AdaptiveBottomBar
 import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.theme.BrandColors
@@ -190,7 +191,7 @@ fun StockTransferFormScreen(
             },
             bottomBar = {
                 Surface(color = BrandColors.Ivory, shadowElevation = 8.dp) {
-                    AdaptiveContainer {
+                    AdaptiveBottomBar {
                         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
                             if (unresolved) Text(
                                 "Hay una cantidad vacía o que no se puede convertir a la unidad del inventario.",

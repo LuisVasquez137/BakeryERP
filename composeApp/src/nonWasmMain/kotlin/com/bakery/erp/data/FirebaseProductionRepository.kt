@@ -880,7 +880,12 @@ class FirebaseProductionRepository(
         fromMillis: Long,
         untilMillis: Long
     ): ProductionSummary = coroutineScope {
-        val lots = lotsCol(companyId).get().documents
+        // Rango en el servidor (las fechas son número, revisado 30 oct 2026); el filtro en
+        // memoria se queda por si llega un doc viejo con otro tipo.
+        val lots = lotsCol(companyId).where {
+            ("productionDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("productionDate" lessThan untilMillis.toDouble())
+        }.get().documents
             .map { it.toLot() }
             .filter {
                 it.productionDate in fromMillis until untilMillis &&
@@ -951,7 +956,10 @@ class FirebaseProductionRepository(
             }
 
         // Pedidos tardíos PENDING en el rango
-        val lateOrderCount = ordersCol(companyId).get().documents
+        val lateOrderCount = ordersCol(companyId).where {
+            ("requestedDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("requestedDate" lessThan untilMillis.toDouble())
+        }.get().documents
             .map { it.toOrder() }
             .count {
                 it.isLateOrder && it.status == ProductionOrderStatus.PENDING &&

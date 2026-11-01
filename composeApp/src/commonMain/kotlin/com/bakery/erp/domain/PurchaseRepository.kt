@@ -1,5 +1,6 @@
 package com.bakery.erp.domain
 
+import kotlinx.coroutines.flow.flow
 import com.bakery.erp.domain.report.PurchaseSummary
 import com.bakery.erp.model.Purchase
 import com.bakery.erp.model.PurchaseLine
@@ -11,6 +12,10 @@ interface PurchaseRepository {
 
     /** Lista de compras en vivo: otro equipo registra una y aparece sin reiniciar. */
     fun observePurchases(companyId: String): Flow<List<Purchase>>
+
+    /** Encabezado de una compra en vivo (abonos, edición, borrado desde otro aparato); null si no existe. */
+    fun observePurchase(companyId: String, purchaseId: String): Flow<Purchase?> =
+        flow { emit(getPurchase(companyId, purchaseId)) }
 
     /**
      * Compras del rango, agregadas para el reporte financiero. Ver [aggregatePurchases]:

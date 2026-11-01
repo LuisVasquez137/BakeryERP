@@ -541,3 +541,8 @@ exports.ingestExternalSale = onRequest(
     return res.status(200).json({ ok: true, saleId: externalId, branchId, day: day.date });
   }
 );
+
+// Los usa `restaurantDishSync.js` (pan asignado después de llegar la cuenta).
+exports.businessDayOf = businessDayOf;
+exports.applyBreadDelta = applyBreadDelta;
+exports.loadConfig = loadConfig;

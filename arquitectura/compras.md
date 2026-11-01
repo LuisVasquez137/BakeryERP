@@ -490,3 +490,25 @@ la colección y `PurchaseViewModel.loadPurchases` la colecciona en un `Job` prop
 Antes una compra registrada en otro equipo no aparecía hasta reiniciar la app. El detalle de
 una compra sigue siendo lectura al abrirlo (un abono hecho en otro equipo con el detalle
 abierto se ve al volver a entrar). Reportes y ficha del proveedor siguen con `getPurchases`.
+
+
+### Compras en vivo entre aparatos (30 oct 2026)
+
+Antes solo la lista escuchaba (`observePurchases`, 16 oct); el resto se leía una vez y había que
+reiniciar para ver lo de otro aparato.
+
+- **Detalle**: `observePurchaseDetail` escucha el encabezado (`observePurchase`) mientras la
+  pantalla está abierta y relee líneas y abonos en cada cambio (abonar y corregir reescriben el
+  encabezado). Si lo borran en otro aparato, queda en null.
+- **Catálogos del formulario** (factura y compra rápida): `observeCatalogs` escucha insumos,
+  productos y proveedores mientras el form está abierto. Recalcula lo del proveedor elegido con el
+  mismo filtro que la captura, más lo que la factura ya trae (`draftLines` + `editingOriginalLines`).
+  Antes el catálogo de reventa se cargaba una sola vez (`isEmpty()`) y un producto nuevo no salía
+  hasta reiniciar.
+- **Presentaciones de insumo**: viven en subcolección y su cambio no avisa al listener del insumo.
+  Cada escritura de presentación (`addPurchaseFormat`, `updatePurchaseFormatCost`, y al final de
+  `addIngredient`/`updateIngredient`) marca el insumo con `formatsVersion` (Double: la web no
+  acepta Long, escritura parcial). `observeIngredients` relee las presentaciones solo de los
+  insumos cuyo `updatedAt|formatsVersion` cambió. Una versión vieja de la app en otro aparato no
+  pone la marca: lo que agregue se ve al reabrir el formulario.
+- Las presentaciones de reventa son arreglos en el doc del producto: el listener las trae solas.

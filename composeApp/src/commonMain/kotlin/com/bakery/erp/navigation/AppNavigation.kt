@@ -1363,7 +1363,9 @@ fun AppNavigation(
                     bluetoothPrinterManager = bluetoothPrinterManager,
                     creditViewModel = creditViewModel,
                     documentPrinter = vms.documentPrinter,
-                    counterRemovalViewModel = vms.counterRemoval
+                    counterRemovalViewModel = vms.counterRemoval,
+                    remindersViewModel = vms.posReminders,
+                    onOpenTransfer = { id -> navController.navigate(Screen.StockTransferDetail.route(id)) }
                 )
             }
         }

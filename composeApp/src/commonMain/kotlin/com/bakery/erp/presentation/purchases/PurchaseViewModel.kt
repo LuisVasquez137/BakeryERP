@@ -256,6 +256,44 @@ class PurchaseViewModel(
         purchasesJob = null
     }
 
+    private var detailJob: Job? = null
+
+    /**
+     * El detalle en vivo mientras está en pantalla: un abono, una corrección o el borrado hecho
+     * en otro aparato se ven sin salir. Cada cambio del encabezado relee líneas y abonos (los
+     * dos reescriben el encabezado: `paidAmount`, `updatedAt`). Lo suelta [stopObservingPurchaseDetail].
+     */
+    fun observePurchaseDetail(companyId: String, purchaseId: String) {
+        detailJob?.cancel()
+        _uiState.update { it.copy(isDetailLoading = it.selectedPurchase?.id != purchaseId) }
+        detailJob = viewModelScope.launch {
+            purchaseRepository.observePurchase(companyId, purchaseId)
+                .catch { loadPurchaseDetail(companyId, purchaseId) }
+                .collect { purchase ->
+                    val lines = if (purchase != null)
+                        runCatching { purchaseRepository.getLines(companyId, purchaseId) }.getOrElse { emptyList() }
+                    else emptyList()
+                    if (lines.any { it.productId.isNotEmpty() }) ensureResaleCatalog(companyId)
+                    val payments = if (purchase != null)
+                        runCatching { purchaseRepository.getPayments(companyId, purchaseId) }.getOrElse { emptyList() }
+                    else emptyList()
+                    _uiState.update {
+                        it.copy(
+                            selectedPurchase = purchase?.withFallbackTotal(lines),
+                            selectedPurchaseLines = lines,
+                            selectedPurchasePayments = payments,
+                            isDetailLoading = false
+                        )
+                    }
+                }
+        }
+    }
+
+    fun stopObservingPurchaseDetail() {
+        detailJob?.cancel()
+        detailJob = null
+    }
+
     fun loadPurchaseDetail(companyId: String, purchaseId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isDetailLoading = true) }
@@ -383,6 +421,71 @@ class PurchaseViewModel(
     }
 
     // ── Formulario ───────────────────────────────────────────────────────────
+
+    private var catalogJobs: List<Job> = emptyList()
+
+    /**
+     * Catálogos del formulario en vivo mientras está abierto: un insumo, una presentación, un
+     * producto de reventa o un proveedor dado de alta en otro aparato (o en Productos/Insumos
+     * de este) aparece sin reabrir. Antes se leían una vez y el de reventa quedaba fijo hasta
+     * reiniciar la app. Lo suelta [stopObservingCatalogs].
+     */
+    fun observeCatalogs(companyId: String) {
+        stopObservingCatalogs()
+        catalogJobs = listOf(
+            viewModelScope.launch {
+                ingredientRepository.observeIngredients(companyId).catch { }.collect { all ->
+                    _uiState.update { it.withIngredientCatalog(all.filter { ing -> ing.active }) }
+                }
+            },
+            viewModelScope.launch {
+                productRepository.observeProducts(companyId).catch { }.collect { all ->
+                    _uiState.update { it.withProductCatalog(all) }
+                }
+            },
+            viewModelScope.launch {
+                supplierRepository.observeSuppliers(companyId).catch { }.collect { all ->
+                    _uiState.update { st ->
+                        // Inactivos fuera, salvo el elegido (una compra vieja puede tenerlo).
+                        st.copy(suppliers = all.filter { it.active || it.id == st.selectedSupplier?.id })
+                    }
+                }
+            }
+        )
+    }
+
+    fun stopObservingCatalogs() {
+        catalogJobs.forEach { it.cancel() }
+        catalogJobs = emptyList()
+    }
+
+    /**
+     * Mismo filtro que [loadIngredientsBySupplier] y [loadPurchaseForEdit]: lo que el proveedor
+     * vende, más lo que la factura ya trae aunque le hayan quitado la presentación (si no, su
+     * línea quedaría sumando sin fila en pantalla). Sin proveedor elegido no se toca.
+     */
+    private fun PurchaseUiState.withIngredientCatalog(all: List<Ingredient>): PurchaseUiState {
+        val supplierId = selectedSupplier?.id ?: return copy(allIngredients = all)
+        val inInvoice = (draftLines + editingOriginalLines).map { it.ingredientId }.filter { it.isNotEmpty() }.toSet()
+        val (supplies, production) = all.filter { ing ->
+            ing.purchaseFormats.any { it.supplierId == supplierId } || ing.id in inInvoice
+        }.sortedBy { it.name.lowercase() }
+            .partition { it.usage == IngredientUsage.SUPPLY }
+        return copy(allIngredients = all, supplierIngredients = production, supplierSupplies = supplies)
+    }
+
+    private fun PurchaseUiState.withProductCatalog(all: List<Product>): PurchaseUiState {
+        val resale = all.filter { it.active && !it.isInHouseProduced }.sortedBy { it.name.lowercase() }
+        val supplierId = selectedSupplier?.id ?: return copy(allResaleProducts = resale)
+        val inInvoice = (draftLines + editingOriginalLines).map { it.productId }.filter { it.isNotEmpty() }.toSet()
+        return copy(
+            allResaleProducts = resale,
+            supplierResaleProducts = all.filter { p ->
+                (p.active && !p.isInHouseProduced && p.suppliedBy(supplierId)) || p.id in inInvoice
+            }.sortedBy { it.name.lowercase() }
+        )
+    }
+
 
     fun loadFormData(companyId: String, currentUser: User) {
         // La configuración de la empresa va en su PROPIA corrutina, no al final de la

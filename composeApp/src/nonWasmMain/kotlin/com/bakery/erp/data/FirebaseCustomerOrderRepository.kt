@@ -46,6 +46,11 @@ class FirebaseCustomerOrderRepository(
             snapshot.documents.map { it.toOrder() }
         }
 
+    override fun observeForDeliveryBranch(companyId: String, branchId: String): Flow<List<CustomerOrder>> =
+        ordersCol(companyId).where { "deliveryBranchId" equalTo branchId }.snapshots.map { snapshot ->
+            snapshot.documents.map { it.toOrder() }
+        }
+
     override suspend fun getOrdersForCustomer(
         companyId: String,
         customerId: String

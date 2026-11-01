@@ -49,6 +49,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,8 +112,10 @@ fun PurchaseDetailScreen(
     val companyId = authState.user?.orgId ?: ""
     val currentUser = authState.user
 
-    LaunchedEffect(purchaseId, companyId) {
-        if (companyId.isNotEmpty()) viewModel.loadPurchaseDetail(companyId, purchaseId)
+    // En vivo mientras está en pantalla: abonos y correcciones de otro aparato llegan solos.
+    DisposableEffect(purchaseId, companyId) {
+        if (companyId.isNotEmpty()) viewModel.observePurchaseDetail(companyId, purchaseId)
+        onDispose { viewModel.stopObservingPurchaseDetail() }
     }
     LaunchedEffect(state.isDeleted) {
         if (state.isDeleted) { viewModel.clearDeleted(); onNavigateBack() }

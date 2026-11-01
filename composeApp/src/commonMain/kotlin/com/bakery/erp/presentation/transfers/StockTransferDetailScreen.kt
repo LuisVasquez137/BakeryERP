@@ -63,6 +63,7 @@ import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.model.quantityLabel
 import com.bakery.erp.presentation.auth.AuthViewModel
+import com.bakery.erp.ui.AdaptiveBottomBar
 import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.theme.BrandChip
@@ -165,7 +166,7 @@ fun StockTransferDetailScreen(
             bottomBar = {
                 if (t != null && user != null && (sending || user.canCancelRequest(t))) {
                     Surface(color = BrandColors.Ivory, shadowElevation = 8.dp) {
-                        AdaptiveContainer {
+                        AdaptiveBottomBar {
                             Row(
                                 Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -186,7 +187,7 @@ fun StockTransferDetailScreen(
                     }
                 } else if (t != null && user != null && (receiving || user.canCancel(t))) {
                     Surface(color = BrandColors.Ivory, shadowElevation = 8.dp) {
-                        AdaptiveContainer {
+                        AdaptiveBottomBar {
                             Row(
                                 Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)

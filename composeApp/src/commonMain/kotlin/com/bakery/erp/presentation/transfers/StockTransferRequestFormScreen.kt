@@ -62,6 +62,7 @@ import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.tripTitle
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.pos.ProductPickerDialog
+import com.bakery.erp.ui.AdaptiveBottomBar
 import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.theme.BrandColors
@@ -160,7 +161,7 @@ fun StockTransferRequestFormScreen(
             },
             bottomBar = {
                 Surface(color = BrandColors.Ivory, shadowElevation = 8.dp) {
-                    AdaptiveContainer {
+                    AdaptiveBottomBar {
                         Button(
                             onClick = { user?.let { viewModel.request(companyId, buildDraft(), it) } },
                             enabled = canRequest,

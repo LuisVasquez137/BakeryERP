@@ -221,6 +221,10 @@ actual fun createAppViewModels(): AppViewModels {
             com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo),
             branchRepo, productRepoJs, ingredientRepo, finishedStockRepo, notificationRepo
         ),
+        posReminders = com.bakery.erp.presentation.pos.PosRemindersViewModel(
+            com.bakery.erp.data.FirebaseCustomerDepositRepository(firestore), customerOrderRepo,
+            com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo)
+        ),
         cashRegisterAdmin = CashRegisterAdminViewModel(cashRegisterRepo, branchRepo, cashSessionRepo),
         posCategoryAdmin = POSCategoryAdminViewModel(posCategoryRepo, productRepoJs, branchRepo),
         packagingAdmin = com.bakery.erp.presentation.pos.admin.PackagingAdminViewModel(packagingItemRepo),

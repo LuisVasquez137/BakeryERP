@@ -131,6 +131,12 @@ exports.sendNotificationPush = onDocumentCreated(
 // desplegarlo solo (`firebase deploy --only functions:ingestExternalSale`).
 exports.ingestExternalSale = require("./externalSales").ingestExternalSale;
 
+// Pan asignado a un platillo después de venderse: pone al día las cuentas de hoy.
+exports.applyDishBreadToToday = require("./restaurantDishSync").applyDishBreadToToday;
+
+// Traslado que lleva 2 horas sin recibirse: aviso al dueño. Ver transferOverdue.js.
+exports.avisarTrasladosSinRecibir = require("./transferReminders").avisarTrasladosSinRecibir;
+
 // ── Facturación electrónica (FEL, Digifact) ──────────────────────────────────
 // Ver fel/felFunctions.js. Las credenciales de cada NIT viven en `FelCredentials`, una
 // colección que las reglas no abren a la app.

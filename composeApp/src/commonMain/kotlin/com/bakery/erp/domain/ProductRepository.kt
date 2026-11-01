@@ -1,9 +1,14 @@
 package com.bakery.erp.domain
 
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.model.Product
 
 interface ProductRepository {
     suspend fun getProducts(companyId: String): List<Product>
+
+    /** El catálogo en vivo (un producto o presentación nueva aparece sin reabrir). Por defecto, una lectura. */
+    fun observeProducts(companyId: String): Flow<List<Product>> = flow { emit(getProducts(companyId)) }
     suspend fun addProduct(companyId: String, product: Product)
     suspend fun updateProduct(companyId: String, product: Product)
     suspend fun deleteProduct(companyId: String, productId: String)

@@ -240,6 +240,7 @@ val appModule = module {
     single { SaleHistoryViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.CounterRemovalViewModel(get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.transfers.StockTransferViewModel(get(), get(), get(), get(), get(), get()) }
+    single { com.bakery.erp.presentation.pos.PosRemindersViewModel(get(), get(), get()) }
     single { CashRegisterAdminViewModel(get(), get(), get()) }
     single { POSCategoryAdminViewModel(get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.admin.PackagingAdminViewModel(get()) }

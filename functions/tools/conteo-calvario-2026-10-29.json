@@ -1,0 +1,351 @@
+{
+ "branchId": "53c294ebcae3b67508c3ddb786c01324",
+ "reason": "Conteo físico 29 oct 2026 (arranque POS Calvario)",
+ "items": [
+  {
+   "name": "Pan de molde",
+   "qty": 49,
+   "note": "Pan molde bolsas 36+13"
+  },
+  {
+   "name": "Chiquiadores en cajita",
+   "qty": 30,
+   "note": "Cajitas de galletas y cheq 30 (supuesto: chiquiadores en cajita)"
+  },
+  {
+   "name": "Magdalena marmoleada",
+   "qty": 1
+  },
+  {
+   "name": "Magdalena de naranja",
+   "qty": 1
+  },
+  {
+   "name": "Magdalena de vainilla",
+   "qty": 1
+  },
+  {
+   "name": "Magdalena de almendra",
+   "qty": 1
+  },
+  {
+   "name": "Zepelin de naranja",
+   "qty": 1
+  },
+  {
+   "name": "Zepelin de almendra",
+   "qty": 1
+  },
+  {
+   "name": "Zepelin de fruta cristalizada",
+   "qty": 1,
+   "note": "Zepelin fruta"
+  },
+  {
+   "name": "Miga de pan",
+   "qty": 20,
+   "note": "Bol miga"
+  },
+  {
+   "name": "Chocolate Artesanal",
+   "qty": 9
+  },
+  {
+   "name": "Chocolate de cardamomo",
+   "qty": 9
+  },
+  {
+   "name": "Chocolate de canela",
+   "qty": 6
+  },
+  {
+   "name": "Café De Cereales",
+   "qty": 2,
+   "note": "Bol café"
+  },
+  {
+   "name": "Queso De Colomba",
+   "qty": 8,
+   "note": "Queso colomba"
+  },
+  {
+   "name": "Coca cola 600 Ml",
+   "qty": 6,
+   "note": "Coca desechable 600"
+  },
+  {
+   "name": "Coca Cola 355 Ml",
+   "qty": 6,
+   "note": "Coca desechable 355"
+  },
+  {
+   "name": "Coca Cola Lata",
+   "qty": 16
+  },
+  {
+   "name": "Gelatina mosaico",
+   "qty": 9,
+   "note": "Gelatina"
+  },
+  {
+   "name": "Pie De Calabaza",
+   "qty": 4,
+   "note": "Pie calabaza (supuesto: enteros)"
+  },
+  {
+   "name": "Pie de queso",
+   "qty": 2
+  },
+  {
+   "name": "Pie de queso fresa",
+   "qty": 1,
+   "note": "Pie queso fresa (se lee 1, con borrón)"
+  },
+  {
+   "name": "Pastel frio de frutas",
+   "qty": 1,
+   "note": "Pastel fruta"
+  },
+  {
+   "name": "Pastel tres leches entero mediano (aluminio)",
+   "qty": 1,
+   "note": "Pastel entero aluminio"
+  },
+  {
+   "name": "Rosca desabrida",
+   "qty": 13,
+   "note": "Rosca desabrida P"
+  },
+  {
+   "name": "Campechanita",
+   "qty": 12,
+   "note": "Campechanita P"
+  },
+  {
+   "name": "Campechana grande",
+   "qty": 4,
+   "note": "Campechanita G"
+  },
+  {
+   "name": "Concha grande (pan suave)",
+   "qty": 1,
+   "note": "Suave G"
+  },
+  {
+   "name": "Sheca con anis",
+   "qty": 5
+  },
+  {
+   "name": "Sheca con queso",
+   "qty": 4,
+   "note": "Sheca c. queso P"
+  },
+  {
+   "name": "Sheca con higo",
+   "qty": 2
+  },
+  {
+   "name": "Sheca negra con jalea de fresa",
+   "qty": 2,
+   "note": "Sheca con jalea fresa"
+  },
+  {
+   "name": "Sheca con mermelada de manzana",
+   "qty": 2,
+   "note": "Sheca con jalea de manzana"
+  },
+  {
+   "name": "Tostada tipo Champurrada",
+   "qty": 100,
+   "note": "95 tachado → 100"
+  },
+  {
+   "name": "Tostada tipo azucarada",
+   "qty": 145,
+   "note": "Rosca azucarada P, 139 tachado → 145"
+  },
+  {
+   "name": "Batidas (pan suave)",
+   "qty": 13,
+   "note": "Batida P"
+  },
+  {
+   "name": "Lenguitas",
+   "qty": 20,
+   "note": "Lengua desabrida"
+  },
+  {
+   "name": "Pan de agua",
+   "qty": 8
+  },
+  {
+   "name": "Frances",
+   "qty": 12,
+   "note": "Frances P"
+  },
+  {
+   "name": "Conchita (pan suave)",
+   "qty": 23,
+   "note": "Suave P 16+7"
+  },
+  {
+   "name": "Pan de capa",
+   "qty": 31,
+   "note": "Capa P"
+  },
+  {
+   "name": "Royal",
+   "qty": 20
+  },
+  {
+   "name": "Cortadas",
+   "qty": 15,
+   "note": "Cortada P"
+  },
+  {
+   "name": "Cubo pequeño",
+   "qty": 62,
+   "note": "Cubo P"
+  },
+  {
+   "name": "Salporita",
+   "qty": 18
+  },
+  {
+   "name": "Cacho con dulce de leche",
+   "qty": 6,
+   "note": "Cacho de dulce"
+  },
+  {
+   "name": "Champurrada De Almendra",
+   "qty": 12
+  },
+  {
+   "name": "Champurrada De Leche",
+   "qty": 20
+  },
+  {
+   "name": "Champurrada De Coco",
+   "qty": 14
+  },
+  {
+   "name": "Champurrada integral",
+   "qty": 12
+  },
+  {
+   "name": "Chocorroscas",
+   "qty": 4,
+   "note": "Rosca con chocolate"
+  },
+  {
+   "name": "Pan de yemas grande",
+   "qty": 4
+  },
+  {
+   "name": "Pan de yemas pequeño",
+   "qty": 3
+  },
+  {
+   "name": "Pirujo",
+   "qty": 36,
+   "note": "Pirujo pequeño 30+6"
+  },
+  {
+   "name": "Gusanito",
+   "qty": 113,
+   "note": "Gusanito P 65+48"
+  },
+  {
+   "name": "Sheca negra Pequeña",
+   "qty": 22
+  },
+  {
+   "name": "Sheca colorada Pequeña.",
+   "qty": 21
+  },
+  {
+   "name": "Pirujo grande con punta",
+   "qty": 17,
+   "note": "Pirujo c. punta"
+  },
+  {
+   "name": "Pirujo grande sin punta",
+   "qty": 13
+  },
+  {
+   "name": "Pan de torta",
+   "qty": 6,
+   "note": "Pirujo de torta"
+  },
+  {
+   "name": "Frances con ajo y queso",
+   "qty": 6,
+   "note": "Frances c. ajo"
+  },
+  {
+   "name": "Pirujo integral pequeño",
+   "qty": 4
+  },
+  {
+   "name": "Pirujo integral grande",
+   "qty": 2
+  },
+  {
+   "name": "Palito de milhoja",
+   "qty": 28,
+   "note": "Palito de hojaldre"
+  },
+  {
+   "name": "Concha de mantequilla",
+   "qty": 4,
+   "note": "Suave de mantequilla"
+  },
+  {
+   "name": "Cacho de mantequilla",
+   "qty": 4
+  },
+  {
+   "name": "Renovado costa",
+   "qty": 7
+  },
+  {
+   "name": "Renovado",
+   "qty": 21,
+   "note": "Renovado normal"
+  },
+  {
+   "name": "Rosca de panela",
+   "qty": 46,
+   "note": "Bolsas de panela 23+23"
+  },
+  {
+   "name": "Pan tostado",
+   "qty": 21,
+   "note": "Bolsa de pan tostado 9+12"
+  },
+  {
+   "name": "Chiquiadores",
+   "qty": 111,
+   "note": "Chequiadores 89+22"
+  },
+  {
+   "name": "Galletas de mantequilla",
+   "qty": 97,
+   "note": "44+53"
+  },
+  {
+   "name": "Espumillas",
+   "qty": 119
+  },
+  {
+   "name": "Piedras",
+   "qty": 9,
+   "note": "Bolsas de piedras 9"
+  },
+  {
+   "name": "Bolsa de rosquitas",
+   "qty": 13,
+   "note": "Rosca bolsa pequeña"
+  }
+ ]
+}

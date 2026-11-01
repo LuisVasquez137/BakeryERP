@@ -1,6 +1,8 @@
 package com.bakery.erp.domain
 
 import com.bakery.erp.model.CustomerDeposit
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
  * Anticipos de clientes. Aplicar y devolver validan contra el documento recién leído, en
@@ -13,6 +15,12 @@ interface CustomerDepositRepository {
 
     /** Los que todavía tienen saldo, de todas las sucursales: el cliente recoge donde quiera. */
     suspend fun getOpen(companyId: String): List<CustomerDeposit>
+
+    /**
+     * [getOpen] en vivo: los recordatorios de la caja. Cuando otra caja aplica o devuelve el
+     * anticipo, desaparece en todas sin recargar.
+     */
+    fun observeOpen(companyId: String): Flow<List<CustomerDeposit>> = flow { emit(getOpen(companyId)) }
 
     suspend fun get(companyId: String, id: String): CustomerDeposit?
 

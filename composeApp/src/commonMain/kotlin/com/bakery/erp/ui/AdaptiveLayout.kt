@@ -35,3 +35,27 @@ fun AdaptiveContainer(
         )
     }
 }
+
+/**
+ * Lo mismo que [AdaptiveContainer] para la barra de abajo de un `Scaffold`: limita el ancho pero
+ * mide solo lo que ocupa su contenido. [AdaptiveContainer] llena la pantalla, y puesto en
+ * `bottomBar` la tapa entera y deja el botón arriba sobre una pantalla en blanco.
+ */
+@Composable
+fun AdaptiveBottomBar(
+    modifier: Modifier = Modifier,
+    maxContentWidth: Dp = 800.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = maxContentWidth),
+            content = content
+        )
+    }
+}
