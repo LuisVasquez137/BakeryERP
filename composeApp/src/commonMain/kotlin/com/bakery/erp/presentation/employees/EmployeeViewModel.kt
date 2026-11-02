@@ -429,34 +429,11 @@ class EmployeeViewModel(
         }
     }
 
-    /**
-     * El descuento de "Créditos y adelantos" de una planilla PAGADA baja la deuda de la cuenta.
-     * Se escribe con id fijo por planilla: corregir la planilla corrige el mismo renglón en vez
-     * de duplicarlo, y devolverla a borrador o borrarla lo quita. Mientras no esté pagada no
-     * se descuenta — el dinero todavía no se le retuvo.
-     */
-    private suspend fun syncPayrollCreditDeduction(companyId: String, employeeId: String, payroll: PayrollRecord) {
-        val accountId = employeeCreditAccountId(employeeId)
-        val movementId = payrollCreditMovementId(payroll.id)
-        if (payroll.status == PayrollStatus.PAID && payroll.advances > 0.0) {
-            val employee = _uiState.value.selectedEmployee?.takeIf { it.id == employeeId }
+    private suspend fun syncPayrollCreditDeduction(companyId: String, employeeId: String, payroll: PayrollRecord) =
+        syncPayrollCreditDeduction(creditRepository, companyId, employeeId, payroll) {
+            _uiState.value.selectedEmployee?.takeIf { it.id == employeeId }
                 ?: employeeRepository.getEmployee(companyId, employeeId)
-                ?: return
-            val account = creditRepository.ensureEmployeeAccount(companyId, employee)
-            creditRepository.setMovement(companyId, CreditMovement(
-                id = movementId,
-                accountId = account.id,
-                accountName = account.name,
-                type = CreditMovementType.PAYROLL_DEDUCTION,
-                amount = -payroll.advances,
-                payrollId = payroll.id,
-                description = "Planilla ${payroll.periodStart.fmtDate()} – ${payroll.periodEnd.fmtDate()}",
-                createdAt = payroll.paymentDate.takeIf { it > 0 } ?: 0L
-            ))
-        } else {
-            creditRepository.deleteMovement(companyId, accountId, movementId)
         }
-    }
 
     fun deletePayroll(companyId: String, employeeId: String, payrollId: String) {
         viewModelScope.launch {

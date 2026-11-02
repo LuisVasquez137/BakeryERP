@@ -57,7 +57,9 @@ data class TreasurySources(
      */
     val transferSales: List<Sale> = emptyList(),
     /** Retiros y fondos a medio turno entre las gavetas y la caja general (ver [drawerGeneralCash]). */
-    val drawerFlows: List<DrawerGeneralCash> = emptyList()
+    val drawerFlows: List<DrawerGeneralCash> = emptyList(),
+    /** Planillas pagadas; cuentan las que dicen de qué cuenta salieron. */
+    val payroll: List<com.bakery.erp.model.PayrollRecord> = emptyList()
 )
 
 /** Dinero que se movió pero no se sabe a qué cuenta: se muestra para que el dueño lo resuelva. */
@@ -222,6 +224,15 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
                 TreasuryMovementType.PURCHASE_PAYMENT, p.supplierName.ifBlank { "Compra" },
                 listOfNotNull(p.invoiceNumber?.let { "Factura $it" }, pay.reference.takeIf { it.isNotBlank() }).joinToString(" · "))
         }
+    }
+
+    // ── Planilla: el neto sale de la cuenta que se eligió al pagar ──────────
+    s.payroll.filter {
+        it.status == com.bakery.erp.model.PayrollStatus.PAID && it.paymentDate >= s.since && it.totalNet > 0.0
+    }.forEach { r ->
+        val from = account(r.paidFromAccountId) ?: return@forEach
+        out += auto("planilla_${r.employeeId}_${r.id}", from, -r.totalNet, r.paymentDate,
+            TreasuryMovementType.PAYROLL_PAYMENT, r.employeeName, listOf(r.notes, r.paymentMethod).filter { it.isNotBlank() }.joinToString(" · "))
     }
 
     // ── Gastos anotados a mano desde la caja general, y costos fijos pagados ──

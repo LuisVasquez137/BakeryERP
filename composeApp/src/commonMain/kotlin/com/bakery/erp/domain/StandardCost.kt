@@ -102,10 +102,11 @@ fun plantPayroll(
  * [records] son las nóminas de ESA persona en el mes.
  */
 fun Employee.monthlyCost(records: List<PayrollRecord>): Double {
+    // A medio mes solo está pagada la 1ª quincena: mientras trabaje, al menos su salario del mes.
+    val paid = records.sumOf { it.totalGross }
     val pay = when {
-        records.isNotEmpty() -> records.sumOf { it.totalGross }
-        isWorking -> baseSalary
-        else -> 0.0
+        isWorking -> maxOf(paid, baseSalary)
+        else -> paid
     }
     return if (pay > 0.0) pay + monthlyBenefits else 0.0
 }

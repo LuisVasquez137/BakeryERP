@@ -239,4 +239,16 @@ class TreasuryLedgerTest {
         val pay = ledger.movements.single { it.type == TreasuryMovementType.EXPENSE_PAYMENT }
         assertEquals(Triple("bac", -3_000.0, day(6)), Triple(pay.accountId, pay.amount, pay.date))
     }
+
+    @Test
+    fun paidPayrollLeavesTheChosenAccount() {
+        val paid = com.bakery.erp.model.PayrollRecord(id = "planilla_2026-11-Q1_ana", employeeId = "ana", employeeName = "Ana",
+            totalNet = 1_850.0, paymentDate = day(15), status = com.bakery.erp.model.PayrollStatus.PAID,
+            paidFromAccountId = TREASURY_CASH_GENERAL)
+        val fromForm = paid.copy(id = "x", paidFromAccountId = "")     // anotada en la ficha: no mueve dinero
+        val draft = paid.copy(id = "y", status = com.bakery.erp.model.PayrollStatus.DRAFT)
+        val ledger = treasuryLedger(sources().copy(payroll = listOf(paid, fromForm, draft)))
+        val pay = ledger.movements.single { it.type == TreasuryMovementType.PAYROLL_PAYMENT }
+        assertEquals("caja" to -1_850.0, pay.accountId to pay.amount)
+    }
 }

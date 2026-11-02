@@ -112,6 +112,7 @@ data class AppViewModels(
     val treasury: com.bakery.erp.presentation.treasury.TreasuryViewModel,
     /** Catálogo de cuentas bancarias y terminales POS. */
     val bankAccounts: com.bakery.erp.presentation.treasury.BankAccountsViewModel,
+    val payrollRun: com.bakery.erp.presentation.employees.PayrollRunViewModel,
     val customerOrder: CustomerOrderViewModel,
     val externalCustomer: ExternalCustomerViewModel,
     val organizationSettings: OrganizationSettingsViewModel,

@@ -551,3 +551,24 @@ tiene "Probar con una boleta" que muestra el neto con las mismas cuentas.
 - Ojo: si en Costos fijos hay un renglón "Sueldo del dueño" y también se paga el sueldo desde
   Tesorería, se cuenta dos veces: quitar el renglón de Costos fijos.
 
+### Planilla del mes (2 nov)
+Decisiones del dueño: frecuencia por persona, IGSS por persona, pago mezclado (efectivo/transferencia),
+la bonificación de Q250 ya va dentro del salario.
+- Frecuencia = `Employee.paymentType` que ya existía ("Quincenal", "Mensual", "Semanal", "Jornal" →
+  `PayFrequency`; Jornal = semanal; vacío = mensual). Nuevo `Employee.igssAffiliated` (parte privada PAY).
+- `model/PayrollRun.kt`: pagos del mes = 1ª quincena (quincenales, ½ salario), 2ª quincena (quincenales
+  ½ + mensuales completos) y semanas lunes–domingo que terminan en el mes (salario × 12/52).
+  `payrollLines` propone salario, IGSS 4.83 % (patronal 12.67 % aparte) y descuenta lo que debe en su
+  cuenta de crédito sin dejar el neto negativo. Efectivo o transferencia según tenga número de cuenta.
+- `PayrollRunScreen` (ruta `payrollRun`, módulo "Planilla", `VIEW_EMPLOYEE_SALARY`): se corrige por fila
+  (salario, horas extra, créditos, IGSS, método, incluir) y "Pagar": efectivo desde Caja general (o una
+  cuenta), transferencias desde un banco. Guarda `PayrollRecord` PAID con id fijo
+  `planilla_{run}_{empleado}` (el id lleva al empleado porque el descuento de crédito vive en la
+  colección plana `creditMovements`) y `paidFromAccountId`; descuento de crédito por
+  `syncPayrollCreditDeduction` (ahora compartido con la ficha).
+- Ledger: `PAYROLL_PAYMENT` = −neto en la cuenta, en `paymentDate`. Las planillas sin cuenta (las de la
+  ficha) no mueven dinero.
+- `Employee.monthlyCost`: mientras trabaja, `max(pagado del mes, salario)` (a medio mes solo hay 1ª quincena).
+- Pendiente: pago del IGSS al instituto (laboral retenido + patronal) — hoy anotarlo como costo fijo o
+  "Otro egreso"; aguinaldo y bono 14.
+

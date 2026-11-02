@@ -59,6 +59,8 @@ data class Employee(
      * alimentación...). Entra al costo de planta junto con el salario; no lleva IGSS.
      */
     val monthlyBenefits: Double = 0.0,
+    /** Afiliado al IGSS: la planilla le descuenta 4.83 % y carga el 12.67 % patronal. */
+    val igssAffiliated: Boolean = false,
     // Status & Dates
     val status: EmployeeStatus = EmployeeStatus.ACTIVE,
     val hireDate: Long = 0L,

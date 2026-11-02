@@ -305,6 +305,7 @@ private fun automaticSource(type: String) = when (type) {
     TreasuryMovementType.BANK_DEPOSIT -> "el depósito de la caja"
     TreasuryMovementType.PURCHASE_PAYMENT -> "la compra en Compras"
     TreasuryMovementType.EXPENSE_PAYMENT -> "el gasto en Gastos"
+    TreasuryMovementType.PAYROLL_PAYMENT -> "la planilla (Planilla del mes)"
     else -> "otro documento"
 }
 

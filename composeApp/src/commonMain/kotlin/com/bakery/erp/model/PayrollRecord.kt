@@ -31,6 +31,11 @@ data class PayrollRecord(
     val paymentMethod: String = "",
     val status: PayrollStatus = PayrollStatus.DRAFT,
     val notes: String = "",
+    /**
+     * De dónde salió el pago: id de una cuenta de la tesorería o [TREASURY_CASH_GENERAL]. Vacío =
+     * planilla anotada sin decirlo (las de antes, o desde la ficha): la tesorería no la toca.
+     */
+    val paidFromAccountId: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 )

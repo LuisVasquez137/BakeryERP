@@ -237,6 +237,7 @@ sealed class Screen(val route: String) {
     object FixedBudgetList : Screen("fixedBudget")
     object Treasury : Screen("treasury")
     object BankAccounts : Screen("bankAccounts")
+    object PayrollRun : Screen("payrollRun")
     object FixedBudgetForm : Screen("fixedBudget/form?itemId={itemId}") {
         fun route(itemId: String? = null) =
             if (itemId != null) "fixedBudget/form?itemId=$itemId" else "fixedBudget/form"
@@ -611,6 +612,7 @@ fun AppNavigation(
     val branchResultViewModel = vms.branchResult
     val treasuryViewModel = vms.treasury
     val bankAccountsViewModel = vms.bankAccounts
+    val payrollRunViewModel = vms.payrollRun
     val customerOrderViewModel = vms.customerOrder
     val externalCustomerViewModel = vms.externalCustomer
     val organizationSettingsViewModel = vms.organizationSettings
@@ -857,6 +859,7 @@ fun AppNavigation(
                 onNavigateToFixedBudget = { navController.navigate(Screen.FixedBudgetList.route) },
                 onNavigateToTreasury = { navController.navigate(Screen.Treasury.route) },
                 onNavigateToBankAccounts = { navController.navigate(Screen.BankAccounts.route) },
+                onNavigateToPayrollRun = { navController.navigate(Screen.PayrollRun.route) },
                 onNavigateToQuickPurchase = { navController.navigate(Screen.CashExpenseForm.route()) },
                 onNavigateToPlantIssues = { navController.navigate(Screen.PlantIssueReport.route) },
                 onNavigateToUsers = { navController.navigate(Screen.UserList.route) },
@@ -2621,6 +2624,16 @@ fun AppNavigation(
                     user = state.user,
                     onNavigateBack = { navController.popBackStack() },
                     viewModel = bankAccountsViewModel
+                )
+            }
+        }
+        composable(Screen.PayrollRun.route) {
+            RequirePermission(state.user, Permission.VIEW_EMPLOYEE_SALARY,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.employees.PayrollRunScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
+                    viewModel = payrollRunViewModel
                 )
             }
         }

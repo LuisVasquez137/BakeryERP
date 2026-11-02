@@ -150,7 +150,8 @@ class FirebaseEmployeeRepository(
             "bank" to bank,
             "bankAccount" to bankAccount,
             "baseSalary" to baseSalary,
-            "monthlyBenefits" to monthlyBenefits
+            "monthlyBenefits" to monthlyBenefits,
+            "igssAffiliated" to igssAffiliated
         )
     }
 
@@ -212,7 +213,8 @@ class FirebaseEmployeeRepository(
             bank = str("bank"),
             bankAccount = str("bankAccount"),
             baseSalary = num("baseSalary"),
-            monthlyBenefits = num("monthlyBenefits")
+            monthlyBenefits = num("monthlyBenefits"),
+            igssAffiliated = runCatching { snap.get<Boolean?>("igssAffiliated") }.getOrNull() ?: false
         )
     }
 

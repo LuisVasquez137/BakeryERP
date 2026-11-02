@@ -351,7 +351,9 @@ fun PayrollFormScreen(
                             paymentMethod = paymentMethod.trim(),
                             status = selectedStatus,
                             notes = notes.trim(),
-                            createdAt = existing?.createdAt ?: 0L
+                            createdAt = existing?.createdAt ?: 0L,
+                            // Una planilla pagada desde "Planilla del mes" sigue saliendo de su cuenta.
+                            paidFromAccountId = existing?.paidFromAccountId ?: ""
                         )
                         viewModel.savePayroll(companyId, employeeId, record)
                     },

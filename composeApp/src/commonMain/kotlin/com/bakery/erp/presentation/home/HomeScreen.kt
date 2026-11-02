@@ -186,6 +186,8 @@ private val ALL_SECTIONS = listOf(
             "banco bac zigi banrural caja general dinero saldo retiro sueldo dueño arqueo efectivo"),
         ModuleItem("Cuentas bancarias",    "Bancos y terminales POS", Icons.Default.CreditCard,
             "banco numero de cuenta pos tarjeta comision terminal bac bi banrural zigi visanet"),
+        ModuleItem("Planilla",             "Pagar quincena o mes", Icons.Default.Payments,
+            "planilla nomina pagar sueldos salarios quincena igss colaboradores"),
         ModuleItem("Gastos",               "Lo gastado del mes",   Icons.Default.AccountBalanceWallet,
             "egresos pagos luz agua salidas de dinero"),
         ModuleItem("Costos fijos",         "Renta, luz, internet", Icons.Default.EventRepeat,
@@ -270,6 +272,7 @@ private fun hasModuleAccess(title: String, user: User) = with(user) {
         "Costos fijos"   -> hasPermission(Permission.MANAGE_FIXED_BUDGET)
         "Tesorería"      -> hasPermission(Permission.MANAGE_TREASURY)
         "Cuentas bancarias" -> hasPermission(Permission.MANAGE_TREASURY)
+        "Planilla"       -> hasPermission(Permission.VIEW_EMPLOYEE_SALARY)
         // El acceso directo anota de CAJA GENERAL: no le descuenta a ninguna gaveta. Por eso
         // pide su propio permiso y no el de anotar desde la caja propia — quien cobra tiene
         // que anotar lo suyo desde el Punto de Venta, que es donde el faltante queda
@@ -347,6 +350,7 @@ fun HomeScreen(
     onNavigateToFixedBudget: () -> Unit,
     onNavigateToTreasury: () -> Unit,
     onNavigateToBankAccounts: () -> Unit,
+    onNavigateToPayrollRun: () -> Unit = {},
     onNavigateToQuickPurchase: () -> Unit,
     onNavigateToPlantIssues: () -> Unit,
     onNavigateToUsers: () -> Unit,
@@ -463,6 +467,7 @@ fun HomeScreen(
             "Costos fijos"   -> onNavigateToFixedBudget()
             "Tesorería"      -> onNavigateToTreasury()
             "Cuentas bancarias" -> onNavigateToBankAccounts()
+            "Planilla"       -> onNavigateToPayrollRun()
             "Anotar gasto"   -> onNavigateToQuickPurchase()
             "Usuarios"       -> onNavigateToUsers()
             "Pedidos"        -> onNavigateToProductionOrders()

@@ -103,7 +103,9 @@ class TreasuryViewModel(
     /** Cobros con transferencia: a qué cuenta llegó cada una. */
     private val saleRepository: com.bakery.erp.domain.SaleRepository,
     /** Costos fijos: lo que queda "Por pagar" del mes. */
-    private val fixedBudgetRepository: com.bakery.erp.domain.FixedBudgetRepository
+    private val fixedBudgetRepository: com.bakery.erp.domain.FixedBudgetRepository,
+    /** Planilla pagada desde "Planilla del mes". */
+    private val payrollRepository: com.bakery.erp.domain.PayrollRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TreasuryUiState())
@@ -230,6 +232,9 @@ class TreasuryViewModel(
             authRepository.getUsersForOrg(companyId).filter { it.role == UserRole.OWNER }.map { it.id }.toSet()
         }
         val depositsAsync = async { bankDepositRepository.getSince(companyId, since) }
+        val payrollAsync = async {
+            runCatching { payrollRepository.getPayrollForPeriod(companyId, since, now + 86_400_000L) }.getOrElse { emptyList() }
+        }
         // Desde un poco antes: una caja abierta antes de la apertura puede cerrar después.
         val transferSalesAsync = async { saleRepository.getTransferSalesSince(companyId, since - SESSION_LOOKBACK_MS) }
         val purchasesAsync = async { purchaseRepository.getPurchases(companyId) }
@@ -264,7 +269,8 @@ class TreasuryViewModel(
             now = now,
             timeZone = tz,
             transferSales = transferSalesAsync.await(),
-            drawerFlows = drawerFlowsAsync.await()
+            drawerFlows = drawerFlowsAsync.await(),
+            payroll = payrollAsync.await()
         )
     }
 

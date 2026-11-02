@@ -111,6 +111,8 @@ object TreasuryMovementType {
     const val PURCHASE_PAYMENT = "PURCHASE_PAYMENT"
     /** Gasto anotado a mano y pagado desde la caja general o un banco. */
     const val EXPENSE_PAYMENT = "EXPENSE_PAYMENT"
+    /** Planilla pagada desde "Planilla del mes": el neto de cada colaborador. */
+    const val PAYROLL_PAYMENT = "PAYROLL_PAYMENT"
     /** Efectivo que bajó de la caja general a una gaveta ("Anotar ingreso" → De caja general). */
     const val DRAWER_FUND = "DRAWER_FUND"
 
@@ -134,6 +136,7 @@ object TreasuryMovementType {
         PURCHASE_PAYMENT -> "Pago a proveedor"
         EXPENSE_PAYMENT -> "Gasto pagado"
         DRAWER_FUND -> "Fondo a una gaveta"
+        PAYROLL_PAYMENT -> "Planilla"
         else -> "Movimiento"
     }
 }

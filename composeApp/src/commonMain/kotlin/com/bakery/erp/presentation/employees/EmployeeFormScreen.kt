@@ -298,6 +298,7 @@ private fun EmployeeFormContent(
     var selectedBank by rememberSaveable { mutableStateOf(existing?.bank ?: "") }
     var bankAccount by rememberSaveable { mutableStateOf(existing?.bankAccount ?: "") }
     var baseSalaryStr by rememberSaveable { mutableStateOf(if ((existing?.baseSalary ?: 0.0) > 0) existing!!.baseSalary.toString() else "") }
+    var igssAffiliated by rememberSaveable { mutableStateOf(existing?.igssAffiliated ?: false) }
     var monthlyBenefitsStr by rememberSaveable { mutableStateOf(if ((existing?.monthlyBenefits ?: 0.0) > 0) existing!!.monthlyBenefits.toString() else "") }
 
     // ── Sección 6: Estado ─────────────────────────────────────────────────────
@@ -494,6 +495,7 @@ private fun EmployeeFormContent(
                              else existing?.baseSalary ?: 0.0,
                 monthlyBenefits = if (canSeeSalary) monthlyBenefitsStr.toDoubleOrNull() ?: 0.0
                                   else existing?.monthlyBenefits ?: 0.0,
+                igssAffiliated = if (canSeeSalary) igssAffiliated else existing?.igssAffiliated ?: false,
                 status = selectedStatus,
                 hireDate = hireDateMillis ?: 0L,
                 endDate = endDateMillis ?: 0L,
@@ -1002,6 +1004,15 @@ private fun EmployeeFormContent(
                         prefix = { Text("Q") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Afiliado al IGSS", style = MaterialTheme.typography.bodyLarge)
+                            Text("La planilla le descuenta 4.83 % y carga 12.67 % patronal.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = igssAffiliated, onCheckedChange = { igssAffiliated = it })
+                    }
                 }
 
                 // ── 7. Estado ─────────────────────────────────────────────────
