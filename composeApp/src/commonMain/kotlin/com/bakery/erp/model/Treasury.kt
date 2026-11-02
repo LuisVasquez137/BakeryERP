@@ -92,6 +92,22 @@ object TreasuryMovementType {
     const val OTHER_IN = "OTHER_IN"
     const val OTHER_OUT = "OTHER_OUT"
 
+    // ── Automáticos: se arman al leer desde el documento de origen (ver `TreasuryLedger`) ──
+    /** Lo cobrado con tarjeta en un turno, en la cuenta donde deposita su terminal POS. */
+    const val CARD_SALES = "CARD_SALES"
+    /** Comisión de la terminal POS sobre ese cobro. */
+    const val POS_COMMISSION = "POS_COMMISSION"
+    /** Renta mensual de una terminal POS. */
+    const val POS_RENT = "POS_RENT"
+    /** Transferencias de clientes cobradas en un turno. */
+    const val TRANSFER_SALES = "TRANSFER_SALES"
+    /** Efectivo de una caja depositado al banco (con boleta). */
+    const val BANK_DEPOSIT = "BANK_DEPOSIT"
+    /** Factura de proveedor pagada (al registrarla o con un abono). */
+    const val PURCHASE_PAYMENT = "PURCHASE_PAYMENT"
+    /** Gasto anotado a mano y pagado desde la caja general o un banco. */
+    const val EXPENSE_PAYMENT = "EXPENSE_PAYMENT"
+
     fun label(type: String) = when (type) {
         OWNER_SALARY -> "Sueldo del dueño"
         OWNER_DRAW -> "Retiro del dueño"
@@ -102,9 +118,26 @@ object TreasuryMovementType {
         DRAWER_PICKUP -> "Retiro de caja recibido"
         OTHER_IN -> "Otro ingreso"
         OTHER_OUT -> "Otro egreso"
+        CARD_SALES -> "Ventas con tarjeta"
+        POS_COMMISSION -> "Comisión POS"
+        POS_RENT -> "Renta POS"
+        TRANSFER_SALES -> "Transferencias de clientes"
+        BANK_DEPOSIT -> "Depósito de caja"
+        PURCHASE_PAYMENT -> "Pago a proveedor"
+        EXPENSE_PAYMENT -> "Gasto pagado"
         else -> "Movimiento"
     }
 }
+
+/** Nombre que se muestra de una cuenta: el de la caja, o banco y número si es de banco. */
+fun MoneyAccount.displayName(bank: BankAccount?): String = bank?.label?.takeIf { it.isNotBlank() } ?: name
+
+/**
+ * Lo que guarda un pago hecho "de caja general" en vez del id de la cuenta: quien paga facturas
+ * no siempre puede leer la tesorería (no sabe el id), y la empresa tiene una sola caja general.
+ * La tesorería lo traduce a su cuenta de efectivo.
+ */
+const val TREASURY_CASH_GENERAL = "caja_general"
 
 /** Configuración de la tesorería. `companies/{c}/treasurySettings/main`. */
 data class TreasurySettings(
@@ -154,13 +187,16 @@ data class PendingPickup(
 fun pendingPickups(
     sessions: List<CashSession>,
     receivedSessionIds: Set<String>,
-    since: Long
+    since: Long,
+    /** Los cierres del dueño entran solos a la caja general: no quedan "en camino". */
+    ownerUserIds: Set<String> = emptySet()
 ): List<PendingPickup> = sessions
     .asSequence()
     .filter { it.status == CashSessionStatus.CLOSED }
     .filter { it.closingWithdrawal > 0.009 && it.closingBankDepositId.isEmpty() }
     .filter { (it.closedAt ?: 0L) >= since }
     .filter { it.id !in receivedSessionIds }
+    .filter { it.closedByUserId !in ownerUserIds }
     .map {
         PendingPickup(
             sessionId = it.id,
@@ -178,6 +214,8 @@ fun pendingPickups(
 fun TreasuryMovement.affectsProfit(): Boolean = when (type) {
     TreasuryMovementType.OWNER_SALARY,
     TreasuryMovementType.BANK_FEE,
+    TreasuryMovementType.POS_COMMISSION,
+    TreasuryMovementType.POS_RENT,
     TreasuryMovementType.COUNT_ADJUSTMENT -> true
     else -> false
 }

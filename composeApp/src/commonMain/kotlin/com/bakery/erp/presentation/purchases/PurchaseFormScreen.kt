@@ -155,6 +155,9 @@ fun PurchaseFormScreen(
     var invoiceNumber by rememberSaveable { mutableStateOf("") }
     var notes by rememberSaveable { mutableStateOf("") }
     var purchaseStatus by rememberSaveable { mutableStateOf(PurchaseStatus.RECEIVED_PENDING_PAYMENT) }
+    // Registrada pagada y no desde una gaveta: de qué cuenta salió (caja general o banco).
+    var paidFromAccountId by rememberSaveable { mutableStateOf("") }
+    var paidFromMissing by remember { mutableStateOf(false) }
     var ingredientSearch by rememberSaveable { mutableStateOf("") }
     // Borrador del proveedor ocasional. Vive local hasta que se confirma con "Usar": si
     // fuera al ViewModel en cada tecla, cada letra reiniciaría el catálogo del formulario.
@@ -364,6 +367,12 @@ fun PurchaseFormScreen(
             )
             return
         }
+        if (cashSession == null && purchaseStatus == PurchaseStatus.PAID &&
+            paymentSourceMissing(state.paymentAccounts, paidFromAccountId)
+        ) {
+            paidFromMissing = true
+            return
+        }
         run {
             viewModel.savePurchase(
                 companyId = companyId,
@@ -378,7 +387,8 @@ fun PurchaseFormScreen(
                 declaredTotal = declaredTotal,
                 invoicePhotoBytes = invoicePhotoBytes,
                 session = cashSession,
-                expenseCostCenter = expenseCostCenter ?: CostCenter.BRANCH
+                expenseCostCenter = expenseCostCenter ?: CostCenter.BRANCH,
+                paidFromAccountId = paidFromAccountId
             )
         }
     }
@@ -867,6 +877,18 @@ fun PurchaseFormScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        if (cashSession == null && purchaseStatus == PurchaseStatus.PAID &&
+                                            state.paymentAccounts.isNotEmpty() && !isEditing
+                                        ) {
+                                            PaidFromChips(state.paymentAccounts, paidFromAccountId) {
+                                                paidFromAccountId = it; paidFromMissing = false
+                                            }
+                                            if (paidFromMissing) Text(
+                                                "Elige de dónde salió el dinero.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
 
                                         OutlinedTextField(
                                             value = notes,

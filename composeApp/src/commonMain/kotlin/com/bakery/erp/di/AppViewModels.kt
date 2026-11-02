@@ -110,6 +110,8 @@ data class AppViewModels(
     val branchResult: com.bakery.erp.presentation.reports.productcost.BranchResultViewModel,
     /** Caja general y bancos: saldos, retiros en camino, sueldo del dueño. */
     val treasury: com.bakery.erp.presentation.treasury.TreasuryViewModel,
+    /** Catálogo de cuentas bancarias y terminales POS. */
+    val bankAccounts: com.bakery.erp.presentation.treasury.BankAccountsViewModel,
     val customerOrder: CustomerOrderViewModel,
     val externalCustomer: ExternalCustomerViewModel,
     val organizationSettings: OrganizationSettingsViewModel,

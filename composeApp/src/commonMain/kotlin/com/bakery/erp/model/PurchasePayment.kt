@@ -14,6 +14,8 @@ data class PurchasePayment(
     val date: Long = 0L,
     val method: String = PurchasePaymentMethod.CASH,
     val reference: String = "",      // no. de cheque, boleta de depósito, transferencia
+    /** Cuenta de la tesorería de la que salió (caja general o banco). Vacío = abono viejo. */
+    val accountId: String = "",
     val notes: String? = null,
     val createdById: String = "",
     val createdByName: String = "",

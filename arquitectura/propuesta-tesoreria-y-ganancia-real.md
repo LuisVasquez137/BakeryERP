@@ -466,3 +466,60 @@ BAC de octubre lo dice.
 instalamos?
 
 > Respuesta:
+
+---
+
+## 12. Más automático: HECHO (1 nov 2026, sin probar en dispositivo)
+
+Respuestas del dueño (sección 11): cierran con su usuario (OWNER, sin PIN); los cierres de otra
+persona quedan "en camino"; la comisión es un %, con renta fija opcional (vacío = no cobran);
+qué sucursales tienen POS es editable (SaaS, cada empresa pone las suyas).
+
+### Lo automático se arma al leer, no se guarda
+`domain/TreasuryLedger.kt::treasuryLedger` recibe cajas, depósitos, compras, abonos y gastos y
+devuelve movimientos con id `auto_…` (no viven en Firestore, no se borran desde la tesorería: se
+corrigen en su documento). Mismo principio que las cachés: corregir o borrar la fuente corrige el
+saldo solo. Lo que no se sabe a qué cuenta va como "Por resolver" (`TreasuryGap`).
+
+| Fuente | Entra / sale | Cuándo |
+|---|---|---|
+| Cierre de caja con retiro, cerrado por un OWNER (`closedByUserId`) | + Caja general | al cerrar |
+| Cierre de otra persona | queda "En camino" → **Recibí** | — |
+| Depósito con boleta (`BankDeposit.bankAccountId`) | + esa cuenta, monto de la boleta | boleta adjunta; sin boleta = "En camino al banco" |
+| Tarjeta del turno (`totalCardSales`) | + cuenta de la terminal, − comisión del día | al cerrar (caja abierta: ya) |
+| Transferencias del turno | + la única cuenta "recibe transferencias"; si hay 2+ → por resolver | al cerrar |
+| Renta de terminal | − cuenta de la terminal, una vez al mes | inicio de mes |
+| Compra pagada al registrarla (`Purchase.paidFromAccountId`) | − esa cuenta (paidAmount − abonos) | fecha de la compra |
+| Abono (`PurchasePayment.accountId`) | − esa cuenta | fecha del abono; solo compras con `lastPaymentAt` ≥ apertura |
+| Gasto a mano de caja general con cuenta (`Expense.paidFromAccountId`) | − esa cuenta | al anotarlo |
+
+"Caja general" en compras y abonos se guarda como `TREASURY_CASH_GENERAL` (quien paga facturas no
+puede leer `moneyAccounts`); el ledger lo traduce a la cuenta de efectivo.
+
+### Módulo "Cuentas bancarias" (`presentation/treasury/BankAccounts*`)
+- `bankAccounts/{id}`: banco, número, a nombre de, tipo, usos (depósitos / transferencias /
+  proveedores). Sin saldo: lo leen todos (la cajera ve el número para la boleta). El saldo de inicio
+  se pone en Tesorería ("Falta el saldo de inicio") y crea `moneyAccounts/{mismo id}`.
+- `posTerminals/{id}`: sucursal, cajas (vacío = todas), cuenta donde deposita, tarifas con fecha
+  (arreglos paralelos `rateFromDates/ratePercents/monthlyRents`). Cambiar la tarifa pregunta "desde
+  hoy" (agrega) o "estaba mal escrita" (corrige la vigente).
+- Reglas ya publicadas (todos leen, `MANAGE_TREASURY` escribe).
+
+### Dónde se pregunta
+- **Depositar al banco** (a medio turno y al cerrar): lista de cuentas con "depósitos de caja"; sin
+  cuentas en el catálogo, se escribe el banco como antes.
+- **Abonar / Saldar** factura: "¿De dónde salió?" (Caja general o banco → transferencia/cheque,
+  referencia opcional) en vez de la forma de pago. Sin cuentas: forma de pago de siempre.
+- **Factura registrada "Pagado"** (no desde gaveta) y **compra rápida / Anotar gasto sin gaveta**:
+  chips "¿De dónde salió?". Desde la caja de una sucursal no se pregunta.
+
+### "Por sucursal"
+`posFeeExpenses` convierte comisión (por turno, tarifa del día) y renta (tarifa del 1 del mes) en
+gastos `STORE` de la sucursal de la terminal; `BranchResultViewModel` los suma a los gastos del mes,
+así la regla de control de la empresa también los cuenta.
+
+### Pendiente
+- Transferencias con 2+ cuentas: que la cajera elija a cuál al cobrar (hoy quedan "por resolver").
+- "Ingreso desde caja general" a una gaveta y retiros a medio turno no restan todavía de la caja
+  general (anotar como "Otro egreso" / "Retiro de caja recibido" a mano).
+- Gastos fijos "por pagar" con botón Pagar desde una cuenta.

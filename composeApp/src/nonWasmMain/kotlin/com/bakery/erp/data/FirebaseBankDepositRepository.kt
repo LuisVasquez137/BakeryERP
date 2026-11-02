@@ -43,6 +43,10 @@ class FirebaseBankDepositRepository(
             .filter { it.status != BankDepositStatus.CANCELLED }
             .sortedBy { it.createdAt }
 
+    // Fechas filtradas en memoria: pueden ser Timestamp o número (CLAUDE.md).
+    override suspend fun getSince(companyId: String, since: Long): List<BankDeposit> =
+        col(companyId).get().documents.map { it.toDeposit() }.filter { it.createdAt >= since }
+
     override suspend fun setMovement(companyId: String, depositId: String, movementId: String) {
         col(companyId).document(depositId).update(firestoreSafeOf("movementId" to movementId))
     }
@@ -89,6 +93,7 @@ class FirebaseBankDepositRepository(
         "atClose" to atClose,
         "amount" to amount,
         "bankName" to bankName,
+        "bankAccountId" to bankAccountId,
         "carriedByEmployeeId" to carriedByEmployeeId,
         "carriedByEmployeeName" to carriedByEmployeeName,
         "carrierConfirmedWithPin" to carrierConfirmedWithPin,
@@ -132,6 +137,7 @@ class FirebaseBankDepositRepository(
         atClose = runCatching { get<Boolean?>("atClose") }.getOrNull() ?: false,
         amount = money("amount"),
         bankName = str("bankName"),
+        bankAccountId = str("bankAccountId"),
         carriedByEmployeeId = str("carriedByEmployeeId"),
         carriedByEmployeeName = str("carriedByEmployeeName"),
         carrierConfirmedWithPin = runCatching { get<Boolean?>("carrierConfirmedWithPin") }.getOrNull() ?: false,

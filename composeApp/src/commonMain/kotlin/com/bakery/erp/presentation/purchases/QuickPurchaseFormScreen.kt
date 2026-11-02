@@ -201,6 +201,12 @@ fun QuickPurchaseFormScreen(
         viewModel.loadPinnedSession(companyId, sessionId)
     }
     val session = state.pinnedSession?.takeIf { it.id == sessionId }
+    // Sin gaveta: de qué cuenta de la tesorería salió. Al corregir arranca con la que tenía.
+    var paidFromAccountId by rememberSaveable(purchaseId) { mutableStateOf("") }
+    LaunchedEffect(state.editingPurchase?.id) {
+        state.editingPurchase?.takeIf { it.id == purchaseId }?.let { paidFromAccountId = it.paidFromAccountId }
+    }
+    val paidFromMissing = sessionId == null && paymentSourceMissing(state.paymentAccounts, paidFromAccountId)
 
     // Qué se está anotando. Se pregunta ANTES de mostrar campos porque la respuesta cambia
     // qué hay que llenar: un taxi son tres datos, y una entrega de gaseosas es una factura
@@ -352,6 +358,9 @@ fun QuickPurchaseFormScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
+                    if (sessionId == null && state.paymentAccounts.isNotEmpty()) {
+                        PaidFromChips(state.paymentAccounts, paidFromAccountId) { paidFromAccountId = it }
+                    }
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
@@ -369,11 +378,12 @@ fun QuickPurchaseFormScreen(
                                 session = session,
                                 invoiceNumber = invoiceNumber.ifBlank { null },
                                 supplierId = supplierId,
-                                supplierName = supplierName.trim()
+                                supplierName = supplierName.trim(),
+                                paidFromAccountId = paidFromAccountId
                             )
                         },
                         enabled = filled.isNotEmpty() && defaultBranch != null &&
-                            !state.isLoading && !overCash && !wrongKind && !missingCostCenter,
+                            !state.isLoading && !overCash && !wrongKind && !missingCostCenter && !paidFromMissing,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(

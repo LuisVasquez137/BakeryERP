@@ -64,6 +64,10 @@ internal fun parseMoneyInput(text: String): Double = text.replace(',', '.').toDo
 fun BankDepositFields(
     bankName: String,
     onBankName: (String) -> Unit,
+    /** Cuentas de la empresa. Con alguna, se elige de la lista; sin ninguna, se escribe el banco. */
+    accounts: List<com.bakery.erp.model.BankAccount>,
+    bankAccountId: String,
+    onBankAccount: (com.bakery.erp.model.BankAccount) -> Unit,
     carriedBy: Employee?,
     onCarriedBy: (Employee?) -> Unit,
     employees: List<Employee>,
@@ -73,19 +77,36 @@ fun BankDepositFields(
     onPin: (String) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("¿A qué banco?", fontWeight = FontWeight.SemiBold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            COMMON_BANKS.forEach { b ->
-                FilterChip(selected = bankName == b, onClick = { onBankName(b) }, label = { Text(b) })
+        if (accounts.isNotEmpty()) {
+            Text("¿A qué cuenta?", fontWeight = FontWeight.SemiBold)
+            accounts.forEach { a ->
+                FilterChip(
+                    selected = a.id == bankAccountId,
+                    onClick = { onBankAccount(a) },
+                    label = {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            Text(a.label, fontWeight = FontWeight.SemiBold)
+                            if (a.holderName.isNotBlank()) Text("A nombre de ${a.holderName}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
+        } else {
+            Text("¿A qué banco?", fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                COMMON_BANKS.forEach { b ->
+                    FilterChip(selected = bankName == b, onClick = { onBankName(b) }, label = { Text(b) })
+                }
+            }
+            OutlinedTextField(
+                value = bankName,
+                onValueChange = { onBankName(it.take(60)) },
+                label = { Text("Banco") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-        OutlinedTextField(
-            value = bankName,
-            onValueChange = { onBankName(it.take(60)) },
-            label = { Text("Banco") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
         EmployeePickerField(
             label = "¿Quién lo lleva al banco?",
             employees = employees,
@@ -118,6 +139,7 @@ fun BankDepositFields(
 fun BankDepositDialog(
     cashInDrawer: Double,
     employees: List<Employee>,
+    accounts: List<com.bakery.erp.model.BankAccount>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (amount: Double, draft: BankDepositDraft) -> Unit,
@@ -127,6 +149,7 @@ fun BankDepositDialog(
 ) {
     var amountText by remember { mutableStateOf("") }
     var bankName by remember { mutableStateOf("") }
+    var bankAccountId by remember { mutableStateOf("") }
     var carriedBy by remember { mutableStateOf<Employee?>(null) }
     var notes by remember { mutableStateOf("") }
     // remember, no rememberSaveable: un PIN no se guarda en el estado de la actividad.
@@ -158,7 +181,8 @@ fun BankDepositDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
-                BankDepositFields(bankName, { bankName = it }, carriedBy, { carriedBy = it }, employees,
+                BankDepositFields(bankName, { bankName = it; bankAccountId = "" }, accounts, bankAccountId,
+                    { bankName = it.label; bankAccountId = it.id }, carriedBy, { carriedBy = it }, employees,
                     pinRequired = pinRequired, pin = pin, onPin = { pin = it })
                 OutlinedTextField(
                     value = notes,
@@ -187,7 +211,7 @@ fun BankDepositDialog(
         confirmButton = {
             Button(
                 enabled = problem == null && !isBusy,
-                onClick = { onConfirm(amount, BankDepositDraft(bankName, carriedBy, notes, carrierPin = pin)) }
+                onClick = { onConfirm(amount, BankDepositDraft(bankName, carriedBy, notes, bankAccountId = bankAccountId, carrierPin = pin)) }
             ) { Text(if (amount > 0.004) "Sacar Q ${amount.fmtMoney(2)}" else "Sacar") }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancelar") } }

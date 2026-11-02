@@ -2,9 +2,19 @@ package com.bakery.erp.presentation.treasury
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bakery.erp.domain.AuthRepository
+import com.bakery.erp.domain.BankAccountRepository
+import com.bakery.erp.domain.BankDepositRepository
 import com.bakery.erp.domain.BranchRepository
 import com.bakery.erp.domain.CashSessionRepository
+import com.bakery.erp.domain.ExpenseRepository
+import com.bakery.erp.domain.PurchaseRepository
+import com.bakery.erp.domain.TreasuryGap
 import com.bakery.erp.domain.TreasuryRepository
+import com.bakery.erp.domain.TreasurySources
+import com.bakery.erp.domain.treasuryLedger
+import com.bakery.erp.model.BankAccount
+import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.CostCenter
 import com.bakery.erp.model.Expense
 import com.bakery.erp.model.ExpenseCategory
@@ -12,13 +22,17 @@ import com.bakery.erp.model.ExpensePaidFrom
 import com.bakery.erp.model.MoneyAccount
 import com.bakery.erp.model.MoneyAccountKind
 import com.bakery.erp.model.PendingPickup
+import com.bakery.erp.model.PosTerminal
 import com.bakery.erp.model.TreasuryMovement
 import com.bakery.erp.model.TreasuryMovementType
 import com.bakery.erp.model.TreasurySettings
 import com.bakery.erp.model.User
+import com.bakery.erp.model.UserRole
 import com.bakery.erp.model.accountBalance
+import com.bakery.erp.model.displayName
 import com.bakery.erp.model.drawerPickupMovementId
 import com.bakery.erp.model.formatPeriodLabel
+import com.bakery.erp.model.nextPeriod
 import com.bakery.erp.model.ownerSalaryExpenseId
 import com.bakery.erp.model.ownerSalaryMovementId
 import com.bakery.erp.model.pendingPickups
@@ -35,17 +49,27 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.time.Instant
 
-data class AccountWithBalance(val account: MoneyAccount, val balance: Double)
+data class AccountWithBalance(val account: MoneyAccount, val balance: Double, val bank: BankAccount? = null) {
+    val name: String get() = account.displayName(bank)
+}
 
 data class TreasuryUiState(
     val isLoading: Boolean = true,
     val accounts: List<AccountWithBalance> = emptyList(),
+    /** Anotados a mano y automáticos (compras, depósitos, tarjeta…), del más nuevo al más viejo. */
     val movements: List<TreasuryMovement> = emptyList(),
     val pendingPickups: List<PendingPickup> = emptyList(),
+    /** Dinero que se movió y no se sabe a qué cuenta. */
+    val gaps: List<TreasuryGap> = emptyList(),
+    /** Cuentas de banco del catálogo que todavía no tienen saldo de inicio. */
+    val banksWithoutOpening: List<BankAccount> = emptyList(),
     val settings: TreasurySettings = TreasurySettings(),
     /** El sueldo de este mes ya se pagó (hay movimiento con el id del mes). */
     val salaryPaidThisMonth: TreasuryMovement? = null,
+    /** Leyendo cajas, compras y depósitos para los movimientos automáticos. */
+    val isRefreshing: Boolean = false,
     val isSaving: Boolean = false,
     val error: String? = null,
     val message: String? = null
@@ -55,17 +79,23 @@ data class TreasuryUiState(
     val cashTotal: Double get() = activeAccounts.filter { it.account.kind == MoneyAccountKind.CASH }.sumOf { it.balance }
     val bankTotal: Double get() = activeAccounts.filter { it.account.kind == MoneyAccountKind.BANK }.sumOf { it.balance }
     val pendingTotal: Double get() = pendingPickups.sumOf { it.amount }
-    fun accountName(id: String): String = accounts.firstOrNull { it.account.id == id }?.account?.name ?: "Cuenta borrada"
+    fun accountName(id: String): String = accounts.firstOrNull { it.account.id == id }?.name ?: "Cuenta borrada"
 }
 
 /**
- * Tesorería: caja general y bancos. Los saldos se escuchan en vivo (dos personas —el dueño y su
- * esposa— la mueven) y los retiros "en camino" se leen de los turnos cerrados.
+ * Tesorería: caja general y bancos. Los movimientos anotados a mano se escuchan en vivo (el dueño
+ * y su esposa la mueven); los automáticos se arman leyendo cajas, depósitos, compras y gastos
+ * ([treasuryLedger]) al abrir y al tocar "Actualizar".
  */
 class TreasuryViewModel(
     private val treasuryRepository: TreasuryRepository,
     private val cashSessionRepository: CashSessionRepository,
-    private val branchRepository: BranchRepository
+    private val branchRepository: BranchRepository,
+    private val bankAccountRepository: BankAccountRepository,
+    private val bankDepositRepository: BankDepositRepository,
+    private val purchaseRepository: PurchaseRepository,
+    private val expenseRepository: ExpenseRepository,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TreasuryUiState())
@@ -74,12 +104,20 @@ class TreasuryViewModel(
     private var companyId = ""
     private var listenJob: Job? = null
     private var latestAccounts: List<MoneyAccount> = emptyList()
-    private var latestMovements: List<TreasuryMovement> = emptyList()
+    private var latestManual: List<TreasuryMovement> = emptyList()
+    private var latestBanks: List<BankAccount> = emptyList()
+    private var latestTerminals: List<PosTerminal> = emptyList()
+    private var derived: List<TreasuryMovement> = emptyList()
+    private var sessions: List<CashSession> = emptyList()
+    private var ownerIds: Set<String> = emptySet()
+
+    /** Todos los movimientos que cuentan para el saldo. */
+    private val allMovements: List<TreasuryMovement> get() = latestManual + derived
 
     fun start(companyId: String) {
         if (companyId.isEmpty()) return
         if (this.companyId == companyId && listenJob != null) {
-            refreshPickups()
+            refresh()
             return
         }
         this.companyId = companyId
@@ -87,23 +125,22 @@ class TreasuryViewModel(
         listenJob = viewModelScope.launch {
             combine(
                 treasuryRepository.observeAccounts(companyId),
-                treasuryRepository.observeMovements(companyId)
-            ) { a, m -> a to m }.collect { (accounts, movements) ->
-                latestAccounts = accounts
-                latestMovements = movements
-                val period = currentPeriod()
-                _uiState.update { st ->
-                    st.copy(
-                        isLoading = false,
-                        accounts = accounts.map { AccountWithBalance(it, accountBalance(it, movements)) },
-                        movements = movements,
-                        salaryPaidThisMonth = movements.firstOrNull { it.id == ownerSalaryMovementId(period) },
-                        pendingPickups = st.pendingPickups.filter { p ->
-                            movements.none { it.id == drawerPickupMovementId(p.sessionId) }
-                        }
-                    )
-                }
-                refreshPickups()
+                treasuryRepository.observeMovements(companyId),
+                bankAccountRepository.observeBankAccounts(companyId),
+                bankAccountRepository.observeTerminals(companyId)
+            ) { a, m, b, t -> Snapshot(a, m, b, t) }.collect { snap ->
+                // Lo automático depende de las cuentas, terminales y bancos que reciben
+                // transferencias: si eso cambia, se vuelve a armar.
+                val setupChanged = derived.isEmpty() ||
+                    latestAccounts.map { it.id to it.openingDate } != snap.accounts.map { it.id to it.openingDate } ||
+                    latestTerminals != snap.terminals ||
+                    latestBanks.map { it.id to it.receivesTransfers } != snap.banks.map { it.id to it.receivesTransfers }
+                latestAccounts = snap.accounts
+                latestManual = snap.movements
+                latestBanks = snap.banks
+                latestTerminals = snap.terminals
+                publish()
+                if (setupChanged) refresh()
             }
         }
         viewModelScope.launch {
@@ -112,34 +149,113 @@ class TreasuryViewModel(
         }
     }
 
-    private var pickupsJob: Job? = null
+    private data class Snapshot(
+        val accounts: List<MoneyAccount>,
+        val movements: List<TreasuryMovement>,
+        val banks: List<BankAccount>,
+        val terminals: List<PosTerminal>
+    )
 
-    /** Los retiros del cierre que todavía nadie recibió, desde que se abrió la caja general. */
-    private fun refreshPickups() {
-        val since = latestAccounts.filter { it.kind == MoneyAccountKind.CASH && it.active }
-            .minOfOrNull { it.openingDate } ?: run {
-            _uiState.update { it.copy(pendingPickups = emptyList()) }
-            return
+    private fun publish(gaps: List<TreasuryGap>? = null) {
+        val movements = allMovements
+        val period = currentPeriod()
+        val since = openingSince()
+        val received = latestManual.filter { it.type == TreasuryMovementType.DRAWER_PICKUP }.map { it.sourceSessionId }.toSet()
+        _uiState.update { st ->
+            st.copy(
+                isLoading = false,
+                accounts = latestAccounts.map { a ->
+                    AccountWithBalance(a, accountBalance(a, movements), latestBanks.firstOrNull { it.id == a.id })
+                },
+                movements = movements.sortedByDescending { it.date },
+                salaryPaidThisMonth = latestManual.firstOrNull { it.id == ownerSalaryMovementId(period) },
+                pendingPickups = if (since == null) emptyList() else pendingPickups(sessions, received, since, ownerIds),
+                banksWithoutOpening = latestBanks.filter { b -> b.active && latestAccounts.none { it.id == b.id } },
+                gaps = gaps ?: st.gaps
+            )
         }
-        pickupsJob?.cancel()
-        pickupsJob = viewModelScope.launch {
-            runCatching {
-                coroutineScope {
-                    branchRepository.getBranches(companyId).map { b ->
-                        async { cashSessionRepository.getSessionsForBranch(companyId, b.id, fromMillis = since - DAY_MS) }
-                    }.awaitAll().flatten()
+    }
+
+    /** Desde cuándo cuenta la tesorería: la cuenta abierta primero. */
+    private fun openingSince(): Long? = latestAccounts.filter { it.active }.minOfOrNull { it.openingDate }
+
+    private var refreshJob: Job? = null
+
+    /** Vuelve a leer cajas, depósitos, compras y gastos para los movimientos automáticos. */
+    fun refresh() {
+        val since = openingSince() ?: run { publish(emptyList()); return }
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            runCatching { loadSources(since) }
+                .onSuccess { sources ->
+                    sessions = sources.sessions
+                    ownerIds = sources.ownerUserIds
+                    val ledger = treasuryLedger(sources)
+                    derived = ledger.movements
+                    publish(ledger.gaps)
                 }
-            }.onSuccess { sessions ->
-                val received = latestMovements.filter { it.type == TreasuryMovementType.DRAWER_PICKUP }
-                    .map { it.sourceSessionId }.toSet()
-                _uiState.update { it.copy(pendingPickups = pendingPickups(sessions, received, since)) }
-            }
+                .onFailure { e -> _uiState.update { it.copy(error = "No se pudo leer todo: ${e.message ?: "sin conexión"}") } }
+            _uiState.update { it.copy(isRefreshing = false) }
         }
+    }
+
+    private suspend fun loadSources(since: Long): TreasurySources = coroutineScope {
+        val tz = TimeZone.currentSystemDefault()
+        val now = Clock.System.now().toEpochMilliseconds()
+        val sessionsAsync = async {
+            branchRepository.getBranches(companyId).map { b ->
+                async { cashSessionRepository.getSessionsForBranch(companyId, b.id, fromMillis = since - SESSION_LOOKBACK_MS) }
+            }.awaitAll().flatten()
+        }
+        val ownersAsync = async {
+            authRepository.getUsersForOrg(companyId).filter { it.role == UserRole.OWNER }.map { it.id }.toSet()
+        }
+        val depositsAsync = async { bankDepositRepository.getSince(companyId, since) }
+        val purchasesAsync = async { purchaseRepository.getPurchases(companyId) }
+        val expensesAsync = async {
+            periodsBetween(since, now, tz).map { p -> async { expenseRepository.getExpensesForPeriod(companyId, p) } }
+                .awaitAll().flatten()
+        }
+        val purchases = purchasesAsync.await()
+        // Solo se abren los abonos de las compras que tuvieron abonos desde que cuenta la tesorería.
+        val payments = purchases.filter { it.lastPaymentAt >= since }
+            .map { p -> async { p.id to purchaseRepository.getPayments(companyId, p.id) } }
+            .awaitAll().toMap()
+        TreasurySources(
+            cashAccountId = latestAccounts.firstOrNull { it.active && it.kind == MoneyAccountKind.CASH }?.id,
+            bankAccounts = latestBanks,
+            terminals = latestTerminals,
+            sessions = sessionsAsync.await(),
+            ownerUserIds = ownersAsync.await(),
+            deposits = depositsAsync.await(),
+            purchases = purchases,
+            payments = payments,
+            expenses = expensesAsync.await(),
+            since = since,
+            now = now,
+            timeZone = tz
+        )
     }
 
     fun saveAccount(account: MoneyAccount) = write("Cuenta guardada") {
         val sortOrder = if (account.id.isEmpty()) (latestAccounts.maxOfOrNull { it.sortOrder } ?: 0) + 1 else account.sortOrder
         treasuryRepository.saveAccount(companyId, account.copy(sortOrder = sortOrder))
+    }
+
+    /** Pone el saldo de inicio a una cuenta de banco del catálogo. Cuenta desde este momento. */
+    fun openBankAccount(bank: BankAccount, openingBalance: Double) = write("Saldo de inicio guardado") {
+        treasuryRepository.saveAccount(
+            companyId,
+            MoneyAccount(
+                id = bank.id,
+                name = bank.label,
+                kind = MoneyAccountKind.BANK,
+                openingBalance = openingBalance,
+                openingDate = Clock.System.now().toEpochMilliseconds(),
+                sortOrder = (latestAccounts.maxOfOrNull { it.sortOrder } ?: 0) + 1
+            )
+        )
     }
 
     /** Ingreso o egreso simple: retiro, aporte, comisión, otro. [amount] siempre positivo. */
@@ -183,7 +299,7 @@ class TreasuryViewModel(
     fun recordCount(user: User, accountId: String, counted: Double, date: Long, description: String) =
         write("Arqueo anotado") {
             val account = latestAccounts.first { it.id == accountId }
-            val expected = accountBalance(account, latestMovements)
+            val expected = accountBalance(account, allMovements)
             treasuryRepository.addMovements(companyId, listOf(
                 TreasuryMovement(
                     accountId = accountId,
@@ -199,7 +315,7 @@ class TreasuryViewModel(
             ))
         }
 
-    /** El dueño recibió el retiro del cierre. Si llegó otro monto, se anota lo que llegó. */
+    /** El dueño recibió el retiro del cierre que hizo otra persona. Si llegó otro monto, se anota lo que llegó. */
     fun receivePickup(user: User, pickup: PendingPickup, accountId: String, received: Double, note: String) =
         write("Retiro recibido") {
             require(received >= 0) { "El monto no puede ser negativo." }
@@ -244,6 +360,8 @@ class TreasuryViewModel(
             amount = amount,
             period = period,
             notes = "Pagado desde ${_uiState.value.accountName(accountId)}",
+            // GENERAL sin cuenta: el movimiento de la tesorería ya saca el dinero; con cuenta
+            // aquí se contaría dos veces.
             paidFrom = ExpensePaidFrom.GENERAL,
             costCenter = CostCenter.GENERAL,
             createdByUserId = user.id,
@@ -276,7 +394,7 @@ class TreasuryViewModel(
     private fun requireAfterOpening(accountId: String, date: Long) {
         val account = latestAccounts.firstOrNull { it.id == accountId } ?: error("La cuenta ya no existe.")
         require(date >= account.openingDate) {
-            "${account.name} empezó a contar después de esa fecha: eso ya está dentro de su saldo de apertura."
+            "${_uiState.value.accountName(accountId)} empezó a contar después de esa fecha: eso ya está dentro de su saldo de apertura."
         }
     }
 
@@ -293,12 +411,24 @@ class TreasuryViewModel(
     }
 
     companion object {
-        private const val DAY_MS = 86_400_000L
+        /** Un turno abierto el día anterior puede cerrar después de abrir la tesorería. */
+        private const val SESSION_LOOKBACK_MS = 2 * 86_400_000L
         val INCOMING_TYPES = setOf(TreasuryMovementType.OWNER_CONTRIBUTION, TreasuryMovementType.OTHER_IN)
 
-        fun currentPeriod(): String {
-            val d = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        /** Los "YYYY-MM" entre dos fechas (los gastos se guardan por mes). */
+        fun periodsBetween(from: Long, to: Long, tz: TimeZone): List<String> {
+            var p = periodOf(from, tz)
+            val last = periodOf(to, tz)
+            val out = mutableListOf(p)
+            while (p < last) { p = nextPeriod(p); out += p }
+            return out
+        }
+
+        private fun periodOf(millis: Long, tz: TimeZone): String {
+            val d = Instant.fromEpochMilliseconds(millis).toLocalDateTime(tz).date
             return "${d.year}-${d.monthNumber.toString().padStart(2, '0')}"
         }
+
+        fun currentPeriod(): String = periodOf(Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())
     }
 }

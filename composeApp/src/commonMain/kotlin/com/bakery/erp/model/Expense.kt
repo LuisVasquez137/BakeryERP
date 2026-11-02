@@ -110,6 +110,11 @@ data class Expense(
     val cashSessionId: String = "",
     /** Nombre de la caja, para poder decir "salió de Caja 2" sin leer la sesión. */
     val cashRegisterName: String = "",
+    /**
+     * Cuenta de la tesorería de la que salió, cuando [paidFrom] es [ExpensePaidFrom.GENERAL] y el
+     * gasto se anotó a mano. Los de una compra los cuenta la compra.
+     */
+    val paidFromAccountId: String = "",
     /** Foto del recibo o del vale. Vacío = no se adjuntó. */
     val photoUrl: String = "",
     /**

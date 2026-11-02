@@ -52,7 +52,10 @@ class BranchResultViewModel(
     private val employeeRepository: EmployeeRepository,
     private val payrollRepository: PayrollRepository,
     private val standardCostRepository: StandardCostRepository,
-    private val stockTransferRepository: com.bakery.erp.domain.StockTransferRepository
+    private val stockTransferRepository: com.bakery.erp.domain.StockTransferRepository,
+    // Comisión y renta del POS: se cargan a la tienda que cobró con tarjeta.
+    private val cashSessionRepository: com.bakery.erp.domain.CashSessionRepository,
+    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BranchResultUiState(period = currentMonth()))
@@ -100,8 +103,16 @@ class BranchResultViewModel(
             .map { p -> async { p to purchaseRepository.getLines(companyId, p.id) } }
             .awaitAll()
 
+        val terminals = runCatching { bankAccountRepository.getTerminals(companyId) }.getOrElse { emptyList() }
+        val posFees = if (terminals.isEmpty()) emptyList() else runCatching {
+            val sessions = branchesD.await().map { b ->
+                async { cashSessionRepository.getSessionsForBranch(companyId, b.id, from, until - 1) }
+            }.awaitAll().flatten()
+            com.bakery.erp.domain.posFeeExpenses(sessions, terminals, period, from, until)
+        }.getOrElse { emptyList() }
+
         val notes = notesD.await()
-        val expenses = expensesD.await()
+        val expenses = expensesD.await() + posFees
         val employees = employeesD.await()
         val payroll = payrollD.await()
         val (deliveryPay, deliveryPeople) = deliveryPayroll(employees, payroll)

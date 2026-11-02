@@ -84,6 +84,8 @@ companies/{c}/
   assets/{id}/history/{id}                 ← Activos fijos + historial
   moneyAccounts/{id}                       ← caja general y bancos (saldo = apertura + movimientos)
   treasuryMovements/{id}                   ← plana, monto con signo; ids fijos sueldo_dueno_{mes}, retiro_{turno}
+  bankAccounts/{id}                        ← banco y número (sin saldo, lo leen todos); mismo id que su moneyAccount
+  posTerminals/{id}                        ← terminal POS por sucursal, tarifas con fecha en arreglos paralelos
 ```
 
 **Por qué `branchStocks` es plana**: 1 query filtrando en memoria por `branchId`, vs N queries por ingrediente.

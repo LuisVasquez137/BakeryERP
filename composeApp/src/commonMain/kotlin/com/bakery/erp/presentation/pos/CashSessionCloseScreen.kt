@@ -64,6 +64,7 @@ fun CashSessionCloseScreen(
     // retiro queda para casos raros y con su propio permiso.
     var withdrawalToBank by rememberSaveable { mutableStateOf(true) }
     var depositBank by rememberSaveable { mutableStateOf("") }
+    var depositBankAccountId by rememberSaveable { mutableStateOf("") }
     var depositCarrier by remember { mutableStateOf<com.bakery.erp.model.Employee?>(null) }
     var depositCarrierPin by remember { mutableStateOf("") }
     // Vacío = no se ingresó (distinto de cero).
@@ -318,7 +319,8 @@ fun CashSessionCloseScreen(
                         )
                     }
                     if (toBank && withdrawal > 0.004) {
-                        BankDepositFields(depositBank, { depositBank = it }, depositCarrier, { depositCarrier = it }, state.employees,
+                        BankDepositFields(depositBank, { depositBank = it; depositBankAccountId = "" }, state.depositAccounts, depositBankAccountId,
+                            { depositBank = it.label; depositBankAccountId = it.id }, depositCarrier, { depositCarrier = it }, state.employees,
                             pinRequired = carrierPinRequired, pin = depositCarrierPin, onPin = { depositCarrierPin = it })
                         Text("Queda pendiente la boleta: el siguiente cierre de esta caja no se podrá hacer sin ella.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -470,7 +472,8 @@ fun CashSessionCloseScreen(
                             receivedBy = receivedBy, currentUser = user, withdrawal = withdrawal,
                             receiverPin = receiverPin.takeIf { needsReceiverPin },
                             withdrawalToBank = if (toBank && withdrawal > 0.004)
-                                BankDepositDraft(depositBank, depositCarrier, carrierPin = depositCarrierPin) else null,
+                                BankDepositDraft(depositBank, depositCarrier, bankAccountId = depositBankAccountId,
+                                    carrierPin = depositCarrierPin) else null,
                             nonCash = nonCash
                         )
                     }

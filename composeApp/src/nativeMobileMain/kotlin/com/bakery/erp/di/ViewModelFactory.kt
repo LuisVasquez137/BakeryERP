@@ -58,6 +58,7 @@ actual fun createAppViewModels(): AppViewModels {
         deliveryCost = koin.get(),
         branchResult = koin.get(),
         treasury = koin.get(),
+        bankAccounts = koin.get(),
         customerOrder = koin.get(),
         externalCustomer = koin.get(),
         organizationSettings = koin.get(),

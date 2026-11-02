@@ -358,6 +358,7 @@ fun PurchaseListScreen(
                                         purchase = state.selectedPurchase!!,
                                         lines = state.selectedPurchaseLines,
                                         payments = state.selectedPurchasePayments,
+                                        paymentAccounts = state.paymentAccounts,
                                         currentUser = currentUser,
                                         onStatusChange = null,
                                         onReceive = {
@@ -365,11 +366,11 @@ fun PurchaseListScreen(
                                                 viewModel.receivePurchase(companyId, state.selectedPurchase!!.id, it)
                                             }
                                         },
-                                        onAddPayment = { amount, date, method, reference, note ->
+                                        onAddPayment = { amount, date, method, reference, note, accountId ->
                                             currentUser?.let {
                                                 viewModel.addPayment(
                                                     companyId, state.selectedPurchase!!.id,
-                                                    amount, date, method, reference, note, it
+                                                    amount, date, method, reference, note, it, accountId
                                                 )
                                             }
                                         },
@@ -379,10 +380,10 @@ fun PurchaseListScreen(
                                         onDueDateChange = { due ->
                                             viewModel.updateDueDate(companyId, state.selectedPurchase!!.id, due)
                                         },
-                                        onSettleInFull = { d, m, r ->
+                                        onSettleInFull = { d, m, r, a ->
                                             currentUser?.let {
                                                 viewModel.settleInFull(
-                                                    companyId, state.selectedPurchase!!.id, d, m, r, it
+                                                    companyId, state.selectedPurchase!!.id, d, m, r, it, a
                                                 )
                                             }
                                         },

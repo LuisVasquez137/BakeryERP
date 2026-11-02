@@ -236,6 +236,7 @@ sealed class Screen(val route: String) {
     }
     object FixedBudgetList : Screen("fixedBudget")
     object Treasury : Screen("treasury")
+    object BankAccounts : Screen("bankAccounts")
     object FixedBudgetForm : Screen("fixedBudget/form?itemId={itemId}") {
         fun route(itemId: String? = null) =
             if (itemId != null) "fixedBudget/form?itemId=$itemId" else "fixedBudget/form"
@@ -609,6 +610,7 @@ fun AppNavigation(
     val deliveryCostViewModel = vms.deliveryCost
     val branchResultViewModel = vms.branchResult
     val treasuryViewModel = vms.treasury
+    val bankAccountsViewModel = vms.bankAccounts
     val customerOrderViewModel = vms.customerOrder
     val externalCustomerViewModel = vms.externalCustomer
     val organizationSettingsViewModel = vms.organizationSettings
@@ -854,6 +856,7 @@ fun AppNavigation(
                 onNavigateToExpenses = { navController.navigate(Screen.ExpenseList.route) },
                 onNavigateToFixedBudget = { navController.navigate(Screen.FixedBudgetList.route) },
                 onNavigateToTreasury = { navController.navigate(Screen.Treasury.route) },
+                onNavigateToBankAccounts = { navController.navigate(Screen.BankAccounts.route) },
                 onNavigateToQuickPurchase = { navController.navigate(Screen.CashExpenseForm.route()) },
                 onNavigateToPlantIssues = { navController.navigate(Screen.PlantIssueReport.route) },
                 onNavigateToUsers = { navController.navigate(Screen.UserList.route) },
@@ -2606,7 +2609,18 @@ fun AppNavigation(
                 com.bakery.erp.presentation.treasury.TreasuryScreen(
                     user = state.user,
                     onNavigateBack = { navController.popBackStack() },
+                    onNavigateToBankAccounts = { navController.navigate(Screen.BankAccounts.route) },
                     viewModel = treasuryViewModel
+                )
+            }
+        }
+        composable(Screen.BankAccounts.route) {
+            RequirePermission(state.user, Permission.MANAGE_TREASURY,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.treasury.BankAccountsScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
+                    viewModel = bankAccountsViewModel
                 )
             }
         }

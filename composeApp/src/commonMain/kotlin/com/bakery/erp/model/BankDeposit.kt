@@ -37,6 +37,8 @@ data class BankDeposit(
     val atClose: Boolean = false,
     val amount: Double = 0.0,
     val bankName: String = "",
+    /** Cuenta ([BankAccount]) a la que se depositó. Vacío = depósito anterior a la lista de cuentas. */
+    val bankAccountId: String = "",
     /** Colaborador que lleva el dinero al banco. */
     val carriedByEmployeeId: String = "",
     val carriedByEmployeeName: String = "",

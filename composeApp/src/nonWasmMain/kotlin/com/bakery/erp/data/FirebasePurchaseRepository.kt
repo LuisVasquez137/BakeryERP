@@ -103,8 +103,12 @@ class FirebasePurchaseRepository(
 
     override suspend fun updatePurchase(companyId: String, purchase: Purchase, lines: List<PurchaseLine>) {
         val docRef = col(companyId).document(purchase.id)
+        // El formulario no conoce la fecha del último abono (la escribe `recalculateBalance`):
+        // sin arrastrarla, corregir la factura escondería sus abonos de la tesorería.
+        val lastPaymentAt = maxOf(purchase.lastPaymentAt, runCatching { getPurchase(companyId, purchase.id)?.lastPaymentAt }.getOrNull() ?: 0L)
         docRef.set(
             purchase.copy(
+                lastPaymentAt = lastPaymentAt,
                 lineCount = lines.size,
                 totalAmount = lines.purchaseTotal(),
                 inventoryAmount = lines.amountSplit().inventory,
@@ -212,7 +216,10 @@ class FirebasePurchaseRepository(
             else -> PurchaseStatus.RECEIVED_PENDING_PAYMENT
         }
         col(companyId).document(purchaseId).update(
-            firestoreSafeOf("paidAmount" to paid, "status" to newStatus)
+            firestoreSafeOf(
+                "paidAmount" to paid, "status" to newStatus,
+                "lastPaymentAt" to Clock.System.now().toEpochMilliseconds()
+            )
         )
         return purchase.copy(paidAmount = paid, status = newStatus)
     }
@@ -251,6 +258,8 @@ class FirebasePurchaseRepository(
         "lineKinds" to lineKinds,
         "kind" to kind,
         "paidFrom" to paidFrom,
+        "paidFromAccountId" to paidFromAccountId,
+        "lastPaymentAt" to lastPaymentAt,
         "cashSessionId" to cashSessionId,
         "cashRegisterName" to cashRegisterName
     )
@@ -292,6 +301,7 @@ class FirebasePurchaseRepository(
         "date" to date,
         "method" to method,
         "reference" to reference,
+        "accountId" to accountId,
         "notes" to notes,
         "createdById" to createdById,
         "createdByName" to createdByName,
@@ -335,6 +345,8 @@ class FirebasePurchaseRepository(
         // Ausentes en las compras anteriores a la atribución de caja: quedan vacías, que es
         // exactamente "no se declaró de dónde salió" y no "salió de caja general".
         paidFrom = get<String?>("paidFrom") ?: "",
+        paidFromAccountId = runCatching { get<String?>("paidFromAccountId") }.getOrNull() ?: "",
+        lastPaymentAt = readMillis("lastPaymentAt"),
         cashSessionId = get<String?>("cashSessionId") ?: "",
         cashRegisterName = get<String?>("cashRegisterName") ?: ""
     )
@@ -374,6 +386,7 @@ class FirebasePurchaseRepository(
         date = readMillis("date"),
         method = get<String?>("method") ?: PurchasePaymentMethod.CASH,
         reference = get<String?>("reference") ?: "",
+        accountId = runCatching { get<String?>("accountId") }.getOrNull() ?: "",
         notes = get<String?>("notes"),
         createdById = get<String?>("createdById") ?: "",
         createdByName = get<String?>("createdByName") ?: "",

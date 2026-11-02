@@ -76,6 +76,8 @@ data class CashSessionUiState(
     val transferDone: Boolean = false,
     /** Colaboradores activos: quién abre la caja y quién la recibe al cerrar. */
     val employees: List<com.bakery.erp.model.Employee> = emptyList(),
+    /** Cuentas a las que se puede depositar (catálogo de Cuentas bancarias). Vacío = se escribe el banco. */
+    val depositAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
     /**
      * Resultado de entrar a la pantalla de cierre: si está fuera del horario de ESA caja, la
      * pantalla pregunta antes de seguir. Null = todavía no se evaluó.
@@ -116,6 +118,8 @@ data class BankDepositDraft(
     val bankName: String,
     val carriedBy: com.bakery.erp.model.Employee?,
     val notes: String = "",
+    /** Cuenta elegida de la lista (vacío si la empresa no tiene cuentas dadas de alta). */
+    val bankAccountId: String = "",
     /** PIN de [carriedBy]; ver [carrierMustConfirm]. No se guarda en ningún lado. */
     val carrierPin: String = ""
 )
@@ -169,7 +173,8 @@ class CashSessionViewModel(
     private val heldCartRepository: com.bakery.erp.domain.HeldCartRepository,
     /** Depósitos al banco desde la caja (ver [BankDeposit]). */
     private val bankDepositRepository: com.bakery.erp.domain.BankDepositRepository,
-    private val bankSlipUploader: com.bakery.erp.domain.BankSlipImageUploader
+    private val bankSlipUploader: com.bakery.erp.domain.BankSlipImageUploader,
+    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CashSessionUiState())
@@ -280,6 +285,13 @@ class CashSessionViewModel(
                     val active = list.filter { it.active && it.status == com.bakery.erp.model.EmployeeStatus.ACTIVE }
                         .sortedWith(compareBy<com.bakery.erp.model.Employee> { it.branchId != branchId }.thenBy { it.name.lowercase() })
                     _uiState.update { it.copy(employees = active) }
+                }
+        }
+        // Se cargan junto con los colaboradores: los dos se piden para depositar al banco.
+        viewModelScope.launch {
+            runCatching { bankAccountRepository.getBankAccounts(companyId) }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(depositAccounts = list.filter { a -> a.active && a.receivesDeposits }) }
                 }
         }
     }
@@ -968,6 +980,7 @@ class CashSessionViewModel(
             atClose = atClose,
             amount = amount,
             bankName = draft.bankName.trim(),
+            bankAccountId = draft.bankAccountId,
             carriedByEmployeeId = draft.carriedBy?.id.orEmpty(),
             carriedByEmployeeName = draft.carriedBy?.name.orEmpty(),
             carrierConfirmedWithPin = carrierConfirmed,

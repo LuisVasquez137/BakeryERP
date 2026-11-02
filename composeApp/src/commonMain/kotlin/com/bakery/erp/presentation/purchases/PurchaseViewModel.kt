@@ -96,6 +96,8 @@ import kotlinx.coroutines.launch
 data class PurchaseUiState(
     // Lista
     val purchases: List<Purchase> = emptyList(),
+    /** Cuentas de banco que pagan proveedores. Vacío = la empresa no las dio de alta. */
+    val paymentAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
     val filters: PurchaseFilters = PurchaseFilters(),
     val isLoading: Boolean = false,
     val error: String? = null,
@@ -219,7 +221,9 @@ class PurchaseViewModel(
     // Subir el precio de venta de un producto de reventa NO es escribir `salePrice` y ya:
     // ese campo es la fuente de verdad de la lista RETAIL predeterminada y el formulario del
     // producto escribe los dos. Escribiendo solo uno, el POS podría seguir cobrando el viejo.
-    private val priceListRepository: PriceListRepository
+    private val priceListRepository: PriceListRepository,
+    // "¿De dónde salió?" al pagar: caja general o una cuenta de banco (lo lee la tesorería).
+    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PurchaseUiState())
@@ -233,6 +237,7 @@ class PurchaseViewModel(
      * no la veía hasta reiniciar la app. Lo suelta [stopObservingPurchases].
      */
     fun loadPurchases(companyId: String, currentUser: User) {
+        loadPaymentAccounts(companyId)
         purchasesJob?.cancel()
         // Solo el primer llenado muestra el spinner; si ya hay lista, se refresca encima.
         _uiState.update { it.copy(isLoading = it.purchases.isEmpty(), error = null) }
@@ -264,6 +269,7 @@ class PurchaseViewModel(
      * dos reescriben el encabezado: `paidAmount`, `updatedAt`). Lo suelta [stopObservingPurchaseDetail].
      */
     fun observePurchaseDetail(companyId: String, purchaseId: String) {
+        loadPaymentAccounts(companyId)
         detailJob?.cancel()
         _uiState.update { it.copy(isDetailLoading = it.selectedPurchase?.id != purchaseId) }
         detailJob = viewModelScope.launch {
@@ -487,7 +493,23 @@ class PurchaseViewModel(
     }
 
 
+    /** Cuentas de banco para "¿De dónde salió?" al pagar. Se piden una vez por empresa. */
+    private var paymentAccountsFor: String? = null
+
+    private fun loadPaymentAccounts(companyId: String) {
+        if (paymentAccountsFor == companyId) return
+        paymentAccountsFor = companyId
+        viewModelScope.launch {
+            runCatching { bankAccountRepository.getBankAccounts(companyId) }
+                .onSuccess { list ->
+                    _uiState.update { it.copy(paymentAccounts = list.filter { a -> a.active && a.paysSuppliers }) }
+                }
+                .onFailure { paymentAccountsFor = null }
+        }
+    }
+
     fun loadFormData(companyId: String, currentUser: User) {
+        loadPaymentAccounts(companyId)
         // La configuración de la empresa va en su PROPIA corrutina, no al final de la
         // cadena. Es una sola lectura, pero encolada detrás de sucursales + proveedores +
         // insumos llegaba segundos tarde, y de ella cuelga qué opciones ofrece la pantalla
@@ -1395,7 +1417,9 @@ class PurchaseViewModel(
          * que nadie vuelve a tocar.
          */
         supplierId: String = "",
-        supplierName: String = ""
+        supplierName: String = "",
+        /** Sin gaveta: de qué cuenta de la tesorería salió (caja general o banco). */
+        paidFromAccountId: String = ""
     ) {
         if (lines.isEmpty()) return
         viewModelScope.launch {
@@ -1482,6 +1506,10 @@ class PurchaseViewModel(
                         liveSession != null -> ExpensePaidFrom.CASH_DRAWER
                         drawerLocked -> editing?.paidFrom.orEmpty()
                         else -> ExpensePaidFrom.GENERAL
+                    },
+                    paidFromAccountId = when {
+                        liveSession != null || drawerLocked -> ""
+                        else -> paidFromAccountId.ifEmpty { editing?.paidFromAccountId.orEmpty() }
                     },
                     cashSessionId = liveSession?.id
                         ?: editing?.cashSessionId.takeIf { drawerLocked }.orEmpty(),
@@ -1806,7 +1834,9 @@ class PurchaseViewModel(
          */
         session: CashSession? = null,
         /** A quién le corresponde lo que la factura gasta. Ver [CostCenter]. */
-        expenseCostCenter: String = CostCenter.BRANCH
+        expenseCostCenter: String = CostCenter.BRANCH,
+        /** Registrada ya pagada y no de una gaveta: de qué cuenta de la tesorería salió. */
+        paidFromAccountId: String = ""
     ) {
         viewModelScope.launch {
             val branch = _uiState.value.selectedBranch ?: return@launch
@@ -1867,6 +1897,7 @@ class PurchaseViewModel(
                     invoicePhotoUrl = photoUrl,
                     paidFrom = if (liveSession != null) ExpensePaidFrom.CASH_DRAWER
                                else ExpensePaidFrom.GENERAL,
+                    paidFromAccountId = if (liveSession == null && status == PurchaseStatus.PAID) paidFromAccountId else "",
                     cashSessionId = liveSession?.id.orEmpty(),
                     cashRegisterName = liveSession?.registerName.orEmpty()
                 )
@@ -2272,7 +2303,9 @@ class PurchaseViewModel(
         method: String,
         reference: String,
         notes: String?,
-        currentUser: User
+        currentUser: User,
+        /** Cuenta de la tesorería de la que salió (o `TREASURY_CASH_GENERAL`). */
+        accountId: String = ""
     ) {
         viewModelScope.launch {
             val purchase = _uiState.value.selectedPurchase?.takeIf { it.id == purchaseId }
@@ -2297,6 +2330,7 @@ class PurchaseViewModel(
                         date = date,
                         method = method,
                         reference = reference.trim(),
+                        accountId = accountId,
                         notes = notes?.trim()?.ifEmpty { null },
                         createdById = currentUser.id,
                         createdByName = currentUser.displayName.ifEmpty { currentUser.email }
@@ -2327,7 +2361,8 @@ class PurchaseViewModel(
         date: Long,
         method: String,
         reference: String,
-        currentUser: User
+        currentUser: User,
+        accountId: String = ""
     ) {
         val purchase = _uiState.value.selectedPurchase?.takeIf { it.id == purchaseId }
         val balance = purchase?.balanceDue ?: 0.0
@@ -2343,7 +2378,8 @@ class PurchaseViewModel(
             method = method,
             reference = reference,
             notes = null,
-            currentUser = currentUser
+            currentUser = currentUser,
+            accountId = accountId
         )
     }
 

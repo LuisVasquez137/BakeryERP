@@ -862,6 +862,7 @@ fun POSScreen(
             BankDepositDialog(
                 cashInDrawer = sess.expectedCashNow,
                 employees = cashState.employees,
+                accounts = cashState.depositAccounts,
                 isBusy = cashState.isBankDepositBusy,
                 onDismiss = { bankDepositOpen = false; cashSessionViewModel.clearBankDepositError() },
                 onConfirm = { amount, draft ->

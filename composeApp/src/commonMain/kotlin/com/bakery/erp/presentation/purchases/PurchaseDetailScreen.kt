@@ -160,6 +160,7 @@ fun PurchaseDetailScreen(
                     purchase = state.selectedPurchase!!,
                     lines = state.selectedPurchaseLines,
                     payments = state.selectedPurchasePayments,
+                    paymentAccounts = state.paymentAccounts,
                     imageByProductId = remember(state.allResaleProducts) {
                         resaleImagesByProductId(state.allResaleProducts)
                     },
@@ -169,16 +170,16 @@ fun PurchaseDetailScreen(
                     onReceive = {
                         currentUser?.let { viewModel.receivePurchase(companyId, purchaseId, it) }
                     },
-                    onAddPayment = { amount, date, method, reference, note ->
+                    onAddPayment = { amount, date, method, reference, note, accountId ->
                         currentUser?.let {
-                            viewModel.addPayment(companyId, purchaseId, amount, date, method, reference, note, it)
+                            viewModel.addPayment(companyId, purchaseId, amount, date, method, reference, note, it, accountId)
                         }
                     },
                     onDeletePayment = { paymentId -> viewModel.deletePayment(companyId, purchaseId, paymentId) },
                     onDueDateChange = { due -> viewModel.updateDueDate(companyId, purchaseId, due) },
-                    onSettleInFull = { date, method, reference ->
+                    onSettleInFull = { date, method, reference, accountId ->
                         currentUser?.let {
-                            viewModel.settleInFull(companyId, purchaseId, date, method, reference, it)
+                            viewModel.settleInFull(companyId, purchaseId, date, method, reference, it, accountId)
                         }
                     }
                 )
@@ -249,14 +250,16 @@ internal fun PurchaseDetailContent(
     purchase: Purchase,
     lines: List<PurchaseLine>,
     payments: List<PurchasePayment> = emptyList(),
+    /** Cuentas de banco para "¿De dónde salió?". Vacío = forma de pago de siempre. */
+    paymentAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
     currentUser: User? = null,
     isProcessing: Boolean = false,
     onStatusChange: ((String) -> Unit)? = null,
     onReceive: (() -> Unit)? = null,
-    onAddPayment: ((Double, Long, String, String, String?) -> Unit)? = null,
+    onAddPayment: ((Double, Long, String, String, String?, String) -> Unit)? = null,
     onDeletePayment: ((String) -> Unit)? = null,
     onDueDateChange: ((Long) -> Unit)? = null,
-    onSettleInFull: ((Long, String, String) -> Unit)? = null,
+    onSettleInFull: ((Long, String, String, String) -> Unit)? = null,
     /** Solo lo manda el panel lateral de la lista; la pantalla completa edita desde su TopAppBar. */
     onEdit: (() -> Unit)? = null,
     /** productId → foto. Vacío cuando el catálogo todavía no se leyó, y la fila sale sin foto. */
@@ -660,10 +663,11 @@ internal fun PurchaseDetailContent(
         SettleInFullDialog(
             balance = balance,
             supplierName = purchase.supplierName,
+            accounts = paymentAccounts,
             onDismiss = { showSettleDialog = false },
-            onConfirm = { date, method, reference ->
+            onConfirm = { date, method, reference, accountId ->
                 showSettleDialog = false
-                onSettleInFull(date, method, reference)
+                onSettleInFull(date, method, reference, accountId)
             }
         )
     }
@@ -671,10 +675,11 @@ internal fun PurchaseDetailContent(
     if (showPaymentDialog && onAddPayment != null) {
         AddPaymentDialog(
             balance = balance,
+            accounts = paymentAccounts,
             onDismiss = { showPaymentDialog = false },
-            onConfirm = { amount, date, method, reference, note ->
+            onConfirm = { amount, date, method, reference, note, accountId ->
                 showPaymentDialog = false
-                onAddPayment(amount, date, method, reference, note)
+                onAddPayment(amount, date, method, reference, note, accountId)
             }
         )
     }
@@ -722,9 +727,11 @@ internal fun PurchaseDetailContent(
 @Composable
 private fun AddPaymentDialog(
     balance: Double,
+    accounts: List<com.bakery.erp.model.BankAccount>,
     onDismiss: () -> Unit,
-    onConfirm: (Double, Long, String, String, String?) -> Unit
+    onConfirm: (Double, Long, String, String, String?, String) -> Unit
 ) {
+    var sourceId by remember { mutableStateOf("") }
     // Se prellena con el saldo completo porque el caso habitual es pagar la factura entera;
     // el abono parcial es la excepción y se escribe encima.
     var amountText by remember { mutableStateOf(balance.fmt(2)) }
@@ -737,7 +744,7 @@ private fun AddPaymentDialog(
     val amount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
     val exceedsBalance = amount > balance + 0.01
     val amountValid = amount > 0.0 && !exceedsBalance
-    val referenceMissing = PurchasePaymentMethod.requiresReference(method) && reference.isBlank()
+    val referenceMissing = paymentReferenceMissing(accounts, method, reference) || paymentSourceMissing(accounts, sourceId)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -777,27 +784,12 @@ private fun AddPaymentDialog(
                     }
                 }
 
-                Text("Forma de pago", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PurchasePaymentMethod.all.forEach { m ->
-                        FilterChip(
-                            selected = method == m,
-                            onClick = { method = m },
-                            label = { Text(PurchasePaymentMethod.label(m)) }
-                        )
-                    }
-                }
-
-                if (PurchasePaymentMethod.requiresReference(method)) {
-                    OutlinedTextField(
-                        value = reference,
-                        onValueChange = { reference = it },
-                        label = { Text(if (method == PurchasePaymentMethod.CHECK) "No. de cheque" else "No. de boleta / referencia") },
-                        isError = referenceMissing,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                PaymentSourcePicker(
+                    accounts = accounts, sourceId = sourceId, onSource = { sourceId = it },
+                    method = method, onMethod = { method = it },
+                    reference = reference, onReference = { reference = it },
+                    referenceMissing = referenceMissing
+                )
 
                 OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Fecha del pago: ${formatPurchaseDate(date)}")
@@ -814,7 +806,7 @@ private fun AddPaymentDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(amount, date, method, reference, note.ifBlank { null }) },
+                onClick = { onConfirm(amount, date, method, reference, note.ifBlank { null }, sourceId) },
                 enabled = amountValid && !referenceMissing
             ) { Text("Registrar") }
         },
@@ -848,14 +840,16 @@ private fun AddPaymentDialog(
 private fun SettleInFullDialog(
     balance: Double,
     supplierName: String,
+    accounts: List<com.bakery.erp.model.BankAccount>,
     onDismiss: () -> Unit,
-    onConfirm: (Long, String, String) -> Unit
+    onConfirm: (Long, String, String, String) -> Unit
 ) {
+    var sourceId by remember { mutableStateOf("") }
     var method by remember { mutableStateOf(PurchasePaymentMethod.CASH) }
     var reference by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
     var showDatePicker by remember { mutableStateOf(false) }
-    val referenceMissing = PurchasePaymentMethod.requiresReference(method) && reference.isBlank()
+    val referenceMissing = paymentReferenceMissing(accounts, method, reference) || paymentSourceMissing(accounts, sourceId)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -870,29 +864,12 @@ private fun SettleInFullDialog(
                         "factura queda saldada.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Text("Forma de pago", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PurchasePaymentMethod.all.forEach { m ->
-                        FilterChip(
-                            selected = method == m,
-                            onClick = { method = m },
-                            label = { Text(PurchasePaymentMethod.label(m)) }
-                        )
-                    }
-                }
-                if (PurchasePaymentMethod.requiresReference(method)) {
-                    OutlinedTextField(
-                        value = reference,
-                        onValueChange = { reference = it },
-                        label = {
-                            Text(if (method == PurchasePaymentMethod.CHECK) "No. de cheque"
-                                 else "No. de boleta / referencia")
-                        },
-                        isError = referenceMissing,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                PaymentSourcePicker(
+                    accounts = accounts, sourceId = sourceId, onSource = { sourceId = it },
+                    method = method, onMethod = { method = it },
+                    reference = reference, onReference = { reference = it },
+                    referenceMissing = referenceMissing
+                )
                 OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Fecha del pago: ${formatPurchaseDate(date)}")
                 }
@@ -900,7 +877,7 @@ private fun SettleInFullDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(date, method, reference) },
+                onClick = { onConfirm(date, method, reference, sourceId) },
                 enabled = !referenceMissing
             ) { Text("Saldar") }
         },

@@ -161,6 +161,13 @@ data class Purchase(
      */
     val paidFrom: String = "",
     /**
+     * Cuenta de la tesorería (caja general o banco) de la que salió lo pagado al registrarla.
+     * Solo cuando NO salió de una gaveta. Los abonos posteriores llevan su propia cuenta.
+     */
+    val paidFromAccountId: String = "",
+    /** Último abono. Dice a la tesorería qué compras tienen abonos que leer sin abrirlas todas. */
+    val lastPaymentAt: Long = 0L,
+    /**
      * Sesión de caja de la que salió el efectivo, cuando [paidFrom] es `CASH_DRAWER`. Es el
      * vínculo con el `CashMovement` de tipo EXPENSE que baja el efectivo esperado al cierre.
      */

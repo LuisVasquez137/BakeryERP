@@ -15,6 +15,9 @@ interface BankDepositRepository {
     /** Los del turno (a medio turno y el del cierre), para el cuadre. */
     suspend fun getForSession(companyId: String, sessionId: String): List<BankDeposit>
 
+    /** Todos los depósitos creados desde [since] (tesorería). */
+    suspend fun getSince(companyId: String, since: Long): List<BankDeposit>
+
     /** Ata el movimiento de caja que sacó el dinero. Escritura parcial. */
     suspend fun setMovement(companyId: String, depositId: String, movementId: String)
 
