@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 
 data class CreditUiState(
     val accounts: List<CreditAccount> = emptyList(),
+    /** Cuenta de colaborador → sucursal donde trabaja (de su ficha). La caja filtra con esto. */
+    val employeeBranchByAccountId: Map<String, String> = emptyMap(),
     val selected: CreditAccount? = null,
     /** Estado de cuenta de [selected], del más nuevo al más viejo. */
     val movements: List<CreditMovement> = emptyList(),
@@ -27,8 +29,15 @@ data class CreditUiState(
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
     val error: String? = null,
-    val message: String? = null
+    val message: String? = null,
+    /**
+     * "Mi cuenta": de qué colaborador es la cuenta que se cargó para quien está usando la app.
+     * "" = todavía no se sabe; [MY_ACCOUNT_NO_PROFILE] = esa persona no tiene ficha.
+     */
+    val myEmployeeId: String = ""
 )
+
+const val MY_ACCOUNT_NO_PROFILE = "-"
 
 /**
  * Módulo de créditos: cuentas, personas autorizadas y lo que se registra fuera de una caja
@@ -52,18 +61,20 @@ class CreditViewModel(
      */
     fun load(companyId: String) {
         viewModelScope.launch {
+            var branches = emptyMap<String, String>()
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {
                 val accounts = creditRepository.getAccounts(companyId).associateBy { it.id }.toMutableMap()
-                employeeRepository.getEmployees(companyId)
+                val employees = employeeRepository.getEmployees(companyId)
                     .filter { it.active && it.status != EmployeeStatus.FIRED && it.status != EmployeeStatus.RESIGNED }
-                    .forEach { emp ->
-                        val existing = accounts[employeeCreditAccountId(emp.id)]
-                        if (existing == null || existing.name != emp.name) {
-                            accounts[employeeCreditAccountId(emp.id)] =
-                                creditRepository.ensureEmployeeAccount(companyId, emp)
-                        }
+                branches = employees.associate { employeeCreditAccountId(it.id) to it.branchId }
+                employees.forEach { emp ->
+                    val existing = accounts[employeeCreditAccountId(emp.id)]
+                    if (existing == null || existing.name != emp.name) {
+                        accounts[employeeCreditAccountId(emp.id)] =
+                            creditRepository.ensureEmployeeAccount(companyId, emp)
                     }
+                }
                 // Cuentas con saldo de antes de que existiera el cálculo de antigüedad: se
                 // rehacen una vez, si no el reporte las mostraría sin antigüedad.
                 accounts.values.filter { it.balance > 0.005 && it.openChargeDates.isEmpty() }.forEach { acc ->
@@ -76,6 +87,7 @@ class CreditViewModel(
                     st.copy(
                         isLoading = false,
                         accounts = list,
+                        employeeBranchByAccountId = branches,
                         selected = st.selected?.let { sel -> list.firstOrNull { it.id == sel.id } ?: sel }
                     )
                 }
@@ -110,6 +122,32 @@ class CreditViewModel(
                 account to creditRepository.getMovements(companyId, account.id)
             }.onSuccess { (account, movements) ->
                 _uiState.update { it.copy(isDetailLoading = false, selected = account, movements = movements) }
+            }.onFailure { e -> _uiState.update { it.copy(isDetailLoading = false, error = e.message) } }
+        }
+    }
+
+    /**
+     * "Mi cuenta" (nov 2026): cada colaborador ve SOLO lo que debe él. Quién es sale de con
+     * quién entró: la persona identificada con PIN en un equipo de sucursal, o la ficha ligada
+     * a su usuario. Nunca se recibe un id de afuera: así nadie abre la cuenta de otro.
+     */
+    fun loadMyAccount(companyId: String, user: User) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDetailLoading = true, error = null, myEmployeeId = "") }
+            runCatching {
+                val employee = if (user.operatorEmployeeId.isNotBlank())
+                    employeeRepository.getEmployee(companyId, user.operatorEmployeeId)
+                else employeeRepository.getEmployees(companyId).firstOrNull { it.userId == user.id }
+                employee?.let { emp ->
+                    val account = creditRepository.ensureEmployeeAccount(companyId, emp)
+                    Triple(emp.id, account, creditRepository.getMovements(companyId, account.id))
+                }
+            }.onSuccess { found ->
+                _uiState.update {
+                    if (found == null) it.copy(isDetailLoading = false, myEmployeeId = MY_ACCOUNT_NO_PROFILE)
+                    else it.copy(isDetailLoading = false, myEmployeeId = found.first, selected = found.second,
+                        movements = found.third)
+                }
             }.onFailure { e -> _uiState.update { it.copy(isDetailLoading = false, error = e.message) } }
         }
     }

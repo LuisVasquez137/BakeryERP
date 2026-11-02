@@ -62,7 +62,7 @@ import com.bakery.erp.util.fmtMoney
 import com.bakery.erp.util.fmtTrim
 
 /**
- * "Sacar del mostrador": primero ¿qué pasó?, después qué y cuánto, y el control propio de
+ * "Sacar de estantería" (antes "Sacar del mostrador", que no se entendía): primero ¿qué pasó?, después qué y cuánto, y el control propio de
  * cada caso (foto, responsable + PIN, cuota de regalos). Ver `model/CounterRemoval.kt`.
  *
  * [unitCostOf] = costo promedio del inventario de tienda (lo que se carga en un accidente).
@@ -131,7 +131,7 @@ fun CounterRemovalDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    "Sacar del mostrador",
+                    "Sacar de estantería",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = BrandColors.Primary
@@ -227,7 +227,7 @@ fun CounterRemovalDialog(
 
                 // ── El control de cada caso ──
                 when (k) {
-                    CounterRemovalKind.DAMAGED -> {
+                    CounterRemovalKind.DAMAGED, CounterRemovalKind.SPOILED -> {
                         Text("Foto del producto *", style = MaterialTheme.typography.labelLarge)
                         ImagePickerButton(
                             currentImageUrl = null,
@@ -271,6 +271,7 @@ fun CounterRemovalDialog(
                             CounterRemovalKind.COURTESY -> "Ej: señor de la esquina"
                             CounterRemovalKind.ACCIDENT -> "Ej: se cayó la bandeja al reponer"
                             CounterRemovalKind.STAFF_BREAD -> "Ej: para el almuerzo"
+                            CounterRemovalKind.SPOILED -> "Ej: pan de ayer, ya estaba duro"
                             else -> "Ej: venían aplastados en la canasta"
                         })
                     },
@@ -305,6 +306,7 @@ fun CounterRemovalDialog(
 
 private fun kindTitle(kind: String) = when (kind) {
     CounterRemovalKind.DAMAGED -> "Venía mal"
+    CounterRemovalKind.SPOILED -> "Merma: ya no se puede vender"
     CounterRemovalKind.ACCIDENT -> "Se cayó o se arruinó aquí"
     CounterRemovalKind.STAFF_BREAD -> "Pan de colaborador"
     else -> "Lo regalé"
@@ -321,8 +323,14 @@ private fun KindChoice(
 ) {
     Text("¿Qué pasó?", style = MaterialTheme.typography.bodyLarge)
     KindOption(
+        title = "Merma: ya no se puede vender",
+        body = "Para sacar del estante el pan que ya está en mal estado y no está apto para venderse " +
+            "(viejo, duro, con moho). Se pide una foto.",
+        onClick = { onPick(CounterRemovalKind.SPOILED) }
+    )
+    KindOption(
         title = "Venía mal",
-        body = "Quemado, crudo, aplastado o viejo. Se pide una foto.",
+        body = "Llegó así de la planta: quemado, crudo o aplastado. Se pide una foto.",
         onClick = { onPick(CounterRemovalKind.DAMAGED) }
     )
     KindOption(

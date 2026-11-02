@@ -115,7 +115,7 @@ fun POSScreen(
     creditViewModel: com.bakery.erp.presentation.credit.CreditViewModel? = null,
     /** Comprobantes que no son ticket de venta (anticipos de clientes). */
     documentPrinter: com.bakery.erp.domain.DocumentPrinter? = null,
-    /** "Sacar del mostrador": merma, accidente o regalo con la caja abierta. */
+    /** "Sacar de estantería": merma, accidente o regalo con la caja abierta. */
     counterRemovalViewModel: CounterRemovalViewModel? = null,
     /** Recordatorios: encargos por entregar y traslados por recibir en esta sucursal. */
     remindersViewModel: PosRemindersViewModel? = null,
@@ -127,6 +127,22 @@ fun POSScreen(
     val authState by authViewModel.uiState.collectAsState()
     val companyId = authState.user?.orgId.orEmpty()
     val user = authState.user
+    // Fiar, adelanto, descuento y cobro: de colaboradores solo los de esta sucursal (el dueño y
+    // quien ve todas las sucursales, a todos). Lo que debe cada colaborador lo ve él y quien
+    // administra créditos.
+    val branchCreditAccounts = com.bakery.erp.model.creditAccountsForBranch(
+        creditState?.accounts.orEmpty(),
+        creditState?.employeeBranchByAccountId.orEmpty(),
+        state.session?.branchId.orEmpty(),
+        seesAll = user?.role == com.bakery.erp.model.UserRole.OWNER ||
+            user?.hasPermission(com.bakery.erp.model.Permission.VIEW_ALL_BRANCHES) == true
+    )
+    val showCreditBalance: (com.bakery.erp.model.CreditAccount) -> Boolean = { acc ->
+        com.bakery.erp.model.showsCreditBalance(
+            acc, user?.operatorEmployeeId.orEmpty(),
+            seesBalances = user?.hasPermission(com.bakery.erp.model.Permission.MANAGE_CREDIT_ACCOUNTS) == true
+        )
+    }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -533,7 +549,7 @@ fun POSScreen(
                                         leadingIcon = { Icon(Icons.Default.People, null) }
                                     )
                                     if (counterRemovalViewModel != null) DropdownMenuItem(
-                                        text = { Text("Sacar del mostrador") },
+                                        text = { Text("Sacar de estantería") },
                                         onClick = {
                                             overflowOpen = false
                                             counterRemovalViewModel.clearError()
@@ -973,12 +989,13 @@ fun POSScreen(
                 )
             } else null,
             // Al revendedor: su precio ya es el rebajado y se le vende de contado.
-            discountAccounts = if (resale != null) emptyList() else creditState?.accounts.orEmpty()
+            discountAccounts = if (resale != null) emptyList() else branchCreditAccounts
                 .filter { it.isEmployee && it.active && it.cashDiscountEligible },
+            showCreditBalance = showCreditBalance,
             employeeDiscount = viewModel.employeeDiscountAmount(),
             onDiscountChange = { paymentDiscountAccount = it },
             // Una cuenta del restaurante en el carrito ya es venta cobrada: no se fía.
-            creditAccounts = creditState?.accounts
+            creditAccounts = branchCreditAccounts.takeIf { creditState != null }
                 ?.takeIf { canSellOnCredit && resale == null && state.cart.none { l -> l.isRestaurant } },
             onConfirmCredit = { charge, invoice ->
                 paymentDiscountAccount = null
@@ -1143,7 +1160,7 @@ fun POSScreen(
 
     if (creditCollectOpen && creditViewModel != null && creditState != null) {
         CreditCollectDialog(
-            accounts = creditState.accounts,
+            accounts = branchCreditAccounts,
             movementsFor = { acc ->
                 creditState.movements.takeIf { creditState.selected?.id == acc.id && !creditState.isDetailLoading }
             },
@@ -1157,7 +1174,8 @@ fun POSScreen(
     }
     if (advanceOpen && creditState != null) {
         EmployeeAdvanceDialog(
-            accounts = creditState.accounts,
+            accounts = branchCreditAccounts,
+            showBalance = showCreditBalance,
             cashAvailable = state.session?.expectedCashNow ?: 0.0,
             isBusy = state.isCreditBusy,
             onDismiss = { advanceOpen = false },

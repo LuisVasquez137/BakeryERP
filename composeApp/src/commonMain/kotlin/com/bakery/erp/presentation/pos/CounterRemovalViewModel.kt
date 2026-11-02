@@ -180,7 +180,7 @@ class CounterRemovalViewModel(
 
                 val id = repository.newId(companyId)
                 val photoUrl = photo?.let { photoUploader.upload(it, companyId, id) }.orEmpty()
-                if (draft.kind == CounterRemovalKind.DAMAGED && photoUrl.isBlank())
+                if (CounterRemovalKind.requiresPhoto(draft.kind) && photoUrl.isBlank())
                     throw IllegalStateException("No se pudo subir la foto. Intenta de nuevo.")
 
                 val saved = repository.register(companyId, draft.copy(

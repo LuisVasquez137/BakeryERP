@@ -163,7 +163,7 @@ fun CounterRemovalListScreen(
                                 }
                             }
                             ChipRow {
-                                listOf("" to "Todo", CounterRemovalKind.DAMAGED to "Venía mal",
+                                listOf("" to "Todo", CounterRemovalKind.SPOILED to "Merma", CounterRemovalKind.DAMAGED to "Venía mal",
                                     CounterRemovalKind.ACCIDENT to "Accidentes", CounterRemovalKind.COURTESY to "Regalos",
                                     CounterRemovalKind.STAFF_BREAD to "Pan de colaborador"
                                 ).forEach { (k, label) ->
@@ -254,6 +254,7 @@ private fun PersonSummary(stats: List<com.bakery.erp.model.CounterRemovalPersonS
             Text("Por persona", fontWeight = FontWeight.SemiBold, color = BrandColors.Primary)
             stats.forEach { s ->
                 val parts = buildList {
+                    if (s.spoiledUnits > 0) add("merma ${s.spoiledUnits.fmtTrim()} u (Q ${s.spoiledCost.fmtMoney(2)})")
                     if (s.damagedUnits > 0) add("venía mal ${s.damagedUnits.fmtTrim()} u (Q ${s.damagedCost.fmtMoney(2)})")
                     if (s.accidents > 0) add(
                         "${s.accidents} accidente${if (s.accidents > 1) "s" else ""} Q ${s.accidentCharged.fmtMoney(2)}" +

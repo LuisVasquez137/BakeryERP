@@ -73,6 +73,30 @@ object CreditAccountType {
 }
 
 /**
+ * Las cuentas que ofrece la caja de [branchId] (nov 2026, pedido del dueño): de colaboradores,
+ * solo las de quienes trabajan en esa sucursal ([employeeBranchByAccountId] sale de su ficha).
+ * En Calvario no se le puede fiar ni dar adelanto a alguien de Bombero, y la lista era la de
+ * toda la empresa. Clientes e instituciones no son de una sucursal: salen siempre.
+ * [seesAll] = el dueño o quien ve todas las sucursales.
+ */
+fun creditAccountsForBranch(
+    accounts: List<CreditAccount>,
+    employeeBranchByAccountId: Map<String, String>,
+    branchId: String,
+    seesAll: Boolean
+): List<CreditAccount> =
+    if (seesAll || branchId.isBlank()) accounts
+    else accounts.filter { !it.isEmployee || employeeBranchByAccountId[it.id] == branchId }
+
+/**
+ * ¿Se le muestra a quien está en la caja lo que debe esta cuenta? Lo de un colaborador es suyo:
+ * lo ve él mismo ([selfEmployeeId]) y quien administra créditos ([seesBalances]); la compañera
+ * que le fía no tiene por qué saber cuánto debe. Clientes e instituciones, sí: hay que cobrarles.
+ */
+fun showsCreditBalance(account: CreditAccount, selfEmployeeId: String, seesBalances: Boolean): Boolean =
+    seesBalances || !account.isEmployee || (selfEmployeeId.isNotBlank() && account.employeeId == selfEmployeeId)
+
+/**
  * La cuenta de un colaborador tiene id fijo: así existe una sola por colaborador aunque dos
  * pantallas la creen a la vez, y se encuentra sin consulta.
  */

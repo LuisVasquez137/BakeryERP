@@ -436,6 +436,8 @@ sealed class Screen(val route: String) {
     // Créditos
     object CreditAccountList : Screen("credit/accounts")
     object CreditAgingReport : Screen("credit/aging")
+    object CreditTeamAccounts : Screen("credit/team")
+    object MyCreditAccount : Screen("credit/mine")
     object CreditAccountForm : Screen("credit/accounts/form?id={id}") {
         fun route(id: String? = null) =
             if (id != null) "credit/accounts/form?id=$id" else "credit/accounts/form"
@@ -874,6 +876,8 @@ fun AppNavigation(
                 onNavigateToRestaurantDishBread = { navController.navigate(Screen.RestaurantDishBread.route) },
                 onNavigateToCardRules = { navController.navigate(Screen.CardRules.route) },
                 onNavigateToCredit = { navController.navigate(Screen.CreditAccountList.route) },
+                onNavigateToTeamCredit = { navController.navigate(Screen.CreditTeamAccounts.route) },
+                onNavigateToMyCredit = { navController.navigate(Screen.MyCreditAccount.route) },
                 onNavigateToBreadCount = { navController.navigate(Screen.BreadCountList.route) },
                 onNavigateToSpotCashCheck = { navController.navigate(Screen.SpotCashCheckList.route) },
                 onNavigateToSalesReport = { navController.navigate(Screen.SalesReport.route) },
@@ -1576,6 +1580,27 @@ fun AppNavigation(
                     viewModel = creditViewModel
                 )
             }
+        }
+        composable(Screen.CreditTeamAccounts.route) {
+            RequirePermission(state.user, Permission.MANAGE_CREDIT_ACCOUNTS, onBack = { navController.popBackStack() }) {
+                CreditAccountListScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToDetail = { id -> navController.navigate(Screen.CreditAccountDetail.route(id)) },
+                    onNavigateToForm = { navController.navigate(Screen.CreditAccountForm.route()) },
+                    onNavigateToAging = { navController.navigate(Screen.CreditAgingReport.route) },
+                    authViewModel = viewModel,
+                    viewModel = creditViewModel,
+                    teamView = true
+                )
+            }
+        }
+        // Sin permiso: cada quien ve solo la suya (el ViewModel la busca por quien entró).
+        composable(Screen.MyCreditAccount.route) {
+            com.bakery.erp.presentation.credit.MyCreditAccountScreen(
+                onNavigateBack = { navController.popBackStack() },
+                authViewModel = viewModel,
+                viewModel = creditViewModel
+            )
         }
         composable(Screen.CreditAgingReport.route) {
             RequirePermission(state.user, Permission.MANAGE_CREDIT_ACCOUNTS, onBack = { navController.popBackStack() }) {

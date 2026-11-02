@@ -161,6 +161,10 @@ private val ALL_SECTIONS = listOf(
             "merma accidente regalo botar se cayo quebrado"),
         ModuleItem("Créditos",            "Cuentas por cobrar y adelantos", Icons.Default.CreditScore,
             "fiado cuentas por cobrar deudas adelanto empleado cobrar"),
+        ModuleItem("Cuentas del equipo",  "Lo que debe cada colaborador", Icons.Default.Groups,
+            "deuda colaboradores empleados adelantos credito planilla cuanto debe"),
+        ModuleItem("Mi cuenta",           "Lo que debo en la tienda", Icons.Default.Savings,
+            "mi deuda credito adelanto cuanto debo fiado"),
     )),
     // Administracion = se toca una vez al mes; que se apague es correcto.
     ModuleSection("Administración", Icons.Default.Settings, BrandColors.MutedSlate, BrandColors.Sand, listOf(
@@ -317,6 +321,9 @@ private fun hasModuleAccess(title: String, user: User) = with(user) {
                                    hasPermission(Permission.MANAGE_FINISHED_STOCK)
         "Revendedores" -> hasPermission(Permission.MANAGE_EXTERNAL_CUSTOMERS)
         "Créditos"          -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
+        "Cuentas del equipo" -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
+        // Cada colaborador ve solo la suya. El dueño no tiene ficha: ve todas en la de arriba.
+        "Mi cuenta"         -> role != UserRole.OWNER
         "Reportes"          -> canSeeAnyReport()
         else                      -> true
     }
@@ -357,6 +364,8 @@ fun HomeScreen(
     onNavigateToRestaurantDishBread: () -> Unit = {},
     onNavigateToCardRules: () -> Unit = {},
     onNavigateToCredit: () -> Unit = {},
+    onNavigateToTeamCredit: () -> Unit = {},
+    onNavigateToMyCredit: () -> Unit = {},
     onNavigateToBreadCount: () -> Unit = {},
     onNavigateToSpotCashCheck: () -> Unit = {},
     onNavigateToSalesReport: () -> Unit = {},
@@ -477,6 +486,8 @@ fun HomeScreen(
             "Traslados"               -> onNavigateToStockTransfers()
             "Revendedores"    -> onNavigateToResellerApproval()
             "Créditos"                -> onNavigateToCredit()
+            "Cuentas del equipo"      -> onNavigateToTeamCredit()
+            "Mi cuenta"               -> onNavigateToMyCredit()
             "Reportes"                -> onNavigateToReports()
             "Cumpleaños"              -> onNavigateToBirthdays()
         }

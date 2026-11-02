@@ -229,6 +229,26 @@ mismo criterio que `paidAmount` de compras. Nada se edita: los errores se corrig
 ajuste, así el estado de cuenta entregado sigue diciendo lo mismo. El saldo que traían del
 cuaderno se carga como ajuste "Saldo anterior (cuaderno)".
 
+**Colaboradores por sucursal y "Mi cuenta"** (1 nov 2026, pedido del dueño, sin probar en
+dispositivo):
+- **En la caja solo salen los colaboradores de la sucursal.** Aplica a fiar, adelanto,
+  descuento de colaborador y cobrar crédito, con `creditAccountsForBranch`. La sucursal sale de
+  la ficha: `CreditViewModel` arma `employeeBranchByAccountId` al cargar.
+- El dueño, o quien tenga `VIEW_ALL_BRANCHES`, ve a todos. Clientes e instituciones salen
+  siempre.
+- **Lo que debe un colaborador lo ve él y quien tenga `MANAGE_CREDIT_ACCOUNTS`**
+  (`showsCreditBalance`). En los buscadores de fiar, adelanto y descuento no aparece el "Debe Q"
+  de una compañera. En "Cobrar crédito" sí se ve, porque hay que saber cuánto cobrar.
+- **"Mi cuenta"** está en el Inicio para todos menos el dueño (`MyCreditAccountScreen`, ruta
+  `credit/mine`, sin permiso). Muestra saldo y estado de cuenta de quien entró, en solo lectura.
+  `loadMyAccount` saca a la persona del PIN (`operatorEmployeeId`) o de la ficha ligada al
+  usuario. Nunca recibe un id de afuera, y la pantalla solo muestra la cuenta si
+  `employeeId == myEmployeeId`, porque el ViewModel es compartido.
+- **"Cuentas del equipo"** (Inicio, `MANAGE_CREDIT_ACCOUNTS`) abre Créditos en la pestaña
+  Colaboradores, solo los que deben (`teamView`).
+- El límite: es una restricción de pantalla. Un equipo de sucursal es una sola cuenta de Firebase
+  para todas las personas, así que las reglas de Firestore no pueden separar a una de otra.
+
 - **Colaboradores no se capturan**: `CreditViewModel.load` crea la cuenta de cada colaborador
   activo con id fijo `emp_<employeeId>` (`ensureEmployeeAccount`).
 - **Vender fiado** (`SalePaymentMethod.CREDIT`, permiso `SELL_ON_CREDIT`): el POS pide cuenta y,
@@ -673,11 +693,19 @@ cualquier faltante parecía lo mismo. Menú ⋮ del POS → "Sacar del mostrador
 `model/CounterRemoval.kt` (`CounterRemovalTest`), colección `counterRemovals` (historial, no se
 borra), repo `FirebaseCounterRemovalRepository`, VM `CounterRemovalViewModel`.
 
+**1 nov 2026: en el menú se llama "Sacar de estantería"** (el nombre "Sacar del mostrador"
+no se entendía). Además hay un caso nuevo, **Merma** (`CounterRemovalKind.SPOILED`): pan del
+estante que ya está en mal estado y no se puede vender (viejo, duro, con moho). "Venía mal" es
+para lo que llegó así de la planta. Los dos son `MERMA` con foto (`requiresPhoto`), pero se
+cuentan por separado en el resumen del turno, en la lista y por persona (`spoiledUnits/Cost`).
+El módulo del Home se sigue llamando "Salidas del mostrador".
+
 El dueño quiere los tres casos separados, y que la cajera no pueda disfrazar uno de otro. El
 sistema no sabe quién tiró el pan: cada caso tiene un control que hace que mentir cueste más:
 
 | Caso | Movimiento | Control |
 |---|---|---|
+| Merma: ya no se puede vender (`SPOILED`, nov 2026) | `MERMA` (ref `COUNTER_REMOVAL`) | Foto obligatoria |
 | Venía mal | `MERMA` (ref `COUNTER_REMOVAL`) | Foto obligatoria |
 | Se cayó / se arruinó aquí | `ACCIDENTE` + cargo a costo en la cuenta de la colaboradora (`CreditMovementType.ACCIDENT`, id fijo `accident_<id>`) | Si la responsable no es quien está en la caja, confirma con SU PIN (`verifyPin`). Sin PIN asignado: se registra igual (`responsibleConfirmation = NONE`) y avisa al dueño |
 | Lo regalé | `CORTESIA` | Sin PIN; nota obligatoria; cuota diaria en Q a precio de venta por sucursal (`Branch.dailyCourtesyQuota`, solo OWNER la edita en el form de sucursal). **Pasarse bloquea**; 0 = no se regala. La cuota se relee justo antes de guardar |

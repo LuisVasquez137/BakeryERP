@@ -85,6 +85,8 @@ fun PaymentDialog(
      * si algún producto del carrito lleva % de colaborador.
      */
     discountAccounts: List<com.bakery.erp.model.CreditAccount> = emptyList(),
+    /** Si se muestra lo que debe cada cuenta en los buscadores (lo de un colaborador es suyo). */
+    showCreditBalance: (com.bakery.erp.model.CreditAccount) -> Boolean = { true },
     /** Lo que se descontaría con efectivo: el % de cada producto sobre su línea. */
     employeeDiscount: Double = 0.0,
     onDiscountChange: (com.bakery.erp.model.CreditAccount?) -> Unit = {},
@@ -265,7 +267,8 @@ fun PaymentDialog(
         } else when {
             isCredit && creditAccounts != null -> {
                 InfoNote("No entra dinero: se carga a la cuenta y se cobra cuando venga a pagar.")
-                CreditChargeSelector(accounts = creditAccounts, selection = credit, onChange = { credit = it })
+                CreditChargeSelector(accounts = creditAccounts, selection = credit, onChange = { credit = it },
+                    showBalance = showCreditBalance)
             }
             isCash -> {
                 if (splitActive) {
@@ -532,7 +535,8 @@ fun PaymentDialog(
                     onSelect = {
                         discountAccount = it; onDiscountChange(it); discountPickerOpen = false
                     },
-                    placeholder = "Buscar colaborador"
+                    placeholder = "Buscar colaborador",
+                    showBalance = showCreditBalance
                 )
             },
             confirmButton = {},

@@ -117,4 +117,18 @@ class CounterRemovalTest {
         assertEquals(2, lines.size)
         assertTrue(lines[1].contains("Ana"))
     }
+
+    @Test
+    fun laMermaDelEstantePideFotoYSeVeAparte() {
+        val r = removal(CounterRemovalKind.SPOILED, pirujo)
+        assertNotNull(counterRemovalError(r, hasPhoto = false, 0.0, 0.0))
+        assertNull(counterRemovalError(r, hasPhoto = true, 0.0, 0.0))
+        assertTrue(CounterRemovalKind.requiresPhoto(CounterRemovalKind.SPOILED))
+        assertEquals(FinishedMovementType.MERMA, CounterRemovalKind.movementType(CounterRemovalKind.SPOILED))
+        val lines = counterRemovalSummary(listOf(r, removal(CounterRemovalKind.DAMAGED, pirujo)))
+        assertEquals(listOf("Merma", "Venía mal"), lines.map { it.substringBefore(":") })
+        val stat = counterRemovalByPerson(listOf(r.copy(createdByEmployeeId = "ana", createdByUserName = "Ana"))).single()
+        assertEquals(4.0, stat.spoiledUnits)
+        assertEquals(0.0, stat.damagedUnits)
+    }
 }

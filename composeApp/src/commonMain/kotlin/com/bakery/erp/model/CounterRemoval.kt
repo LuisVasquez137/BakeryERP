@@ -101,12 +101,19 @@ data class CounterRemovalLine(
 
 object CounterRemovalKind {
     const val DAMAGED = "DAMAGED"
+    /**
+     * Merma del estante (nov 2026): pan que estuvo a la venta y ya se echó a perder (viejo, duro,
+     * con moho) y no está apto para venderse. Distinto de [DAMAGED], que llegó mal. Lo pidió el
+     * dueño para ver por separado lo que se pierde por no venderse a tiempo. MERMA con foto.
+     */
+    const val SPOILED = "SPOILED"
     const val ACCIDENT = "ACCIDENT"
     const val COURTESY = "COURTESY"
     const val STAFF_BREAD = "STAFF_BREAD"
 
     fun label(kind: String) = when (kind) {
         DAMAGED -> "Venía mal"
+        SPOILED -> "Merma"
         ACCIDENT -> "Accidente"
         COURTESY -> "Regalo"
         STAFF_BREAD -> "Pan de colaborador"
@@ -117,6 +124,9 @@ object CounterRemovalKind {
      * Movimiento del inventario de tienda que escribe cada caso. El del pan de colaborador no
      * sale al registrarlo sino en el conteo de cierre, que es cuando se sabe de qué pan fue.
      */
+    /** Los que no se le cobran a nadie: la foto es lo que muestra que era cierto. */
+    fun requiresPhoto(kind: String) = kind == DAMAGED || kind == SPOILED
+
     fun movementType(kind: String) = when (kind) {
         ACCIDENT -> FinishedMovementType.ACCIDENTE
         COURTESY -> FinishedMovementType.CORTESIA
@@ -186,10 +196,12 @@ fun counterRemovalError(
 ): String? {
     if (removal.isStaffBread) return staffBreadError(removal, staffBreadLimit, staffBreadUsedToday)
     val lines = removal.lines.filter { it.quantity > 0.0 }
-    if (lines.isEmpty()) return "Agrega lo que se sacó del mostrador"
+    if (lines.isEmpty()) return "Agrega el producto que se descuenta"
     return when (removal.kind) {
         CounterRemovalKind.DAMAGED ->
             if (!hasPhoto) "Toma una foto del producto: es lo que muestra que venía mal" else null
+        CounterRemovalKind.SPOILED ->
+            if (!hasPhoto) "Toma una foto del pan: es lo que muestra que ya no se podía vender" else null
         CounterRemovalKind.ACCIDENT -> when {
             removal.responsibleEmployeeId.isBlank() -> "Indica a quién se le cayó"
             lines.any { it.unitCost <= 0.0 } ->
@@ -241,7 +253,7 @@ fun accidentForgiveBlocker(removal: CounterRemoval, forgiverEmployeeId: String):
 
 /** Una línea por cada caso, para el cierre de turno: "3 venía mal · 1 accidente (Ana) · …". */
 fun counterRemovalSummary(removals: List<CounterRemoval>): List<String> =
-    listOf(CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD)
+    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD)
         .mapNotNull { kind ->
             val ofKind = removals.filter { it.kind == kind }
             if (ofKind.isEmpty()) return@mapNotNull null
@@ -270,6 +282,9 @@ data class CounterRemovalPersonStat(
     val name: String,
     val damagedUnits: Double = 0.0,
     val damagedCost: Double = 0.0,
+    /** Merma del estante ([CounterRemovalKind.SPOILED]), aparte de lo que "venía mal". */
+    val spoiledUnits: Double = 0.0,
+    val spoiledCost: Double = 0.0,
     val accidents: Int = 0,
     val accidentCharged: Double = 0.0,
     val accidentForgiven: Double = 0.0,
@@ -300,10 +315,12 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
                 val key = r.createdByEmployeeId.takeIf { it.isNotEmpty() }?.let { "e:$it" } ?: "u:${r.createdByUserId}"
                 upd(key, r.createdByUserName) {
                     if (r.kind == CounterRemovalKind.COURTESY) it.copy(courtesyValue = it.courtesyValue + r.totalPrice)
+                    else if (r.kind == CounterRemovalKind.SPOILED)
+                        it.copy(spoiledUnits = it.spoiledUnits + r.totalUnits, spoiledCost = it.spoiledCost + r.totalCost)
                     else it.copy(damagedUnits = it.damagedUnits + r.totalUnits, damagedCost = it.damagedCost + r.totalCost)
                 }
             }
         }
     }
-    return acc.values.sortedByDescending { it.damagedCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue }
+    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue }
 }

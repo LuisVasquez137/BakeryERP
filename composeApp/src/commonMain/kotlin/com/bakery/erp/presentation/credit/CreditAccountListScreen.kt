@@ -78,16 +78,18 @@ fun CreditAccountListScreen(
     onNavigateToForm: () -> Unit,
     onNavigateToAging: () -> Unit = {},
     authViewModel: AuthViewModel,
-    viewModel: CreditViewModel
+    viewModel: CreditViewModel,
+    /** "Cuentas del equipo" (Inicio): abre en Colaboradores y solo los que deben. */
+    teamView: Boolean = false
 ) {
     val state by viewModel.uiState.collectAsState()
     val authState by authViewModel.uiState.collectAsState()
     val companyId = authState.user?.orgId.orEmpty()
     val canManage = authState.user?.hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS) == true
     val snackbar = remember { SnackbarHostState() }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (teamView) 1 else 0) }
     var search by rememberSaveable { mutableStateOf("") }
-    var onlyWithDebt by rememberSaveable { mutableStateOf(false) }
+    var onlyWithDebt by rememberSaveable { mutableStateOf(teamView) }
 
     LaunchedEffect(companyId) { if (companyId.isNotEmpty()) viewModel.load(companyId) }
     LaunchedEffect(state.error) { state.error?.let { snackbar.showSnackbar(it); viewModel.clearError() } }

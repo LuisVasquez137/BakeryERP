@@ -65,7 +65,9 @@ fun CreditAccountPicker(
     selected: CreditAccount?,
     onSelect: (CreditAccount) -> Unit,
     placeholder: String = "Buscar cuenta, persona o colaborador",
-    maxHeight: Int = 240
+    maxHeight: Int = 240,
+    /** Lo que debe un colaborador lo ve él y quien administra créditos (`showsCreditBalance`). */
+    showBalance: (CreditAccount) -> Boolean = { true }
 ) {
     var query by remember { mutableStateOf("") }
     val q = query.trim().lowercase()
@@ -97,8 +99,10 @@ fun CreditAccountPicker(
                             Text(CreditAccountType.label(acc.type), style = MaterialTheme.typography.labelSmall,
                                 color = BrandColors.MutedSlate)
                         }
-                        Text("Debe Q ${acc.balance.fmtMoney(2)}", style = MaterialTheme.typography.labelMedium,
-                            color = if (acc.balance > 0.005) BrandColors.AccentDeep else BrandColors.MutedSlate)
+                        if (showBalance(acc)) {
+                            Text("Debe Q ${acc.balance.fmtMoney(2)}", style = MaterialTheme.typography.labelMedium,
+                                color = if (acc.balance > 0.005) BrandColors.AccentDeep else BrandColors.MutedSlate)
+                        }
                     }
                 }
             }
@@ -122,7 +126,8 @@ fun CreditAccountPicker(
 fun CreditChargeSelector(
     accounts: List<CreditAccount>,
     selection: CreditCharge?,
-    onChange: (CreditCharge?) -> Unit
+    onChange: (CreditCharge?) -> Unit,
+    showBalance: (CreditAccount) -> Boolean = { true }
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CreditAccountPicker(
@@ -137,7 +142,8 @@ fun CreditChargeSelector(
                     } else CreditCharge(acc, personName = acc.name)
                 )
             },
-            maxHeight = 200
+            maxHeight = 200,
+            showBalance = showBalance
         )
         val acc = selection?.account
         if (acc != null && acc.requiresPerson) {
@@ -300,7 +306,8 @@ fun EmployeeAdvanceDialog(
     cashAvailable: Double,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (account: CreditAccount, amount: Double, note: String) -> Unit
+    onConfirm: (account: CreditAccount, amount: Double, note: String) -> Unit,
+    showBalance: (CreditAccount) -> Boolean = { true }
 ) {
     var account by remember { mutableStateOf<CreditAccount?>(null) }
     var amountText by remember { mutableStateOf("") }
@@ -320,7 +327,8 @@ fun EmployeeAdvanceDialog(
                     selected = account,
                     onSelect = { account = it },
                     placeholder = "Buscar colaborador",
-                    maxHeight = 200
+                    maxHeight = 200,
+                    showBalance = showBalance
                 )
                 OutlinedTextField(
                     value = amountText,
