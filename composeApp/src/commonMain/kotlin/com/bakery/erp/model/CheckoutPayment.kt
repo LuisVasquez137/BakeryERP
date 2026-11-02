@@ -31,7 +31,9 @@ data class CheckoutPayment(
      * Pago dividido: lo que ESTA venta cobra hoy por método (ver `allocatePaymentParts`).
      * Vacío = todo por [method]. Se arma por venta, igual que el anticipo.
      */
-    val parts: Map<String, Double> = emptyMap()
+    val parts: Map<String, Double> = emptyMap(),
+    /** Cuenta de banco que recibió la transferencia, si el cobro lleva. Ver [Sale.transferAccountId]. */
+    val transferAccountId: String = ""
 )
 
 /**

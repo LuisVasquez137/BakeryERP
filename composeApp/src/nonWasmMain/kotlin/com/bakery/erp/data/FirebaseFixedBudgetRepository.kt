@@ -42,6 +42,7 @@ class FirebaseFixedBudgetRepository(
         "notes" to notes,
         "active" to active,
         "costCenter" to costCenter,
+        "dueDay" to dueDay,
         "updatedAt" to Clock.System.now().toEpochMilliseconds()
     )
 
@@ -58,6 +59,8 @@ class FirebaseFixedBudgetRepository(
         notes = get<String?>("notes"),
         active = get<Boolean?>("active") ?: true,
         costCenter = CostCenter.normalize(runCatching { get<String?>("costCenter") }.getOrNull()),
+        dueDay = (runCatching { get<Double?>("dueDay") }.getOrNull()
+            ?: runCatching { get<Long?>("dueDay")?.toDouble() }.getOrNull() ?: 0.0).toInt(),
         updatedAt = runCatching { get<Long?>("updatedAt") }.getOrNull() ?: 0L
     )
 }

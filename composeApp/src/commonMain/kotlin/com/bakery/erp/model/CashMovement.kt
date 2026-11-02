@@ -100,6 +100,7 @@ object CashMovementType {
         movement.sourceCreditMovementId.isNotEmpty() && movement.type == DEPOSIT -> "Abono a crédito"
         movement.sourceCreditMovementId.isNotEmpty() && movement.type == WITHDRAWAL -> "Adelanto a colaborador"
         movement.type == FUND_ADDITION -> "Ingreso desde caja general"
+        movement.type == WITHDRAWAL && movement.movesGeneralCash() -> "Entregado a caja general"
         movement.type == DEPOSIT -> "Ingreso — otro origen"
         else -> label(movement.type)
     }

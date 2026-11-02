@@ -53,6 +53,12 @@ interface SaleRepository {
     suspend fun getSaleLines(companyId: String, saleId: String): List<SaleLine>
 
     suspend fun getSalesForSession(companyId: String, sessionId: String): List<Sale>
+
+    /**
+     * Cobros con transferencia (sola o en un pago dividido) cobrados desde [sinceMillis]: la
+     * tesorería lee de ellos a qué cuenta llegó cada una.
+     */
+    suspend fun getTransferSalesSince(companyId: String, sinceMillis: Long): List<Sale>
     fun observeSalesForSession(companyId: String, sessionId: String): Flow<List<Sale>>
 
     /** Histórico por sucursal en rango de fechas (ms epoch). */

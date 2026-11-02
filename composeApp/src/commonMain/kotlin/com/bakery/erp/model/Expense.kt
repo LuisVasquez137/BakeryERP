@@ -115,6 +115,12 @@ data class Expense(
      * gasto se anotó a mano. Los de una compra los cuenta la compra.
      */
     val paidFromAccountId: String = "",
+    /**
+     * Cuándo se pagó, para lo que se anota antes de pagarlo (los costos fijos del mes: la renta
+     * se anota el 1 y se paga el 5). 0 = gasto anotado ya pagado, o costo fijo todavía por pagar
+     * (ver [isPaidFixedExpense]). La tesorería lo descuenta en esta fecha.
+     */
+    val paidAt: Long = 0L,
     /** Foto del recibo o del vale. Vacío = no se adjuntó. */
     val photoUrl: String = "",
     /**

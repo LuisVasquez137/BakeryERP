@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -204,6 +205,7 @@ fun POSScreen(
     var depositReceiveOpen by remember { mutableStateOf(false) }
     var depositsListOpen by remember { mutableStateOf(false) }
     var paymentDeposit by remember { mutableStateOf<com.bakery.erp.model.CustomerDeposit?>(null) }
+    var paymentTransferAccountId by remember { mutableStateOf("") }
     // Al abrir el cobro o la lista se traen los anticipos al día: otra caja pudo aplicar uno.
     LaunchedEffect(paymentOpen, depositsListOpen) {
         if (paymentOpen || depositsListOpen) viewModel.loadOpenDeposits(companyId)
@@ -239,6 +241,7 @@ fun POSScreen(
     var btPickerOpen by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
     var showIncome by remember { mutableStateOf(false) }
+    var showPickup by remember { mutableStateOf(false) }
     var pendingSheetOpen by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
     var lastCheckoutOpen by remember { mutableStateOf(false) }
@@ -258,6 +261,8 @@ fun POSScreen(
     LaunchedEffect(companyId, registerIdForDeposits) {
         cashSessionViewModel.loadPendingBankDeposits(companyId, registerIdForDeposits)
     }
+    // Para el cobro: a qué cuenta llegó una transferencia (con dos o más se elige).
+    LaunchedEffect(companyId) { if (companyId.isNotEmpty()) cashSessionViewModel.loadBankAccounts(companyId) }
     LaunchedEffect(bankDepositOpen, state.session?.branchId) {
         val b = state.session?.branchId
         if (bankDepositOpen && b != null) cashSessionViewModel.loadEmployees(companyId, b)
@@ -527,6 +532,11 @@ fun POSScreen(
                                         text = { Text("Anotar ingreso") },
                                         onClick = { overflowOpen = false; showIncome = true },
                                         leadingIcon = { Icon(Icons.Default.Receipt, null) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Entregar efectivo al dueño") },
+                                        onClick = { overflowOpen = false; showPickup = true },
+                                        leadingIcon = { Icon(Icons.Default.Payments, null) }
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Recibir anticipo") },
@@ -969,10 +979,13 @@ fun POSScreen(
                 user?.let {
                     viewModel.confirmSale(
                         companyId, it, method, tendered, bills,
-                        discountAccount = discount, invoice = invoice, deposit = deposit, split = split
+                        discountAccount = discount, invoice = invoice, deposit = deposit, split = split,
+                        transferAccountId = paymentTransferAccountId
                     )
                 }
             },
+            transferAccounts = cashState.transferAccounts,
+            onTransferAccountChange = { paymentTransferAccountId = it },
             deposits = state.openDeposits,
             depositBranchId = state.session?.branchId.orEmpty(),
             onDepositChange = { paymentDeposit = it },
@@ -1230,6 +1243,25 @@ fun POSScreen(
                         showIncome = false
                         // Se recarga el POS porque el efectivo esperado de la sesión cambió,
                         // y de ese número cuelga el tope de lo que se puede pagar de la caja.
+                        viewModel.load(companyId, sessionId)
+                    },
+                    viewModel = cashSessionViewModel
+                )
+            }
+        }
+    }
+
+    if (showPickup) {
+        state.session?.let { sess ->
+            user?.let { u ->
+                CashPickupDialog(
+                    companyId = companyId,
+                    session = sess,
+                    currentUser = u,
+                    onDismiss = { showPickup = false },
+                    onSaved = {
+                        showPickup = false
+                        // El efectivo esperado bajó: igual que al anotar un ingreso.
                         viewModel.load(companyId, sessionId)
                     },
                     viewModel = cashSessionViewModel

@@ -59,6 +59,8 @@ import com.bakery.erp.model.BankAccount
 import com.bakery.erp.model.BankAccountType
 import com.bakery.erp.model.PosTerminal
 import com.bakery.erp.model.PosTerminalRate
+import com.bakery.erp.model.POS_COMMISSION_VAT_PERCENT
+import com.bakery.erp.model.posSettlement
 import com.bakery.erp.model.User
 import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.BrandTopAppBar
@@ -218,7 +220,7 @@ private fun TerminalCard(t: PosTerminal, state: BankAccountsUiState, onClick: ()
                 if (!t.active) BrandChip("Ya no se usa", ChipTone.NEUTRAL)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("${rate.percent.fmtTrim(2)} %", fontWeight = FontWeight.Bold, color = BrandColors.TextSlate)
+                Text("${rate.percent.fmtTrim(3)} % + IVA", fontWeight = FontWeight.Bold, color = BrandColors.TextSlate)
                 if (rate.monthlyRent > 0) Text("+ Q${rate.monthlyRent.fmtMoney()}/mes", color = BrandColors.MutedSlate,
                     style = MaterialTheme.typography.bodySmall)
             }
@@ -309,15 +311,22 @@ private fun TerminalDialog(
     var branchId by rememberSaveable { mutableStateOf(existing?.branchId ?: "") }
     var registerIds by remember { mutableStateOf(existing?.registerIds?.toSet() ?: emptySet()) }
     var bankId by rememberSaveable { mutableStateOf(existing?.bankAccountId ?: state.accounts.firstOrNull { it.active }?.id ?: "") }
-    var percentText by rememberSaveable { mutableStateOf(current?.percent?.fmtTrim(2) ?: "") }
+    var percentText by rememberSaveable { mutableStateOf(current?.percent?.fmtTrim(3) ?: "") }
     var rentText by rememberSaveable { mutableStateOf(current?.monthlyRent?.takeIf { it > 0 }?.fmtTrim(2) ?: "") }
+    var vatText by rememberSaveable { mutableStateOf((current?.vatPercent ?: POS_COMMISSION_VAT_PERCENT).fmtTrim(2)) }
+    var retentionText by rememberSaveable { mutableStateOf(current?.retentionPercent?.takeIf { it > 0 }?.fmtTrim(3) ?: "") }
+    // Para comparar con la boleta del banco: se escribe el total de ventas y se ve el neto.
+    var sampleText by rememberSaveable { mutableStateOf("") }
     // Cambiar la tarifa de una terminal que ya cobró: desde hoy (lo de antes queda igual) o
     // corregir la vigente (se escribió mal).
     var fromToday by rememberSaveable { mutableStateOf(true) }
     var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
     val percent = parseNumber(percentText)
     val rent = if (rentText.isBlank()) 0.0 else parseNumber(rentText)
-    val rateChanged = current != null && (percent != current.percent || rent != current.monthlyRent)
+    val vat = if (vatText.isBlank()) 0.0 else parseNumber(vatText)
+    val retention = if (retentionText.isBlank()) 0.0 else parseNumber(retentionText)
+    val rateChanged = current != null && (percent != current.percent || rent != current.monthlyRent ||
+        vat != current.vatPercent || retention != current.retentionPercent)
     val branchRegisters = state.registers.filter { it.branchId == branchId }
 
     AlertDialog(
@@ -349,7 +358,21 @@ private fun TerminalDialog(
                     }
                 }
                 NumberField(percentText, { percentText = it }, "Comisión (%)")
+                NumberField(vatText, { vatText = it }, "IVA sobre la comisión (%) — en la boleta: Crédito fiscal")
+                NumberField(retentionText, { retentionText = it }, "Retención a cuenta de impuestos (%) — vacío si no retienen")
                 NumberField(rentText, { rentText = it }, "Renta fija al mes (Q) — vacío si no cobran")
+                // Probar contra una boleta real: mismas cuentas que hace la tesorería.
+                NumberField(sampleText, { sampleText = it }, "Probar con una boleta: total de ventas (Q)")
+                val sample = parseNumber(sampleText)
+                if (sample != null && sample > 0 && percent != null && vat != null && retention != null) {
+                    val st = posSettlement(sample, PosTerminalRate(percent = percent, vatPercent = vat, retentionPercent = retention))
+                    Text(
+                        "Comisión Q${st.commission.fmtMoney()} · IVA Q${st.vat.fmtMoney()} · " +
+                            "Retención Q${st.retention.fmtMoney()}\nTe depositan Q${st.net.fmtMoney()}",
+                        color = BrandColors.Primary, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 if (rateChanged) {
                     Text("¿Desde cuándo cambia?", style = MaterialTheme.typography.labelMedium, color = BrandColors.MutedSlate)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -357,7 +380,7 @@ private fun TerminalDialog(
                         FilterChip(!fromToday, { fromToday = false }, label = { Text("Estaba mal escrita") })
                     }
                     Text(
-                        if (fromToday) "Lo cobrado antes se queda con ${current!!.percent.fmtTrim(2)} %."
+                        if (fromToday) "Lo cobrado antes se queda con ${current!!.percent.fmtTrim(3)} %."
                         else "Se corrige la tarifa vigente y se recalcula lo cobrado con ella.",
                         color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
                     )
@@ -365,7 +388,8 @@ private fun TerminalDialog(
                 if (existing != null && existing.rates.size > 1) {
                     Text("Historial", style = MaterialTheme.typography.labelMedium, color = BrandColors.MutedSlate)
                     existing.rates.forEach { r ->
-                        Text("Desde ${shortDate(r.fromDate)}: ${r.percent.fmtTrim(2)} %" +
+                        Text("Desde ${shortDate(r.fromDate)}: ${r.percent.fmtTrim(3)} % + IVA ${r.vatPercent.fmtTrim(2)} %" +
+                            (if (r.retentionPercent > 0) " · retención ${r.retentionPercent.fmtTrim(3)} %" else "") +
                             if (r.monthlyRent > 0) " + Q${r.monthlyRent.fmtMoney()}/mes" else "",
                             style = MaterialTheme.typography.bodySmall)
                     }
@@ -375,9 +399,11 @@ private fun TerminalDialog(
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank() && branchId.isNotEmpty() && bankId.isNotEmpty() && percent != null && rent != null,
+                enabled = name.isNotBlank() && branchId.isNotEmpty() && bankId.isNotEmpty() && percent != null && rent != null &&
+                    vat != null && retention != null,
                 onClick = {
-                    val newRate = PosTerminalRate(fromDate = now, percent = percent!!, monthlyRent = rent!!)
+                    val newRate = PosTerminalRate(fromDate = now, percent = percent!!, monthlyRent = rent!!,
+                        vatPercent = vat!!, retentionPercent = retention!!)
                     val rates = when {
                         existing == null || existing.rates.isEmpty() -> listOf(newRate.copy(fromDate = 0L))
                         !rateChanged -> existing.rates

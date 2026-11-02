@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +90,7 @@ private sealed interface TreasuryDialog {
     data class Movement(val movement: TreasuryMovement) : TreasuryDialog
     data class AccountMenu(val account: AccountWithBalance) : TreasuryDialog
     data class OpenBank(val bank: BankAccount) : TreasuryDialog
+    data class PayFixed(val payable: com.bakery.erp.model.FixedPayable) : TreasuryDialog
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -172,9 +174,16 @@ fun TreasuryScreen(
                     item { SectionTitle("Por resolver") }
                     items(state.gaps, key = { "gap_" + it.title }) { g -> GapCard(g) }
                 }
+                if (state.fixedPayables.isNotEmpty()) {
+                    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                    item { SectionTitle("Por pagar · Q${state.payablesTotal.fmtMoney()}") }
+                    items(state.fixedPayables, key = { "pagar_" + it.expenseId }) { p ->
+                        PayableCard(p, p.isOverdue(today), onPay = { dialog = TreasuryDialog.PayFixed(p) })
+                    }
+                }
                 if (state.pendingPickups.isNotEmpty()) {
                     item { SectionTitle("En camino · Q${state.pendingTotal.fmtMoney()}") }
-                    items(state.pendingPickups, key = { it.sessionId }) { p ->
+                    items(state.pendingPickups, key = { it.key }) { p ->
                         PickupCard(p, onReceive = { dialog = TreasuryDialog.Pickup(p) })
                     }
                 }
@@ -270,6 +279,9 @@ fun TreasuryScreen(
         is TreasuryDialog.Movement -> MovementDialog(d.movement, state, onDismiss = { dialog = null }) {
             viewModel.deleteMovement(d.movement)
         }
+        is TreasuryDialog.PayFixed -> PayFixedDialog(d.payable, state.activeAccounts, onDismiss = { dialog = null }) { accountId, amount ->
+            viewModel.payFixed(d.payable, accountId, amount)
+        }
         is TreasuryDialog.OpenBank -> OpenBankDialog(d.bank, onDismiss = { dialog = null }) { amount ->
             viewModel.openBankAccount(d.bank, amount)
         }
@@ -279,7 +291,8 @@ fun TreasuryScreen(
 private fun simpleHint(type: String) = when (type) {
     TreasuryMovementType.OWNER_DRAW -> "Lo que sacas además de tu sueldo. No baja la ganancia: es repartirla."
     TreasuryMovementType.OWNER_CONTRIBUTION -> "Dinero tuyo que pones en el negocio. No es venta."
-    TreasuryMovementType.BANK_FEE -> "Lo que el banco descontó (comisión de tarjeta, cargos). Es gasto."
+    TreasuryMovementType.BANK_FEE -> "Cargos de la cuenta: manejo de cuenta, chequera, estado de cuenta. Es gasto. " +
+        "La comisión del POS no va aquí: se descuenta sola."
     TreasuryMovementType.OTHER_IN -> "Dinero que entró y no es venta ni aporte."
     else -> "Dinero que salió y no está anotado como gasto ni compra."
 }
@@ -287,7 +300,8 @@ private fun simpleHint(type: String) = when (type) {
 private fun automaticSource(type: String) = when (type) {
     TreasuryMovementType.DRAWER_PICKUP -> "el cierre de caja"
     TreasuryMovementType.CARD_SALES, TreasuryMovementType.TRANSFER_SALES -> "las ventas del turno"
-    TreasuryMovementType.POS_COMMISSION, TreasuryMovementType.POS_RENT -> "la terminal POS (Cuentas bancarias)"
+    TreasuryMovementType.POS_COMMISSION, TreasuryMovementType.POS_COMMISSION_VAT,
+    TreasuryMovementType.POS_TAX_RETENTION, TreasuryMovementType.POS_RENT -> "la terminal POS (Cuentas bancarias)"
     TreasuryMovementType.BANK_DEPOSIT -> "el depósito de la caja"
     TreasuryMovementType.PURCHASE_PAYMENT -> "la compra en Compras"
     TreasuryMovementType.EXPENSE_PAYMENT -> "el gasto en Gastos"
@@ -429,12 +443,77 @@ private fun AccountCard(a: AccountWithBalance, onClick: () -> Unit) {
 }
 
 @Composable
+private fun PayableCard(p: com.bakery.erp.model.FixedPayable, overdue: Boolean, onPay: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(p.name, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                val month = formatPeriodLabel(p.period).lowercase()
+                Text(
+                    listOfNotNull(
+                        p.where.takeIf { it.isNotBlank() },
+                        p.dueDate?.let { "vence el ${it.dayOfMonth} ${MONTHS[it.monthNumber - 1]}" } ?: month
+                    ).joinToString(" · "),
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                )
+                Text("Q${p.amount.fmtMoney()}", fontWeight = FontWeight.Bold, color = BrandColors.Primary)
+                if (overdue) BrandChip("Vencido", ChipTone.DANGER)
+            }
+            Button(onClick = onPay) { Text("Pagar") }
+        }
+    }
+}
+
+@Composable
+private fun PayFixedDialog(
+    p: com.bakery.erp.model.FixedPayable,
+    accounts: List<AccountWithBalance>,
+    onDismiss: () -> Unit,
+    onSave: (accountId: String, amount: Double) -> Unit
+) {
+    var accountId by rememberSaveable {
+        mutableStateOf(accounts.firstOrNull { it.account.kind == MoneyAccountKind.CASH }?.account?.id ?: accounts.firstOrNull()?.account?.id)
+    }
+    // Pagado antes de que la tesorería contara (o por fuera): se marca sin mover dinero.
+    var alreadyPaid by rememberSaveable { mutableStateOf(false) }
+    var amountText by rememberSaveable { mutableStateOf(p.amount.fmtMoney().replace(",", "")) }
+    val amount = parseAmount(amountText)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pagar ${p.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Costo fijo de ${formatPeriodLabel(p.period).lowercase()}. Si el recibo vino distinto (la luz), " +
+                        "escribe lo que pagaste: así queda el gasto del mes.",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                )
+                AmountField(amountText, { amountText = it }, label = "Lo que pagaste (Q)")
+                if (!alreadyPaid) AccountPicker(accounts, accountId, { accountId = it }, label = "Sale de")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = alreadyPaid, onCheckedChange = { alreadyPaid = it })
+                    Text("Ya estaba pagado (no mover dinero)", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = amount != null && amount > 0 && (alreadyPaid || accountId != null),
+                onClick = { onSave(if (alreadyPaid) "" else accountId.orEmpty(), amount!!) }
+            ) { Text("Pagar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
 private fun PickupCard(p: PendingPickup, onReceive: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft)) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(p.label, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
-                Text("Cerró ${dateTimeLabel(p.closedAt)}${if (p.closedByName.isNotBlank()) " · ${p.closedByName}" else ""}",
+                Text((if (p.isMidShift) "Retiro a medio turno " else "Cerró ") +
+                    "${dateTimeLabel(p.closedAt)}${if (p.closedByName.isNotBlank()) " · ${p.closedByName}" else ""}",
                     color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
                 Text("Q${p.amount.fmtMoney()}", fontWeight = FontWeight.Bold, color = BrandColors.Primary)
             }

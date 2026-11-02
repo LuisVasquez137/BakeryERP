@@ -487,7 +487,10 @@ saldo solo. Lo que no se sabe a qué cuenta va como "Por resolver" (`TreasuryGap
 | Cierre de otra persona | queda "En camino" → **Recibí** | — |
 | Depósito con boleta (`BankDeposit.bankAccountId`) | + esa cuenta, monto de la boleta | boleta adjunta; sin boleta = "En camino al banco" |
 | Tarjeta del turno (`totalCardSales`) | + cuenta de la terminal, − comisión del día | al cerrar (caja abierta: ya) |
-| Transferencias del turno | + la única cuenta "recibe transferencias"; si hay 2+ → por resolver | al cerrar |
+| Transferencias del turno | + la cuenta que la cajera eligió (`Sale.transferAccountId`); lo que ningún cobro asigna → la única cuenta "recibe transferencias", o por resolver si hay 2+ | al cerrar |
+| "Anotar ingreso → De caja general" (`FUND_ADDITION`, neto de correcciones) | − Caja general (`DRAWER_FUND`) | al anotarlo |
+| "Entregar efectivo al dueño" a medio turno (`WITHDRAWAL` sin otro origen, ver `movesGeneralCash`) | dueño: + Caja general; otra persona: "En camino" → Recibí (id `retiro_{movimiento}`) | al anotarlo |
+| Boleta del banco por turno (`posSettlement`) | − comisión (`POS_COMMISSION`), − IVA de la comisión 12 % (`POS_COMMISSION_VAT`, es costo: pequeño contribuyente no lo recupera), − retención % de ventas (`POS_TAX_RETENTION`, impuesto adelantado, no gasto) | al cerrar |
 | Renta de terminal | − cuenta de la terminal, una vez al mes | inicio de mes |
 | Compra pagada al registrarla (`Purchase.paidFromAccountId`) | − esa cuenta (paidAmount − abonos) | fecha de la compra |
 | Abono (`PurchasePayment.accountId`) | − esa cuenta | fecha del abono; solo compras con `lastPaymentAt` ≥ apertura |
@@ -510,6 +513,15 @@ puede leer `moneyAccounts`); el ledger lo traduce a la cuenta de efectivo.
   cuentas en el catálogo, se escribe el banco como antes.
 - **Abonar / Saldar** factura: "¿De dónde salió?" (Caja general o banco → transferencia/cheque,
   referencia opcional) en vez de la forma de pago. Sin cuentas: forma de pago de siempre.
+- **Cobro con transferencia** (sola o en pago dividido), con 2+ cuentas "recibe transferencias":
+  chips "¿A qué cuenta le transfirieron?" en `PaymentDialog`; no deja cobrar sin elegir. Con una
+  sola cuenta va sola. Viaja en `CheckoutPayment.transferAccountId` a la venta de pan y a las
+  cuentas del restaurante; solo se guarda si esa venta lleva parte en transferencia.
+  El ledger toma el TOTAL de la caja (`totalTransferSales`, que ya refleja anulaciones y
+  correcciones) y lo reparte con los cobros COMPLETED de esa caja
+  (`SaleRepository.getTransferSalesSince`: dos consultas por `paymentMethod` TRANSFER/MIXED, fecha
+  en memoria); el resto (cobros viejos, corregidos a transferencia después, recibidos sin cobro)
+  sigue la regla anterior.
 - **Factura registrada "Pagado"** (no desde gaveta) y **compra rápida / Anotar gasto sin gaveta**:
   chips "¿De dónde salió?". Desde la caja de una sucursal no se pregunta.
 
@@ -519,7 +531,23 @@ gastos `STORE` de la sucursal de la terminal; `BranchResultViewModel` los suma a
 así la regla de control de la empresa también los cuenta.
 
 ### Pendiente
-- Transferencias con 2+ cuentas: que la cajera elija a cuál al cobrar (hoy quedan "por resolver").
-- "Ingreso desde caja general" a una gaveta y retiros a medio turno no restan todavía de la caja
-  general (anotar como "Otro egreso" / "Retiro de caja recibido" a mano).
-- Gastos fijos "por pagar" con botón Pagar desde una cuenta.
+- Corregir la forma de pago a transferencia no pregunta la cuenta (queda por resolver con 2+).
+
+### Boleta del POS (2 nov)
+Boleta real BAC: ventas Q544.50, comisión Q17.02 (3.125 %), "Crédito fiscal (IVA)" Q2.04 = 12 % de
+la comisión, retención Q0.00, neto Q525.44. `PosTerminalRate` ganó `vatPercent` (las terminales
+viejas leen 12) y `retentionPercent` (% sobre lo vendido; base a confirmar cuando aparezca una
+boleta con retención). "Por sucursal" carga "Comisión POS (con IVA)". El formulario de la terminal
+tiene "Probar con una boleta" que muestra el neto con las mismas cuentas.
+
+### Costos fijos "Por pagar" (2 nov)
+- `FixedBudgetItem.dueDay` (día de pago, opcional) y `Expense.paidAt`.
+- `model/FixedPayable.kt::fixedPayables`: de los meses desde la apertura, los gastos `fijo_{item}_{mes}`
+  sin pagar (`isPaidFixedExpense`: `paidAt`, cuenta o gaveta); del mes en curso además los costos
+  fijos activos sin gasto. No hace falta "Anotar los del mes" antes: pagar lo anota.
+- Tesorería → "Por pagar" (vencido en rojo según `dueDay`, el 31 cae al último día) → Pagar:
+  monto del recibo (corrige el gasto del mes), cuenta, o "Ya estaba pagado" (sin cuenta = no mueve
+  dinero). Escribe el MISMO gasto con id fijo (`payFixed`); el ledger lo descuenta en `paidAt`.
+- Ojo: si en Costos fijos hay un renglón "Sueldo del dueño" y también se paga el sueldo desde
+  Tesorería, se cuenta dos veces: quitar el renglón de Costos fijos.
+

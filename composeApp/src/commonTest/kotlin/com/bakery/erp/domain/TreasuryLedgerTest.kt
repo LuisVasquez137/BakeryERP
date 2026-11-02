@@ -3,6 +3,8 @@ package com.bakery.erp.domain
 import com.bakery.erp.model.BankAccount
 import com.bakery.erp.model.BankDeposit
 import com.bakery.erp.model.BankDepositStatus
+import com.bakery.erp.model.CashMovement
+import com.bakery.erp.model.CashMovementType
 import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.CashSessionStatus
 import com.bakery.erp.model.CostCenter
@@ -12,8 +14,12 @@ import com.bakery.erp.model.PosTerminal
 import com.bakery.erp.model.PosTerminalRate
 import com.bakery.erp.model.Purchase
 import com.bakery.erp.model.PurchasePayment
+import com.bakery.erp.model.Sale
+import com.bakery.erp.model.SalePaymentMethod
+import com.bakery.erp.model.SaleStatus
 import com.bakery.erp.model.TREASURY_CASH_GENERAL
 import com.bakery.erp.model.TreasuryMovementType
+import com.bakery.erp.model.drawerGeneralCash
 import com.bakery.erp.model.pendingPickups
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -41,11 +47,14 @@ class TreasuryLedgerTest {
         payments: Map<String, List<PurchasePayment>> = emptyMap(),
         expenses: List<Expense> = emptyList(),
         banks: List<BankAccount> = listOf(bac, zigi),
-        terminals: List<PosTerminal> = listOf(terminal)
+        terminals: List<PosTerminal> = listOf(terminal),
+        transferSales: List<Sale> = emptyList(),
+        drawerFlows: List<com.bakery.erp.model.DrawerGeneralCash> = emptyList()
     ) = TreasurySources(
         cashAccountId = "caja", bankAccounts = banks, terminals = terminals, sessions = sessions,
         ownerUserIds = setOf("dueno", "esposa"), deposits = deposits, purchases = purchases,
-        payments = payments, expenses = expenses, since = since, now = now, timeZone = tz
+        payments = payments, expenses = expenses, since = since, now = now, timeZone = tz,
+        transferSales = transferSales, drawerFlows = drawerFlows
     )
 
     private fun session(
@@ -155,11 +164,79 @@ class TreasuryLedgerTest {
     fun posFeesBecomeStoreExpensesOfTheMonth() {
         val sessions = listOf(session("a", day(5), card = 1_000.0), session("b", day(12), card = 2_000.0))
         val fees = posFeeExpenses(sessions, listOf(terminal), "2026-11", day(1), day(1, 12))
-        val commission = fees.single { it.name == "Comisión POS" }
-        assertEquals(35.0 + 60.0, commission.amount)
+        val commission = fees.single { it.name.startsWith("Comisión POS") }
+        // 35 + IVA 4.20 y 60 + IVA 7.20.
+        assertEquals(35.0 + 4.2 + 60.0 + 7.2, commission.amount, 0.001)
         assertEquals(CostCenter.STORE, commission.costCenter)
         assertEquals("pac", commission.branchId)
         // La renta de noviembre se toma con la tarifa del 1 de noviembre: 0.
         assertTrue(fees.none { it.name.startsWith("Renta") })
+    }
+
+    @Test
+    fun transfersGoToTheAccountTheCashierChose() {
+        val banks = listOf(bac, zigi.copy(receivesTransfers = true))
+        val sales = listOf(
+            Sale(id = "s1", sessionId = "x", total = 100.0, paymentMethod = SalePaymentMethod.TRANSFER, transferAccountId = "bi"),
+            Sale(id = "s2", sessionId = "x", total = 80.0, paymentMethod = SalePaymentMethod.MIXED, transferAccountId = "bac",
+                paymentBreakdown = mapOf(SalePaymentMethod.CASH to 30.0, SalePaymentMethod.TRANSFER to 50.0)),
+            // Anulada: la caja ya la restó, no cuenta.
+            Sale(id = "s3", sessionId = "x", total = 40.0, paymentMethod = SalePaymentMethod.TRANSFER, transferAccountId = "bi",
+                status = SaleStatus.VOIDED)
+        )
+        // 100 + 50 elegidas; 70 de cobros viejos sin cuenta.
+        val ledger = treasuryLedger(sources(sessions = listOf(session("x", day(5), transfer = 220.0)), banks = banks,
+            transferSales = sales))
+        val byAccount = ledger.movements.filter { it.type == TreasuryMovementType.TRANSFER_SALES }
+            .associate { it.accountId to it.amount }
+        assertEquals(mapOf("bi" to 100.0, "bac" to 50.0), byAccount)
+        assertEquals(70.0, ledger.gaps.single { it.title.contains("Transferencias") }.amount)
+    }
+
+    @Test
+    fun midShiftFundAndPickupsMoveCashGeneral() {
+        val ses = session("x", day(5)).copy(status = CashSessionStatus.OPEN, closedAt = null)
+        fun mov(id: String, type: String, amount: Double, by: String = "encargada", reason: String = "", source: String = "") =
+            CashMovement(id = id, sessionId = "x", type = type, amount = amount, createdAt = day(5),
+                createdByUserId = by, createdByUserName = by, reason = reason, sourceMovementId = source)
+        val movements = listOf(
+            mov("f1", CashMovementType.FUND_ADDITION, 300.0),
+            mov("w1", CashMovementType.WITHDRAWAL, 1_000.0, by = "dueno"),
+            mov("w2", CashMovementType.WITHDRAWAL, 500.0),
+            // Se corrigió el retiro de la encargada a 450.
+            mov("c1", CashMovementType.DEPOSIT, 50.0, reason = "Corrección: Entregado a Fernando", source = "w2"),
+            // Adelanto a un colaborador: tiene su propio camino.
+            mov("a1", CashMovementType.WITHDRAWAL, 80.0).copy(sourceCreditMovementId = "cr")
+        )
+        val flows = drawerGeneralCash(ses, movements)
+        assertEquals(setOf("f1" to -300.0, "w1" to 1_000.0, "w2" to 450.0), flows.map { it.movement.id to it.amount }.toSet())
+
+        val ledger = treasuryLedger(sources(drawerFlows = flows))
+        val caja = ledger.movements.filter { it.accountId == "caja" }.associate { it.type to it.amount }
+        assertEquals(mapOf(TreasuryMovementType.DRAWER_FUND to -300.0, TreasuryMovementType.DRAWER_PICKUP to 1_000.0), caja)
+
+        val pending = pendingPickups(emptyList(), emptySet(), since, setOf("dueno", "esposa"), flows)
+        assertEquals(listOf("w2" to 450.0), pending.map { it.key to it.amount })
+        assertTrue(pendingPickups(emptyList(), setOf("w2"), since, setOf("dueno"), flows).isEmpty())
+    }
+
+    @Test
+    fun settlementMatchesTheBankSlip() {
+        // Boleta BAC real: ventas Q544.50, comisión Q17.02, IVA Q2.04, retención Q0.00, neto Q525.44.
+        val st = com.bakery.erp.model.posSettlement(544.50, PosTerminalRate(percent = 3.125))
+        assertEquals(17.02, st.commission, 0.001)
+        assertEquals(2.04, st.vat, 0.001)
+        assertEquals(0.0, st.retention, 0.001)
+        assertEquals(525.44, st.net, 0.001)
+    }
+
+    @Test
+    fun fixedCostPaidLaterLeavesTheAccountOnThePaymentDay() {
+        val rent = Expense(id = "fijo_renta_2026-11", name = "Renta", amount = 3_000.0, period = "2026-11",
+            paidFrom = ExpensePaidFrom.GENERAL, paidFromAccountId = "bac", createdAt = day(1), paidAt = day(6))
+        val alreadyPaid = rent.copy(id = "fijo_agua_2026-11", paidFromAccountId = "")
+        val ledger = treasuryLedger(sources(expenses = listOf(rent, alreadyPaid)))
+        val pay = ledger.movements.single { it.type == TreasuryMovementType.EXPENSE_PAYMENT }
+        assertEquals(Triple("bac", -3_000.0, day(6)), Triple(pay.accountId, pay.amount, pay.date))
     }
 }

@@ -24,6 +24,7 @@ import com.bakery.erp.model.MoneyAccountKind
 import com.bakery.erp.model.PendingPickup
 import com.bakery.erp.model.PosTerminal
 import com.bakery.erp.model.TreasuryMovement
+import com.bakery.erp.model.toMonthlyExpense
 import com.bakery.erp.model.TreasuryMovementType
 import com.bakery.erp.model.TreasurySettings
 import com.bakery.erp.model.User
@@ -68,6 +69,8 @@ data class TreasuryUiState(
     val settings: TreasurySettings = TreasurySettings(),
     /** El sueldo de este mes ya se pagó (hay movimiento con el id del mes). */
     val salaryPaidThisMonth: TreasuryMovement? = null,
+    /** Costos fijos sin pagar desde que cuenta la tesorería (ver [fixedPayables]). */
+    val fixedPayables: List<com.bakery.erp.model.FixedPayable> = emptyList(),
     /** Leyendo cajas, compras y depósitos para los movimientos automáticos. */
     val isRefreshing: Boolean = false,
     val isSaving: Boolean = false,
@@ -79,6 +82,7 @@ data class TreasuryUiState(
     val cashTotal: Double get() = activeAccounts.filter { it.account.kind == MoneyAccountKind.CASH }.sumOf { it.balance }
     val bankTotal: Double get() = activeAccounts.filter { it.account.kind == MoneyAccountKind.BANK }.sumOf { it.balance }
     val pendingTotal: Double get() = pendingPickups.sumOf { it.amount }
+    val payablesTotal: Double get() = fixedPayables.sumOf { it.amount }
     fun accountName(id: String): String = accounts.firstOrNull { it.account.id == id }?.name ?: "Cuenta borrada"
 }
 
@@ -95,7 +99,11 @@ class TreasuryViewModel(
     private val bankDepositRepository: BankDepositRepository,
     private val purchaseRepository: PurchaseRepository,
     private val expenseRepository: ExpenseRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    /** Cobros con transferencia: a qué cuenta llegó cada una. */
+    private val saleRepository: com.bakery.erp.domain.SaleRepository,
+    /** Costos fijos: lo que queda "Por pagar" del mes. */
+    private val fixedBudgetRepository: com.bakery.erp.domain.FixedBudgetRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TreasuryUiState())
@@ -110,6 +118,9 @@ class TreasuryViewModel(
     private var derived: List<TreasuryMovement> = emptyList()
     private var sessions: List<CashSession> = emptyList()
     private var ownerIds: Set<String> = emptySet()
+    private var drawerFlows: List<com.bakery.erp.model.DrawerGeneralCash> = emptyList()
+    private var expenses: List<Expense> = emptyList()
+    private var fixedItems: List<com.bakery.erp.model.FixedBudgetItem> = emptyList()
 
     /** Todos los movimientos que cuentan para el saldo. */
     private val allMovements: List<TreasuryMovement> get() = latestManual + derived
@@ -160,7 +171,8 @@ class TreasuryViewModel(
         val movements = allMovements
         val period = currentPeriod()
         val since = openingSince()
-        val received = latestManual.filter { it.type == TreasuryMovementType.DRAWER_PICKUP }.map { it.sourceSessionId }.toSet()
+        val received = latestManual.filter { it.type == TreasuryMovementType.DRAWER_PICKUP }
+            .map { com.bakery.erp.model.receivedPickupKey(it) }.toSet()
         _uiState.update { st ->
             st.copy(
                 isLoading = false,
@@ -169,7 +181,10 @@ class TreasuryViewModel(
                 },
                 movements = movements.sortedByDescending { it.date },
                 salaryPaidThisMonth = latestManual.firstOrNull { it.id == ownerSalaryMovementId(period) },
-                pendingPickups = if (since == null) emptyList() else pendingPickups(sessions, received, since, ownerIds),
+                pendingPickups = if (since == null) emptyList() else pendingPickups(sessions, received, since, ownerIds, drawerFlows),
+                fixedPayables = if (since == null) emptyList() else com.bakery.erp.model.fixedPayables(
+                    fixedItems, expenses, periodsBetween(since, Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault()), period
+                ),
                 banksWithoutOpening = latestBanks.filter { b -> b.active && latestAccounts.none { it.id == b.id } },
                 gaps = gaps ?: st.gaps
             )
@@ -191,6 +206,9 @@ class TreasuryViewModel(
                 .onSuccess { sources ->
                     sessions = sources.sessions
                     ownerIds = sources.ownerUserIds
+                    drawerFlows = sources.drawerFlows
+                    expenses = sources.expenses
+                    fixedItems = runCatching { fixedBudgetRepository.getFixedBudgetItems(companyId) }.getOrElse { fixedItems }
                     val ledger = treasuryLedger(sources)
                     derived = ledger.movements
                     publish(ledger.gaps)
@@ -212,9 +230,19 @@ class TreasuryViewModel(
             authRepository.getUsersForOrg(companyId).filter { it.role == UserRole.OWNER }.map { it.id }.toSet()
         }
         val depositsAsync = async { bankDepositRepository.getSince(companyId, since) }
+        // Desde un poco antes: una caja abierta antes de la apertura puede cerrar después.
+        val transferSalesAsync = async { saleRepository.getTransferSalesSince(companyId, since - SESSION_LOOKBACK_MS) }
         val purchasesAsync = async { purchaseRepository.getPurchases(companyId) }
         val expensesAsync = async {
             periodsBetween(since, now, tz).map { p -> async { expenseRepository.getExpensesForPeriod(companyId, p) } }
+                .awaitAll().flatten()
+        }
+        val sessions = sessionsAsync.await()
+        // Movimientos de gaveta solo de los turnos que tuvieron alguno: fondo que bajó de la
+        // caja general o retiros a medio turno.
+        val drawerFlowsAsync = async {
+            sessions.filter { (it.closedAt ?: now) >= since && (it.totalMovementsIn > 0.009 || it.totalMovementsOut > 0.009) }
+                .map { ses -> async { com.bakery.erp.model.drawerGeneralCash(ses, cashSessionRepository.listMovements(companyId, ses.id)) } }
                 .awaitAll().flatten()
         }
         val purchases = purchasesAsync.await()
@@ -226,7 +254,7 @@ class TreasuryViewModel(
             cashAccountId = latestAccounts.firstOrNull { it.active && it.kind == MoneyAccountKind.CASH }?.id,
             bankAccounts = latestBanks,
             terminals = latestTerminals,
-            sessions = sessionsAsync.await(),
+            sessions = sessions,
             ownerUserIds = ownersAsync.await(),
             deposits = depositsAsync.await(),
             purchases = purchases,
@@ -234,7 +262,9 @@ class TreasuryViewModel(
             expenses = expensesAsync.await(),
             since = since,
             now = now,
-            timeZone = tz
+            timeZone = tz,
+            transferSales = transferSalesAsync.await(),
+            drawerFlows = drawerFlowsAsync.await()
         )
     }
 
@@ -321,7 +351,7 @@ class TreasuryViewModel(
             require(received >= 0) { "El monto no puede ser negativo." }
             treasuryRepository.addMovements(companyId, listOf(
                 TreasuryMovement(
-                    id = drawerPickupMovementId(pickup.sessionId),
+                    id = drawerPickupMovementId(pickup.key),
                     accountId = accountId,
                     amount = received,
                     date = Clock.System.now().toEpochMilliseconds(),
@@ -384,6 +414,37 @@ class TreasuryViewModel(
             ),
             expense
         )
+    }
+
+    /**
+     * Paga un costo fijo: escribe su gasto del mes (el mismo id que "Anotar los del mes", así
+     * nunca quedan dos) con el monto del recibo, la cuenta y la fecha de pago. La tesorería lo
+     * descuenta de esa cuenta al leerlo, como cualquier gasto pagado de la caja general.
+     *
+     * [accountId] vacío = ya se había pagado antes (o por fuera): queda pagado sin mover dinero.
+     */
+    fun payFixed(payable: com.bakery.erp.model.FixedPayable, accountId: String, amount: Double) = write("Pagado") {
+        require(amount > 0) { "Escribe el monto que pagaste." }
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        if (accountId.isNotEmpty()) requireAfterOpening(accountId, nowMs)
+        val base = payable.expense
+            ?: payable.item?.toMonthlyExpense(payable.period, nowMs)?.copy(orgId = companyId)
+            ?: error("Ese costo fijo ya no existe.")
+        val paid = base.copy(
+            amount = amount,
+            paidFrom = ExpensePaidFrom.GENERAL,
+            paidFromAccountId = accountId,
+            paidAt = nowMs,
+            notes = listOfNotNull(
+                base.notes?.takeIf { it.isNotBlank() },
+                if (accountId.isEmpty()) "Ya estaba pagado" else "Pagado desde ${_uiState.value.accountName(accountId)}"
+            ).joinToString(" · "),
+            updatedAt = nowMs
+        )
+        expenseRepository.addExpense(companyId, paid)
+        expenses = expenses.filterNot { it.id == paid.id } + paid
+        publish()
+        refresh()
     }
 
     fun deleteMovement(movement: TreasuryMovement) = write("Movimiento borrado") {

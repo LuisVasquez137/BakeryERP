@@ -78,6 +78,8 @@ data class CashSessionUiState(
     val employees: List<com.bakery.erp.model.Employee> = emptyList(),
     /** Cuentas a las que se puede depositar (catálogo de Cuentas bancarias). Vacío = se escribe el banco. */
     val depositAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
+    /** Cuentas que reciben transferencias de clientes: con dos o más, la cajera elige al cobrar. */
+    val transferAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
     /**
      * Resultado de entrar a la pantalla de cierre: si está fuera del horario de ESA caja, la
      * pantalla pregunta antes de seguir. Null = todavía no se evaluó.
@@ -288,10 +290,20 @@ class CashSessionViewModel(
                 }
         }
         // Se cargan junto con los colaboradores: los dos se piden para depositar al banco.
+        loadBankAccounts(companyId)
+    }
+
+    /** Cuentas de depósito y de transferencias. Las pide el cierre (depósito) y la caja (cobro). */
+    fun loadBankAccounts(companyId: String) {
         viewModelScope.launch {
             runCatching { bankAccountRepository.getBankAccounts(companyId) }
                 .onSuccess { list ->
-                    _uiState.update { it.copy(depositAccounts = list.filter { a -> a.active && a.receivesDeposits }) }
+                    _uiState.update {
+                        it.copy(
+                            depositAccounts = list.filter { a -> a.active && a.receivesDeposits },
+                            transferAccounts = list.filter { a -> a.active && a.receivesTransfers }
+                        )
+                    }
                 }
         }
     }

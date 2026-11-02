@@ -35,6 +35,7 @@ import com.bakery.erp.model.shouldOfferPortioning
 import com.bakery.erp.model.ReceiptData
 import com.bakery.erp.model.ReceiptLine
 import com.bakery.erp.model.Sale
+import com.bakery.erp.model.effectivePaymentBreakdown
 import com.bakery.erp.model.SaleLine
 import com.bakery.erp.model.SaleLinePriceSource
 import com.bakery.erp.model.deliverableItems
@@ -889,7 +890,9 @@ class POSViewModel(
          * Pago dividido: lo que va con tarjeta / transferencia (método → monto). El efectivo es
          * el resto y [tenderedAmount] es lo que dieron de ESA parte. Vacío = un solo método.
          */
-        split: Map<String, Double> = emptyMap()
+        split: Map<String, Double> = emptyMap(),
+        /** Cuenta de banco que recibió la transferencia (si el cobro lleva). Vacío = no se eligió. */
+        transferAccountId: String = ""
     ) {
         val state = _uiState.value
         // Doble toque: el segundo llega antes de que el diálogo se cierre y, con el carrito
@@ -1058,7 +1061,8 @@ class POSViewModel(
             tenderedAmount = effectiveTendered,
             changeAmount = change,
             billValues = cashBills.keys.map { it.toDouble() },
-            billCounts = cashBills.values.map { it.toDouble() }
+            billCounts = cashBills.values.map { it.toDouble() },
+            transferAccountId = transferAccountId
         )
         // Se marca ANTES de lanzar la corrutina: el segundo toque corre en el mismo hilo
         // justo después, y dentro del launch todavía no lo vería.
@@ -1181,7 +1185,11 @@ class POSViewModel(
                     } else com.bakery.erp.model.paymentBreakdownWithDeposit(
                         money(bakeryTotal - discountAmount), bakeryDeposit, saleMethod
                     )
-                )
+                ).let { s ->
+                    s.copy(transferAccountId = transferAccountId.takeIf {
+                        (s.effectivePaymentBreakdown[SalePaymentMethod.TRANSFER] ?: 0.0) > 0.004
+                    }.orEmpty())
+                }
                 val lines = bakeryCart.map { line ->
                     if (line.cardSurcharge) {
                         return@map SaleLine(

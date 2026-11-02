@@ -105,7 +105,14 @@ fun PaymentDialog(
     /** Mínimo y recargo de la tarjeta (de la empresa). Por defecto, ninguno. */
     cardRules: com.bakery.erp.model.CardPaymentRules = com.bakery.erp.model.CardPaymentRules(),
     /** Método marcado al abrir: el que trae la cuenta del restaurante, para que solo se confirme. */
-    initialMethod: String = SalePaymentMethod.CASH
+    initialMethod: String = SalePaymentMethod.CASH,
+    /**
+     * Cuentas que reciben transferencias. Con dos o más, la cajera toca a cuál le pagaron (la
+     * tesorería la suma a esa); con una sola va sola. Se avisa por [onTransferAccountChange]
+     * justo antes de confirmar, igual que el anticipo y el descuento.
+     */
+    transferAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
+    onTransferAccountChange: (String) -> Unit = {}
 ) {
     val invoiceForm = remember { InvoiceFormState(invoiceOptions?.defaultOn == true) }
     var discountAccount by remember { mutableStateOf<com.bakery.erp.model.CreditAccount?>(null) }
@@ -151,6 +158,16 @@ fun PaymentDialog(
         else -> 0.0
     }
     val cardMinimumProblem = cardRules.minimumProblem(cardBase)
+    // Lo que entra por transferencia y a qué cuenta: con dos o más hay que elegir.
+    val transferBase = when {
+        coveredByDeposit -> 0.0
+        splitActive -> splitAmounts[SalePaymentMethod.TRANSFER] ?: 0.0
+        method == SalePaymentMethod.TRANSFER -> total
+        else -> 0.0
+    }
+    var transferAccountId by remember { mutableStateOf(transferAccounts.singleOrNull()?.id.orEmpty()) }
+    val askTransferAccount = transferBase > 0.004 && transferAccounts.size >= 2
+    val transferAccountMissing = askTransferAccount && transferAccounts.none { it.id == transferAccountId }
     // La cajera no lo puede quitar: se suma solo (decisión del dueño).
     val cardSurcharge = if (cardMinimumProblem == null) cardRules.surchargeFor(cardBase) else 0.0
     val chargeTotal = total + cardSurcharge
@@ -163,7 +180,7 @@ fun PaymentDialog(
     val invoicedTotal = ((invoiceOptions?.invoiceableTotal ?: 0.0) - discountAmount).coerceAtLeast(0.0) + cardSurcharge
     val invoice = if (invoiceOptions != null) invoiceForm.request() else null
     val invoiceReady = invoiceOptions == null || invoiceForm.problem(invoicedTotal) == null
-    val canConfirm = invoiceReady && cardMinimumProblem == null && (coveredByDeposit || when {
+    val canConfirm = invoiceReady && cardMinimumProblem == null && !transferAccountMissing && (coveredByDeposit || when {
         splitActive -> splitProblem == null && (cashTarget <= 0.004 || tendered >= cashTarget - 0.004)
         else -> null
     } ?: when (method) {
@@ -181,6 +198,9 @@ fun PaymentDialog(
     fun confirm() {
         if (confirmed) return
         confirmed = true
+        onTransferAccountChange(
+            if (transferBase > 0.004) transferAccountId.ifEmpty { transferAccounts.singleOrNull()?.id.orEmpty() } else ""
+        )
         val c = credit
         if (isCredit && c != null) onConfirmCredit(c, invoice)
         else if (splitActive) onConfirm(
@@ -287,6 +307,7 @@ fun PaymentDialog(
                         InfoNote("Pasá Q ${(cardBase + cardSurcharge).fmtMoney(2)} en la terminal " +
                             "(incluye recargo de Q ${cardSurcharge.fmtMoney(2)}).")
                     }
+                    if (askTransferAccount) TransferAccountChips(transferAccounts, transferAccountId) { transferAccountId = it }
                     // Con efectivo, lo que falta ya va en la etiqueta de "Le dieron".
                     if (!needsCash) SplitCashRow(cashTarget)
                 }
@@ -373,6 +394,9 @@ fun PaymentDialog(
                         else -> "Confirmá que la transferencia ya se acreditó antes de cobrar."
                     }
                 )
+                if (method == SalePaymentMethod.TRANSFER && askTransferAccount) {
+                    TransferAccountChips(transferAccounts, transferAccountId) { transferAccountId = it }
+                }
                 if (canSplit) {
                     TextButton(onClick = { startSplit() }) {
                         Icon(Icons.Default.CallSplit, null, modifier = Modifier.size(18.dp))
@@ -563,6 +587,28 @@ private fun SplitAmountField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = modifier
     )
+}
+
+/** A qué cuenta llegó la transferencia; solo se pregunta con dos o más cuentas que las reciben. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TransferAccountChips(
+    accounts: List<com.bakery.erp.model.BankAccount>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("¿A qué cuenta le transfirieron?", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            accounts.forEach { a ->
+                FilterChip(selected = selected == a.id, onClick = { onSelect(a.id) }, label = { Text(a.label) })
+            }
+        }
+        if (accounts.none { it.id == selected }) {
+            Text("Mirá en el comprobante del cliente a qué banco llegó.",
+                style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
+        }
+    }
 }
 
 /** Lo que queda por pagar en efectivo: se calcula, no se teclea. */

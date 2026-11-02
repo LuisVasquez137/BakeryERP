@@ -144,6 +144,12 @@ data class Sale(
     val discountAccountId: String = "",
     val discountLabel: String = "",
     /**
+     * Cuenta de banco a la que el cliente transfirió (catálogo de Cuentas bancarias). Solo
+     * cuenta si el cobro lleva transferencia. Vacío = no se eligió (ventas viejas o una sola
+     * cuenta que recibe transferencias): la tesorería la resuelve sola o la deja por resolver.
+     */
+    val transferAccountId: String = "",
+    /**
      * Factura electrónica (FEL). Vacío = no se facturó. Ver [FelInvoiceStatus]: la app escribe
      * SOLICITADA junto con la venta y todo lo demás lo escribe la Cloud Function.
      */

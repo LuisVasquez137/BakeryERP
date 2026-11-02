@@ -49,7 +49,7 @@ class TreasuryTest {
             session("e", 900.0, 3_000L),                            // ya recibido
             session("f", 700.0, 0L, status = CashSessionStatus.OPEN)
         )
-        val pending = pendingPickups(sessions, receivedSessionIds = setOf("e"), since = 1_000L)
+        val pending = pendingPickups(sessions, receivedKeys = setOf("e"), since = 1_000L)
         assertEquals(listOf("a"), pending.map { it.sessionId })
         assertEquals(1_500.0, pending.single().amount)
         assertEquals("Pacajá · Caja 1", pending.single().label)

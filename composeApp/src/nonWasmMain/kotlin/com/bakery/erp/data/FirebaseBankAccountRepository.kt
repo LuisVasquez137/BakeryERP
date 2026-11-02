@@ -71,6 +71,8 @@ class FirebaseBankAccountRepository(
             "rateFromDates" to saved.rateFromDates,
             "ratePercents" to saved.ratePercents,
             "monthlyRents" to saved.monthlyRents,
+            "vatPercents" to saved.vatPercents,
+            "retentionPercents" to saved.retentionPercents,
             "active" to saved.active,
             "createdAt" to saved.createdAt
         ))
@@ -124,6 +126,8 @@ class FirebaseBankAccountRepository(
         rateFromDates = longs("rateFromDates"),
         ratePercents = doubles("ratePercents"),
         monthlyRents = doubles("monthlyRents"),
+        vatPercents = doubles("vatPercents"),
+        retentionPercents = doubles("retentionPercents"),
         active = bool("active", true),
         createdAt = millis("createdAt")
     )

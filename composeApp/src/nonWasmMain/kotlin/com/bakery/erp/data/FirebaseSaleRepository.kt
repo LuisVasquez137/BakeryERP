@@ -550,6 +550,17 @@ class FirebaseSaleRepository(
             .map { it.toSale() }
             .sortedByDescending { it.createdAt }
 
+    // Por método y no por fecha: la fecha puede venir como Timestamp o número (se filtra en
+    // memoria) y así no hace falta un índice compuesto.
+    override suspend fun getTransferSalesSince(companyId: String, sinceMillis: Long): List<Sale> =
+        coroutineScope {
+            listOf(SalePaymentMethod.TRANSFER, SalePaymentMethod.MIXED).map { m ->
+                async { salesCol(companyId).where { "paymentMethod" equalTo m }.get().documents.map { it.toSale() } }
+            }.awaitAll().flatten()
+                .filter { maxOf(it.createdAt, it.collectedAt) >= sinceMillis }
+                .filter { (it.effectivePaymentBreakdown[SalePaymentMethod.TRANSFER] ?: 0.0) > 0.004 }
+        }
+
     // El listener va sobre la sesión, no sobre la colección completa: un `snapshots` sin
     // filtro descarga TODAS las ventas de la empresa al suscribirse y vuelve a cobrar por
     // cada documento que cambie, aunque sea de otro turno de hace meses.
@@ -651,6 +662,10 @@ class FirebaseSaleRepository(
                     received.total, checkout.depositAmount, checkout.method
                 )
             ).let { s ->
+                s.copy(transferAccountId = checkout.transferAccountId.takeIf {
+                    (s.effectivePaymentBreakdown[SalePaymentMethod.TRANSFER] ?: 0.0) > 0.004
+                }.orEmpty())
+            }.let { s ->
                 // Se pidió factura del cobro y ComandaYa no la facturó (sin estado): queda
                 // SOLICITADA en esta misma escritura, así el reintento del servidor la encuentra.
                 if (checkout.invoiceReceptorId.isNotBlank() && s.invoiceStatus.isBlank()) s.copy(
@@ -850,6 +865,7 @@ class FirebaseSaleRepository(
         "resellerPriceListName" to resellerPriceListName,
         "discountAccountId" to discountAccountId,
         "discountLabel" to discountLabel,
+        "transferAccountId" to transferAccountId,
         // Van en el mapa completo porque collectPendingSale reescribe la venta con set():
         // sin ellos, recibir una cuenta ya facturada le borraría la factura.
         "invoiceStatus" to invoiceStatus,
@@ -931,6 +947,7 @@ class FirebaseSaleRepository(
         resellerPriceListName = runCatching { get<String?>("resellerPriceListName") }.getOrNull() ?: "",
         discountAccountId = get<String?>("discountAccountId") ?: "",
         discountLabel = get<String?>("discountLabel") ?: "",
+        transferAccountId = get<String?>("transferAccountId") ?: "",
         invoiceStatus = runCatching { get<String?>("invoiceStatus") }.getOrNull() ?: "",
         dteId = runCatching { get<String?>("dteId") }.getOrNull() ?: "",
         invoiceSerie = runCatching { get<String?>("invoiceSerie") }.getOrNull() ?: "",

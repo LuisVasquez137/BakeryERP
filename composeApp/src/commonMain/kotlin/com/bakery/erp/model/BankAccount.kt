@@ -41,8 +41,8 @@ object BankAccountType {
  * Máquina POS para cobrar con tarjeta. Cuáles sucursales tienen y cuáles no es solo esta lista:
  * una sucursal sin terminal no cobra con tarjeta.
  *
- * Las tarifas van con fecha ([rateFromDates], [ratePercents], [monthlyRents] en paralelo: el SDK
- * no guarda listas de objetos). Cuando el banco cambia la comisión se agrega una tarifa nueva y lo
+ * Las tarifas van con fecha ([rateFromDates], [ratePercents], [monthlyRents], [vatPercents],
+ * [retentionPercents] en paralelo: el SDK no guarda listas de objetos). Cuando el banco cambia la comisión se agrega una tarifa nueva y lo
  * cobrado antes se queda con la de antes. `companies/{c}/posTerminals/{id}`.
  */
 data class PosTerminal(
@@ -59,6 +59,10 @@ data class PosTerminal(
     val ratePercents: List<Double> = emptyList(),
     /** Renta fija al mes aparte de la comisión. 0 = no cobran renta. */
     val monthlyRents: List<Double> = emptyList(),
+    /** IVA que el banco cobra sobre su comisión. Las terminales anteriores a este campo leen 12. */
+    val vatPercents: List<Double> = emptyList(),
+    /** Retención a cuenta de impuestos sobre lo vendido. 0 = no retienen. */
+    val retentionPercents: List<Double> = emptyList(),
     val active: Boolean = true,
     val createdAt: Long = 0L
 ) {
@@ -67,7 +71,9 @@ data class PosTerminal(
             PosTerminalRate(
                 fromDate = rateFromDates[i],
                 percent = ratePercents.getOrElse(i) { 0.0 },
-                monthlyRent = monthlyRents.getOrElse(i) { 0.0 }
+                monthlyRent = monthlyRents.getOrElse(i) { 0.0 },
+                vatPercent = vatPercents.getOrElse(i) { POS_COMMISSION_VAT_PERCENT },
+                retentionPercent = retentionPercents.getOrElse(i) { 0.0 }
             )
         }.sortedBy { it.fromDate }
 
@@ -83,7 +89,9 @@ data class PosTerminal(
         return copy(
             rateFromDates = sorted.map { it.fromDate },
             ratePercents = sorted.map { it.percent },
-            monthlyRents = sorted.map { it.monthlyRent }
+            monthlyRents = sorted.map { it.monthlyRent },
+            vatPercents = sorted.map { it.vatPercent },
+            retentionPercents = sorted.map { it.retentionPercent }
         )
     }
 }
@@ -91,8 +99,35 @@ data class PosTerminal(
 data class PosTerminalRate(
     val fromDate: Long = 0L,
     val percent: Double = 0.0,
-    val monthlyRent: Double = 0.0
+    val monthlyRent: Double = 0.0,
+    /** IVA sobre la comisión (en la boleta: "Crédito fiscal (IVA)"). */
+    val vatPercent: Double = POS_COMMISSION_VAT_PERCENT,
+    /** "Retención a cuenta de impuestos x ventas", en % de lo vendido. */
+    val retentionPercent: Double = 0.0
 )
+
+/** IVA de Guatemala: el banco lo cobra encima de su comisión. */
+const val POS_COMMISSION_VAT_PERCENT = 12.0
+
+/**
+ * Lo que el banco descuenta de un cierre de lote, igual que su boleta: comisión, IVA de la
+ * comisión y retención. Ejemplo real (BAC, nov 2026): ventas Q544.50 al 3.125 % -> comisión
+ * Q17.02, IVA Q2.04, retención Q0.00, neto Q525.44.
+ */
+data class PosSettlement(val sales: Double, val commission: Double, val vat: Double, val retention: Double) {
+    val net: Double get() = kotlin.math.round((sales - commission - vat - retention) * 100) / 100
+}
+
+fun posSettlement(sales: Double, rate: PosTerminalRate): PosSettlement {
+    val commission = posCommission(sales, rate.percent)
+    return PosSettlement(
+        sales = sales,
+        commission = commission,
+        // Sobre la comisión ya redondeada: así lo calcula la boleta.
+        vat = posCommission(commission, rate.vatPercent),
+        retention = posCommission(sales, rate.retentionPercent)
+    )
+}
 
 /**
  * La terminal que cobró en esa caja. Si hay una solo para la caja y otra para toda la sucursal,

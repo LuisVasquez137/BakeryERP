@@ -283,6 +283,13 @@ private fun FbItemCard(item: FixedBudgetItem, onEdit: () -> Unit, onDelete: () -
                     fontWeight = FontWeight.SemiBold
                 )
                 CategoryBadge(item.category)
+                if (item.dueDay > 0) {
+                    Text(
+                        text = "Se paga el ${item.dueDay} de cada mes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (!item.notes.isNullOrEmpty()) {
                     Text(
                         text = item.notes,
@@ -357,6 +364,7 @@ fun FixedBudgetFormScreen(
 
     var name by rememberSaveable { mutableStateOf(existing?.name ?: "") }
     var notes by rememberSaveable { mutableStateOf(existing?.notes ?: "") }
+    var dueDayText by rememberSaveable { mutableStateOf(existing?.dueDay?.takeIf { it > 0 }?.toString() ?: "") }
     var amountText by rememberSaveable {
         mutableStateOf(if (existing != null && existing.amount > 0) existing.amount.fmt(2) else "")
     }
@@ -398,6 +406,7 @@ fun FixedBudgetFormScreen(
         category = selectedCategory,
         amount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0,
         notes = notes.trim().ifEmpty { null },
+        dueDay = dueDayText.toIntOrNull()?.coerceIn(1, 31) ?: 0,
         active = true
     )
 
@@ -524,6 +533,17 @@ fun FixedBudgetFormScreen(
                     supportingText = if (amountError) ({ Text("Ingresa un monto válido") }) else null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+
+                OutlinedTextField(
+                    value = dueDayText,
+                    onValueChange = { v -> dueDayText = v.filter { it.isDigit() }.take(2) },
+                    label = { Text("Día de pago (opcional)") },
+                    placeholder = { Text("Ej: 5") },
+                    supportingText = { Text("En Tesorería sale en \"Por pagar\" y se marca cuando se pasa de ese día.") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
 
                 // ── Categoría ─────────────────────────────────────────────────

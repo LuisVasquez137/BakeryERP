@@ -83,7 +83,7 @@ object TreasuryMovementType {
     const val OWNER_CONTRIBUTION = "OWNER_CONTRIBUTION"
     /** Un renglón de un traslado entre cuentas (sacar del cajero, depositar efectivo). */
     const val TRANSFER = "TRANSFER"
-    /** Comisión o cargo que cobró el banco. */
+    /** Cargo de la cuenta que se anota a mano (manejo, chequera). La comisión del POS es automática. */
     const val BANK_FEE = "BANK_FEE"
     /** Se contó la caja (o se vio el banco) y no daba: la diferencia. */
     const val COUNT_ADJUSTMENT = "COUNT_ADJUSTMENT"
@@ -97,6 +97,10 @@ object TreasuryMovementType {
     const val CARD_SALES = "CARD_SALES"
     /** Comisión de la terminal POS sobre ese cobro. */
     const val POS_COMMISSION = "POS_COMMISSION"
+    /** IVA que el banco cobra sobre la comisión ("Crédito fiscal (IVA)" en la boleta). */
+    const val POS_COMMISSION_VAT = "POS_COMMISSION_VAT"
+    /** Retención a cuenta de impuestos sobre lo vendido con tarjeta: es impuesto adelantado, no gasto. */
+    const val POS_TAX_RETENTION = "POS_TAX_RETENTION"
     /** Renta mensual de una terminal POS. */
     const val POS_RENT = "POS_RENT"
     /** Transferencias de clientes cobradas en un turno. */
@@ -107,24 +111,29 @@ object TreasuryMovementType {
     const val PURCHASE_PAYMENT = "PURCHASE_PAYMENT"
     /** Gasto anotado a mano y pagado desde la caja general o un banco. */
     const val EXPENSE_PAYMENT = "EXPENSE_PAYMENT"
+    /** Efectivo que bajó de la caja general a una gaveta ("Anotar ingreso" → De caja general). */
+    const val DRAWER_FUND = "DRAWER_FUND"
 
     fun label(type: String) = when (type) {
         OWNER_SALARY -> "Sueldo del dueño"
         OWNER_DRAW -> "Retiro del dueño"
         OWNER_CONTRIBUTION -> "Aporte del dueño"
         TRANSFER -> "Traslado"
-        BANK_FEE -> "Comisión del banco"
+        BANK_FEE -> "Cargo del banco"
         COUNT_ADJUSTMENT -> "Arqueo"
         DRAWER_PICKUP -> "Retiro de caja recibido"
         OTHER_IN -> "Otro ingreso"
         OTHER_OUT -> "Otro egreso"
         CARD_SALES -> "Ventas con tarjeta"
         POS_COMMISSION -> "Comisión POS"
+        POS_COMMISSION_VAT -> "IVA de la comisión POS"
+        POS_TAX_RETENTION -> "Retención de impuestos POS"
         POS_RENT -> "Renta POS"
         TRANSFER_SALES -> "Transferencias de clientes"
         BANK_DEPOSIT -> "Depósito de caja"
         PURCHASE_PAYMENT -> "Pago a proveedor"
         EXPENSE_PAYMENT -> "Gasto pagado"
+        DRAWER_FUND -> "Fondo a una gaveta"
         else -> "Movimiento"
     }
 }
@@ -163,20 +172,55 @@ fun ownerSalaryMovementId(period: String): String = "sueldo_dueno_$period"
  */
 fun ownerSalaryExpenseId(period: String): String = "sueldo_dueno_$period"
 
-/** Id fijo del retiro recibido de un turno: confirmarlo dos veces no lo cuenta dos veces. */
-fun drawerPickupMovementId(sessionId: String): String = "retiro_$sessionId"
+/**
+ * Id fijo del retiro recibido: confirmarlo dos veces no lo cuenta dos veces. [key] es el turno
+ * (retiro al cerrar) o el movimiento de la gaveta (retiro a medio turno). Ver [PendingPickup.key].
+ */
+fun drawerPickupMovementId(key: String): String = "retiro_$key"
 
-/** Retiro del cierre de una caja que todavía no llega a la caja general ("en camino"). */
+/** Lo que identifica un retiro ya recibido, sacado del id de su movimiento. */
+fun receivedPickupKey(movement: TreasuryMovement): String = movement.id.removePrefix("retiro_")
+
+/** Retiro de una caja que todavía no llega a la caja general ("en camino"): al cerrar o a medio turno. */
 data class PendingPickup(
     val sessionId: String,
     val branchName: String,
     val registerName: String,
     val amount: Double,
+    /** Cuándo salió de la gaveta: el cierre, o la hora del retiro a medio turno. */
     val closedAt: Long,
-    val closedByName: String
+    val closedByName: String,
+    /** Retiro a medio turno: el movimiento de la gaveta. Vacío = retiro al cerrar. */
+    val movementId: String = ""
 ) {
     val label: String get() = listOf(branchName, registerName).filter { it.isNotBlank() }.joinToString(" · ")
+    val isMidShift: Boolean get() = movementId.isNotEmpty()
+    val key: String get() = movementId.ifEmpty { sessionId }
 }
+
+/**
+ * Efectivo que pasó entre una gaveta y la caja general a medio turno, ya con sus correcciones.
+ * [amount] es desde la caja general: positivo = llegó (retiro de la gaveta), negativo = salió
+ * (fondo que bajó a la gaveta).
+ */
+data class DrawerGeneralCash(val session: CashSession, val movement: CashMovement, val amount: Double)
+
+/**
+ * Movimientos de la gaveta que van a la caja general o vienen de ella: "Entregar efectivo al
+ * dueño" (WITHDRAWAL sin otro origen) e "Ingreso de caja general" (FUND_ADDITION). Los retiros
+ * con origen —adelanto, devolución de anticipo, cuadre sorpresa, traslado, depósito al banco—
+ * tienen su propio camino, y las correcciones ya van dentro del neto del original.
+ */
+fun CashMovement.movesGeneralCash(): Boolean =
+    (type == CashMovementType.WITHDRAWAL || type == CashMovementType.FUND_ADDITION) &&
+        !isAdjustment() && transferId == null && spotCheckId == null &&
+        sourceCreditMovementId.isEmpty() && sourceDepositId.isEmpty() &&
+        sourcePurchaseId.isEmpty() && sourceBankDepositId.isEmpty()
+
+fun drawerGeneralCash(session: CashSession, movements: List<CashMovement>): List<DrawerGeneralCash> =
+    movements.filter { it.movesGeneralCash() }
+        .map { m -> DrawerGeneralCash(session, m, -netCashEffect(m, movements)) }
+        .filter { kotlin.math.abs(it.amount) > 0.009 }
 
 /**
  * Retiros al cerrar caja que nadie ha recibido todavía.
@@ -186,35 +230,57 @@ data class PendingPickup(
  */
 fun pendingPickups(
     sessions: List<CashSession>,
-    receivedSessionIds: Set<String>,
+    /** [PendingPickup.key] de los ya recibidos (ver [receivedPickupKey]). */
+    receivedKeys: Set<String>,
     since: Long,
-    /** Los cierres del dueño entran solos a la caja general: no quedan "en camino". */
-    ownerUserIds: Set<String> = emptySet()
-): List<PendingPickup> = sessions
-    .asSequence()
-    .filter { it.status == CashSessionStatus.CLOSED }
-    .filter { it.closingWithdrawal > 0.009 && it.closingBankDepositId.isEmpty() }
-    .filter { (it.closedAt ?: 0L) >= since }
-    .filter { it.id !in receivedSessionIds }
-    .filter { it.closedByUserId !in ownerUserIds }
-    .map {
-        PendingPickup(
-            sessionId = it.id,
-            branchName = it.branchName,
-            registerName = it.registerName,
-            amount = it.closingWithdrawal,
-            closedAt = it.closedAt ?: 0L,
-            closedByName = it.closedByUserName.ifBlank { it.cashierName }
-        )
-    }
-    .sortedBy { it.closedAt }
-    .toList()
+    /** Lo que hace el dueño entra solo a la caja general: no queda "en camino". */
+    ownerUserIds: Set<String> = emptySet(),
+    /** Retiros y fondos a medio turno (ver [drawerGeneralCash]); aquí cuentan solo los retiros. */
+    drawerFlows: List<DrawerGeneralCash> = emptyList()
+): List<PendingPickup> {
+    val atClose = sessions
+        .asSequence()
+        .filter { it.status == CashSessionStatus.CLOSED }
+        .filter { it.closingWithdrawal > 0.009 && it.closingBankDepositId.isEmpty() }
+        .filter { (it.closedAt ?: 0L) >= since }
+        .filter { it.id !in receivedKeys }
+        .filter { it.closedByUserId !in ownerUserIds }
+        .map {
+            PendingPickup(
+                sessionId = it.id,
+                branchName = it.branchName,
+                registerName = it.registerName,
+                amount = it.closingWithdrawal,
+                closedAt = it.closedAt ?: 0L,
+                closedByName = it.closedByUserName.ifBlank { it.cashierName }
+            )
+        }
+    val midShift = drawerFlows
+        .asSequence()
+        .filter { it.amount > 0.009 && it.movement.createdAt >= since }
+        .filter { it.movement.id !in receivedKeys }
+        .filter { it.movement.createdByUserId !in ownerUserIds }
+        .map {
+            PendingPickup(
+                sessionId = it.session.id,
+                branchName = it.session.branchName,
+                registerName = it.session.registerName,
+                amount = it.amount,
+                closedAt = it.movement.createdAt,
+                closedByName = it.movement.createdByUserName,
+                movementId = it.movement.id
+            )
+        }
+    return (atClose + midShift).sortedBy { it.closedAt }.toList()
+}
 
 /** Movimientos que cambian la ganancia del mes. Los demás solo mueven dinero de lugar. */
 fun TreasuryMovement.affectsProfit(): Boolean = when (type) {
     TreasuryMovementType.OWNER_SALARY,
     TreasuryMovementType.BANK_FEE,
     TreasuryMovementType.POS_COMMISSION,
+    // Pequeño contribuyente: el IVA que paga no se recupera, es costo como la comisión.
+    TreasuryMovementType.POS_COMMISSION_VAT,
     TreasuryMovementType.POS_RENT,
     TreasuryMovementType.COUNT_ADJUSTMENT -> true
     else -> false

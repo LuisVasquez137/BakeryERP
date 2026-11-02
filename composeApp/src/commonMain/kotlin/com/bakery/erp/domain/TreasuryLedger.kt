@@ -6,16 +6,21 @@ import com.bakery.erp.model.BankDepositStatus
 import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.CashSessionStatus
 import com.bakery.erp.model.CostCenter
+import com.bakery.erp.model.DrawerGeneralCash
 import com.bakery.erp.model.Expense
 import com.bakery.erp.model.ExpenseCategory
 import com.bakery.erp.model.ExpensePaidFrom
 import com.bakery.erp.model.PosTerminal
 import com.bakery.erp.model.Purchase
 import com.bakery.erp.model.PurchasePayment
+import com.bakery.erp.model.Sale
+import com.bakery.erp.model.SalePaymentMethod
+import com.bakery.erp.model.SaleStatus
+import com.bakery.erp.model.effectivePaymentBreakdown
 import com.bakery.erp.model.TreasuryMovement
 import com.bakery.erp.model.TREASURY_CASH_GENERAL
 import com.bakery.erp.model.TreasuryMovementType
-import com.bakery.erp.model.posCommission
+import com.bakery.erp.model.posSettlement
 import com.bakery.erp.model.terminalFor
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
@@ -45,7 +50,14 @@ data class TreasurySources(
     val expenses: List<Expense>,
     val since: Long,
     val now: Long,
-    val timeZone: TimeZone
+    val timeZone: TimeZone,
+    /**
+     * Cobros con transferencia de las cajas de [sessions]: dicen a qué cuenta llegó cada una
+     * ([Sale.transferAccountId]). Lo que la caja sumó y ningún cobro asigna se resuelve como antes.
+     */
+    val transferSales: List<Sale> = emptyList(),
+    /** Retiros y fondos a medio turno entre las gavetas y la caja general (ver [drawerGeneralCash]). */
+    val drawerFlows: List<DrawerGeneralCash> = emptyList()
 )
 
 /** Dinero que se movió pero no se sabe a qué cuenta: se muestra para que el dueño lo resuelva. */
@@ -62,6 +74,7 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
     val out = mutableListOf<TreasuryMovement>()
     val gaps = mutableListOf<TreasuryGap>()
     val transferAccounts = s.bankAccounts.filter { it.active && it.receivesTransfers }
+    val knownBanks = s.bankAccounts.map { it.id }.toSet()
     fun auto(id: String, account: String, amount: Double, date: Long, type: String, label: String, detail: String = "") =
         TreasuryMovement(
             id = "$AUTO_MOVEMENT_PREFIX$id", accountId = account, amount = amount, date = date,
@@ -95,21 +108,54 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
                 val rate = terminal.rateAt(date)
                 out += auto("tarjeta_${ses.id}", terminal.bankAccountId, ses.totalCardSales, date,
                     TreasuryMovementType.CARD_SALES, where, terminal.name)
-                val fee = posCommission(ses.totalCardSales, rate.percent)
-                if (fee > 0.0) {
-                    out += auto("comision_${ses.id}", terminal.bankAccountId, -fee, date,
-                        TreasuryMovementType.POS_COMMISSION, where, "${terminal.name} · ${rate.percent} %")
-                }
+                // Lo que dice la boleta del banco: comisión, IVA de la comisión y retención.
+                val st = posSettlement(ses.totalCardSales, rate)
+                if (st.commission > 0.0) out += auto("comision_${ses.id}", terminal.bankAccountId, -st.commission, date,
+                    TreasuryMovementType.POS_COMMISSION, where, "${terminal.name} · ${rate.percent} %")
+                if (st.vat > 0.0) out += auto("comision_iva_${ses.id}", terminal.bankAccountId, -st.vat, date,
+                    TreasuryMovementType.POS_COMMISSION_VAT, where, "${terminal.name} · ${rate.vatPercent} % de la comisión")
+                if (st.retention > 0.0) out += auto("retencion_${ses.id}", terminal.bankAccountId, -st.retention, date,
+                    TreasuryMovementType.POS_TAX_RETENTION, where, "${terminal.name} · ${rate.retentionPercent} %")
             }
         }
 
         if (ses.totalTransferSales > 0.009) {
-            val only = transferAccounts.singleOrNull()
-            if (only == null) unassignedTransfer += ses.totalTransferSales
-            else out += auto("transferencia_${ses.id}", only.id, ses.totalTransferSales, date,
-                TreasuryMovementType.TRANSFER_SALES, where)
+            // Lo que la cajera eligió al cobrar va a esa cuenta; el total sigue siendo el de la caja
+            // (una venta anulada o corregida ya lo ajustó ahí).
+            val byAccount = s.transferSales
+                .filter { it.sessionId == ses.id && it.status == SaleStatus.COMPLETED && it.transferAccountId in knownBanks }
+                .groupBy { it.transferAccountId }
+                .mapValues { (_, sales) -> sales.sumOf { it.effectivePaymentBreakdown[SalePaymentMethod.TRANSFER] ?: 0.0 } }
+                .filterValues { it > 0.009 }
+            var remaining = ses.totalTransferSales
+            byAccount.entries.sortedBy { it.key }.forEach { (account, amount) ->
+                val part = minOf(amount, remaining)
+                if (part > 0.009) out += auto("transferencia_${ses.id}_$account", account, part, date,
+                    TreasuryMovementType.TRANSFER_SALES, where)
+                remaining -= part
+            }
+            if (remaining > 0.009) {
+                val only = transferAccounts.singleOrNull()
+                if (only == null) unassignedTransfer += remaining
+                else out += auto("transferencia_${ses.id}", only.id, remaining, date,
+                    TreasuryMovementType.TRANSFER_SALES, where)
+            }
         }
     }
+    // ── A medio turno: fondo que bajó a una gaveta y retiros que hizo el dueño ──
+    // Los retiros de otra persona quedan "en camino" hasta el Recibí (ver pendingPickups).
+    if (s.cashAccountId != null) s.drawerFlows.forEach { f ->
+        val m = f.movement
+        if (m.createdAt < s.since) return@forEach
+        val where = listOf(f.session.branchName, f.session.registerName).filter { it.isNotBlank() }.joinToString(" · ")
+        when {
+            f.amount < 0 -> out += auto("fondo_${m.id}", s.cashAccountId, f.amount, m.createdAt,
+                TreasuryMovementType.DRAWER_FUND, where, m.reason)
+            m.createdByUserId in s.ownerUserIds -> out += auto("retiro_mov_${m.id}", s.cashAccountId, f.amount,
+                m.createdAt, TreasuryMovementType.DRAWER_PICKUP, where, "Retiro de ${m.createdByUserName}")
+        }
+    }
+
     if (unassignedCard > 0.009) gaps += TreasuryGap(
         "Ventas con tarjeta sin terminal POS",
         "Agrega la terminal de ${unassignedCardWhere.sorted().joinToString(", ")} en Cuentas bancarias.",
@@ -118,7 +164,8 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
     if (unassignedTransfer > 0.009) gaps += TreasuryGap(
         "Transferencias de clientes sin cuenta",
         if (transferAccounts.isEmpty()) "Marca en Cuentas bancarias cuál cuenta recibe transferencias."
-        else "Hay ${transferAccounts.size} cuentas que reciben transferencias; mientras la caja no pregunte a cuál, pásalas con un traslado.",
+        else "Cobros en los que no se eligió la cuenta (anteriores a la pregunta en caja, o corregidos " +
+            "después a transferencia). Pásalos a su cuenta con un traslado.",
         unassignedTransfer
     )
 
@@ -177,12 +224,14 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
         }
     }
 
-    // ── Gastos anotados a mano desde la caja general ─────────────────────────
+    // ── Gastos anotados a mano desde la caja general, y costos fijos pagados ──
+    // Un costo fijo se anota el 1 y se paga después: cuenta el día que se pagó ([Expense.paidAt]).
     s.expenses.filter {
-        it.sourcePurchaseId.isEmpty() && it.paidFrom == ExpensePaidFrom.GENERAL && it.createdAt >= s.since
+        it.sourcePurchaseId.isEmpty() && it.paidFrom == ExpensePaidFrom.GENERAL &&
+            (it.paidAt.takeIf { p -> p > 0L } ?: it.createdAt) >= s.since
     }.forEach { e ->
         val from = account(e.paidFromAccountId) ?: return@forEach
-        out += auto("gasto_${e.id}", from, -e.amount, e.createdAt,
+        out += auto("gasto_${e.id}", from, -e.amount, e.paidAt.takeIf { it > 0L } ?: e.createdAt,
             TreasuryMovementType.EXPENSE_PAYMENT, e.name)
     }
 
@@ -206,14 +255,17 @@ fun posFeeExpenses(
     val fees = HashMap<Pair<String, String>, Double>()   // (sucursal, nombre de sucursal) → comisión
     sessions.filter { it.openedAt in monthStart until monthEnd && it.totalCardSales > 0.009 }.forEach { ses ->
         val t = terminals.terminalFor(ses.branchId, ses.registerId) ?: return@forEach
-        val fee = posCommission(ses.totalCardSales, t.rateAt(ses.closedAt ?: ses.openedAt).percent)
+        // Comisión con su IVA: para un pequeño contribuyente los dos son costo. La retención no
+        // (es impuesto adelantado).
+        val st = posSettlement(ses.totalCardSales, t.rateAt(ses.closedAt ?: ses.openedAt))
+        val fee = st.commission + st.vat
         val key = ses.branchId to ses.branchName
         fees[key] = (fees[key] ?: 0.0) + fee
     }
     val out = fees.filterValues { it > 0.0 }.map { (k, fee) ->
         Expense(
             id = "pos_comision_${k.first}_$period", branchId = k.first, branchName = k.second,
-            name = "Comisión POS", category = ExpenseCategory.SERVICIOS, amount = fee, period = period,
+            name = "Comisión POS (con IVA)", category = ExpenseCategory.SERVICIOS, amount = fee, period = period,
             costCenter = CostCenter.STORE
         )
     }.toMutableList()

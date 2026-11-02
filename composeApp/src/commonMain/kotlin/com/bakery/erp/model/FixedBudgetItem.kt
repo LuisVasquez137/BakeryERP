@@ -15,6 +15,8 @@ data class FixedBudgetItem(
      * ninguna sucursal y [branchId] va vacío.
      */
     val costCenter: String = CostCenter.BRANCH,
+    /** Día del mes en que se paga (1–31). 0 = sin día fijo. Ordena y marca lo vencido en "Por pagar". */
+    val dueDay: Int = 0,
     val updatedAt: Long = 0L
 )
 
