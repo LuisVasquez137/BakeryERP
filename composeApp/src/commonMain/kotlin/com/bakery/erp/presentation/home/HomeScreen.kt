@@ -182,6 +182,8 @@ private val ALL_SECTIONS = listOf(
             "historial aperturas cierres cajas auditoria horario"),
         ModuleItem("Proveedores",          "Gestión externa",      Icons.Default.Business,
             "suplidor distribuidor contacto"),
+        ModuleItem("Tesorería",            "Caja general y bancos", Icons.Default.AccountBalance,
+            "banco bac zigi banrural caja general dinero saldo retiro sueldo dueño arqueo efectivo"),
         ModuleItem("Gastos",               "Lo gastado del mes",   Icons.Default.AccountBalanceWallet,
             "egresos pagos luz agua salidas de dinero"),
         ModuleItem("Costos fijos",         "Renta, luz, internet", Icons.Default.EventRepeat,
@@ -264,6 +266,7 @@ private fun hasModuleAccess(title: String, user: User) = with(user) {
         // Los costos fijos los revisa el dueño, no quien anota el gasto del día: son el
         // compromiso mensual del negocio y no cambian de una semana a otra.
         "Costos fijos"   -> hasPermission(Permission.MANAGE_FIXED_BUDGET)
+        "Tesorería"      -> hasPermission(Permission.MANAGE_TREASURY)
         // El acceso directo anota de CAJA GENERAL: no le descuenta a ninguna gaveta. Por eso
         // pide su propio permiso y no el de anotar desde la caja propia — quien cobra tiene
         // que anotar lo suyo desde el Punto de Venta, que es donde el faltante queda
@@ -339,6 +342,7 @@ fun HomeScreen(
     onNavigateToBranches: () -> Unit,
     onNavigateToExpenses: () -> Unit,
     onNavigateToFixedBudget: () -> Unit,
+    onNavigateToTreasury: () -> Unit,
     onNavigateToQuickPurchase: () -> Unit,
     onNavigateToPlantIssues: () -> Unit,
     onNavigateToUsers: () -> Unit,
@@ -453,6 +457,7 @@ fun HomeScreen(
             "Sucursales"     -> onNavigateToBranches()
             "Gastos"         -> onNavigateToExpenses()
             "Costos fijos"   -> onNavigateToFixedBudget()
+            "Tesorería"      -> onNavigateToTreasury()
             "Anotar gasto"   -> onNavigateToQuickPurchase()
             "Usuarios"       -> onNavigateToUsers()
             "Pedidos"        -> onNavigateToProductionOrders()

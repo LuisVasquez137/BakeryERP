@@ -105,6 +105,8 @@ enum class Permission {
     VIEW_SALES_REPORT,
     VIEW_PRODUCTION_REPORT,
     VIEW_FINANCIAL_REPORT,
+    /** Caja general y bancos: ver saldos, recibir retiros, pagar el sueldo del dueño. */
+    MANAGE_TREASURY,
     VIEW_INVENTORY_REPORT,
     VIEW_BRANCH_SUPPLY_REPORT,
 
@@ -187,6 +189,7 @@ enum class Permission {
         VIEW_SALES_REPORT -> "Ver reporte de ventas"
         VIEW_PRODUCTION_REPORT -> "Ver reporte de producción"
         VIEW_FINANCIAL_REPORT -> "Ver reporte financiero"
+        MANAGE_TREASURY -> "Tesorería (caja general y bancos)"
         VIEW_INVENTORY_REPORT -> "Ver reporte de inventario"
         VIEW_BRANCH_SUPPLY_REPORT -> "Ver pedido vs. recibido"
         VIEW_CUSTOMER_ORDERS -> "Ver pedidos de clientes"
@@ -265,6 +268,7 @@ enum class Permission {
         VIEW_OPERATIONS_REPORT -> "Puede ver en la pantalla de inicio las cifras del día (ventas, lotes, stock bajo) y la gráfica de ventas de la semana"
         VIEW_SALES_REPORT -> "Puede consultar el reporte formal de ventas: ingresos por día, método de pago, cajero, producto y hora"
         VIEW_PRODUCTION_REPORT -> "Puede consultar el reporte formal de producción: planeado vs producido, eficiencia, mermas en tránsito y discrepancias"
+        MANAGE_TREASURY -> "Puede ver cuánto dinero hay en la caja general y en cada banco, recibir los retiros de las cajas, anotar retiros y aportes del dueño y pagar su sueldo"
         VIEW_FINANCIAL_REPORT -> "Puede consultar el estado financiero del mes, el costo de cada producto, el costo estándar, el costo de reparto y lo que gana cada sucursal"
         VIEW_INVENTORY_REPORT -> "Puede consultar el reporte de inventario: rotación, mermas valoradas y movimientos por sucursal"
         VIEW_BRANCH_SUPPLY_REPORT -> "Puede ver, para sus sucursales, cuánto pidieron, cuánto les mandó la planta en cada turno, cuánto recibieron y cuánto vendieron"
@@ -314,7 +318,7 @@ enum class Permission {
         COUNT_FINISHED_STOCK, VIEW_BREAD_COUNTS -> "Distribución"
         VIEW_OPERATIONS_REPORT, VIEW_SALES_REPORT,
         VIEW_PRODUCTION_REPORT, VIEW_FINANCIAL_REPORT,
-        VIEW_INVENTORY_REPORT, VIEW_BRANCH_SUPPLY_REPORT -> "Reportes"
+        VIEW_INVENTORY_REPORT, VIEW_BRANCH_SUPPLY_REPORT, MANAGE_TREASURY -> "Reportes"
         VIEW_CUSTOMER_ORDERS, CREATE_RESELLER_ORDER,
         CREATE_RETAIL_SPECIAL_ORDER, CREATE_CAKE_ORDER,
         MANAGE_CUSTOMER_ORDERS, MANAGE_EXTERNAL_CUSTOMERS,
@@ -336,7 +340,7 @@ enum class Permission {
     val isSensitive: Boolean get() =
         this == VIEW_DISPATCH_VALUE || this == VIEW_SALES_VALUE || this == VIEW_EMPLOYEE_SALARY ||
             // Costos de producto, costo estándar, reparto y resultado por sucursal cuelgan de él.
-            this == VIEW_FINANCIAL_REPORT ||
+            this == VIEW_FINANCIAL_REPORT || this == MANAGE_TREASURY ||
             // Perdonar es dar dinero de la empresa: se marca a propósito, no con el atajo del grupo.
             this == FORGIVE_STAFF_ACCIDENT
 }

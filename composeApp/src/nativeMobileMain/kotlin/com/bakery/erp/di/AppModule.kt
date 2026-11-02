@@ -179,6 +179,7 @@ val appModule = module {
     single<com.bakery.erp.domain.RestaurantDishRepository> { com.bakery.erp.data.FirebaseRestaurantDishRepository(get()) }
     single<com.bakery.erp.domain.PaymentRulesRepository> { com.bakery.erp.data.FirebasePaymentRulesRepository(get()) }
     single<com.bakery.erp.domain.HeldCartRepository> { com.bakery.erp.data.FirebaseHeldCartRepository(get()) }
+    single<com.bakery.erp.domain.TreasuryRepository> { com.bakery.erp.data.FirebaseTreasuryRepository(get(), get()) }
     single<com.bakery.erp.domain.BankDepositRepository> { com.bakery.erp.data.FirebaseBankDepositRepository(get()) }
     single<com.bakery.erp.domain.CounterRemovalRepository> { com.bakery.erp.data.FirebaseCounterRemovalRepository(get(), get(), get()) }
     single<com.bakery.erp.domain.StockTransferRepository> { com.bakery.erp.data.FirebaseStockTransferRepository(get(), get(), get()) }
@@ -260,6 +261,7 @@ val appModule = module {
     single<com.bakery.erp.domain.StandardCostRepository> { com.bakery.erp.data.FirebaseStandardCostRepository(get()) }
     single { com.bakery.erp.presentation.reports.productcost.StandardCostViewModel(get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.reports.productcost.DeliveryCostViewModel(get(), get(), get(), get()) }
+    single { com.bakery.erp.presentation.treasury.TreasuryViewModel(get(), get(), get()) }
     single { com.bakery.erp.presentation.reports.productcost.BranchResultViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { ExternalCustomerViewModel(get(), get(), get(), get()) }
     single { CustomerOrderViewModel(get(), get(), get(), get(), get(), get()) }

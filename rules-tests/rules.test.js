@@ -446,6 +446,34 @@ describe('fase 4', () => {
     await assertSucceeds(setDoc(doc(as('posAdmin'), 'companies/orgA/paymentRules/card'), { surchargeMode: 'BELOW' }));
   });
 
+  test('tesorería: solo el dueño (o MANAGE_TREASURY) ve y mueve saldos', async () => {
+    const own = as('ownerA');
+    await assertSucceeds(setDoc(doc(own, 'companies/orgA/moneyAccounts/caja'), { name: 'Caja general', openingBalance: 1000 }));
+    await assertSucceeds(setDoc(doc(own, 'companies/orgA/treasuryMovements/m1'), { accountId: 'caja', amount: -50 }));
+    await assertSucceeds(setDoc(doc(own, 'companies/orgA/treasurySettings/main'), { ownerSalary: 8000 }));
+    await assertSucceeds(getDoc(doc(own, 'companies/orgA/moneyAccounts/caja')));
+    const caj = as('cajeraA');
+    await assertFails(getDoc(doc(caj, 'companies/orgA/moneyAccounts/caja')));
+    await assertFails(getDoc(doc(caj, 'companies/orgA/treasuryMovements/m1')));
+    await assertFails(getDoc(doc(caj, 'companies/orgA/treasurySettings/main')));
+    await assertFails(setDoc(doc(caj, 'companies/orgA/treasuryMovements/m2'), { accountId: 'caja', amount: 50 }));
+    await assertFails(getDoc(doc(as('adminA'), 'companies/orgA/moneyAccounts/caja')));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/tesoreroA'),
+      profile({ permissions: ['MANAGE_TREASURY'] })));
+    await assertSucceeds(getDoc(doc(as('tesoreroA'), 'companies/orgA/moneyAccounts/caja')));
+  });
+
+  test('cuentas bancarias y terminales POS: todos leen, solo tesorería escribe', async () => {
+    const own = as('ownerA');
+    await assertSucceeds(setDoc(doc(own, 'companies/orgA/bankAccounts/bac'), { bankName: 'BAC', accountNumber: '901' }));
+    await assertSucceeds(setDoc(doc(own, 'companies/orgA/posTerminals/t1'), { name: 'POS BAC', ratePercents: [3.5] }));
+    const caj = as('cajeraA');
+    await assertSucceeds(getDoc(doc(caj, 'companies/orgA/bankAccounts/bac')));
+    await assertSucceeds(getDoc(doc(caj, 'companies/orgA/posTerminals/t1')));
+    await assertFails(setDoc(doc(caj, 'companies/orgA/bankAccounts/bac'), { bankName: 'Otro', accountNumber: '666' }));
+    await assertFails(setDoc(doc(caj, 'companies/orgA/posTerminals/t1'), { ratePercents: [0] }));
+  });
+
   test('perfiles de facturación: solo la función', async () => {
     await assertFails(setDoc(doc(as('ownerA'), 'companies/orgA/felProfiles/p1'), { nit: '123' }));
     await assertSucceeds(getDoc(doc(as('ownerA'), 'companies/orgA/felProfiles/p1')));

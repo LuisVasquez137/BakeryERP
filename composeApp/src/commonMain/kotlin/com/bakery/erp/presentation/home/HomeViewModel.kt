@@ -744,17 +744,12 @@ class HomeViewModel(
         val tz = TimeZone.currentSystemDefault()
         val now = Clock.System.now().toLocalDateTime(tz)
         val today = now.date
-        val n = period.days()
-        val shift = period.compareShiftDays()
         fun startOf(d: LocalDate) = d.atStartOfDayIn(tz).toEpochMilliseconds()
-        val from = today.minus(DatePeriod(days = n - 1))
-        val until = today.plus(DatePeriod(days = 1))
-        val prevFrom = from.minus(DatePeriod(days = shift))
-        val prevUntil = until.minus(DatePeriod(days = shift))
-        val prevLastDay = today.minus(DatePeriod(days = shift))
+        val range = period.range(today)
+        val prevLastDay = range.prevLastDay
 
-        val current = async { saleRepository.aggregateSalesInRange(companyId, filter, startOf(from), startOf(until)) }
-        val previous = async { saleRepository.aggregateSalesInRange(companyId, filter, startOf(prevFrom), startOf(prevUntil)) }
+        val current = async { saleRepository.aggregateSalesInRange(companyId, filter, startOf(range.from), startOf(range.until)) }
+        val previous = async { saleRepository.aggregateSalesInRange(companyId, filter, startOf(range.prevFrom), startOf(range.prevUntil)) }
         val lastDay = if (period == DashboardPeriod.TODAY) previous else async {
             saleRepository.aggregateSalesInRange(
                 companyId, filter, startOf(prevLastDay), startOf(prevLastDay.plus(DatePeriod(days = 1)))

@@ -1,0 +1,468 @@
+# Ganancia real y Tesorería: propuesta (1 nov 2026)
+
+Objetivo: desde noviembre saber **cuánto gana la empresa**, **qué sucursal gana o pierde**, el
+**costo real por producto** (con mano de obra y gastos) y **dónde está el dinero** (banco, caja
+general, cada gaveta).
+
+---
+
+## 1. Las gráficas de octubre no son un error, pero confunden
+
+En el inicio, "Mes" significa **los últimos 30 días**, no el mes del calendario
+(`HomeDashboard.kt:106`). Hoy 1 de noviembre te muestra del 3 de octubre al 1 de noviembre.
+
+**Propuesta:** cambiarlo a **mes en curso** (del 1 de noviembre a hoy) y compararlo contra los
+mismos días de octubre. Es un cambio chico.
+
+---
+
+## 2. Ya tienes más de lo que crees
+
+Ya están hechas (sin probar con datos reales):
+
+| Pantalla | Qué responde |
+|---|---|
+| **Resultado por sucursal** | Ventas − pan recibido − gastos − planilla − su parte del reparto = **aporte** de cada tienda. Las plantas salen aparte y los gastos generales en su propio renglón. Si las columnas no suman lo mismo que la empresa, la pantalla lo marca en rojo. Ya responde "¿Pacajá pierde?". |
+| **Costo por producto** | La materia prima de la receta. |
+| **Costo estándar** | Materia prima + gastos de planta y mano de obra por kg de masa. Es el **costo real por producto** con mano de obra incluida. |
+| **Costo de reparto** | Sueldo del piloto + gastos del camión, repartido entre tiendas por entregas. |
+| **Costos fijos → "Anotar los del mes"** | Convierte la lista de costos fijos en gastos del mes. |
+| **Centro de costo en gastos** | Generales / Reparto / Planta / Tienda / Local compartido. |
+| **Depósitos al banco** | Con boleta, desde el cierre de caja. |
+
+### Pero: estos reportes dan números falsos si los datos están incompletos
+
+- El costo estándar de **noviembre** se calcula con los gastos y la planilla de **octubre**, y
+  octubre **no tiene los gastos fijos**. El pan saldría más barato de lo que cuesta.
+- **Noviembre es el primer mes completo.** Su costo real se podrá usar desde **diciembre**.
+
+---
+
+## 3. Lo que de verdad falta: Tesorería
+
+Hoy el sistema sabe **cuánto ganas**, pero no **dónde está el dinero**. Elegir "Caja general /
+dueño" al pagar es solo una etiqueta y no lleva saldo.
+
+El módulo que falta, al estilo de Odoo, es **Tesorería**:
+
+### 3.1 Cuentas de dinero con saldo
+- Cada **cuenta de banco**.
+- La **Caja general** (el efectivo que guardas tú o la oficina).
+- Las **gavetas** de cada sucursal (ya existen).
+
+### 3.2 Cada movimiento sale de una cuenta y entra a otra
+
+```
+venta                 → gaveta de la sucursal
+cierre de caja        → depósito al banco (ya existe, pero hoy no suma al banco)
+pago de factura/gasto → elige de qué cuenta sale (banco, caja general, gaveta)
+planilla              → sale del banco
+traslado              → banco ↔ caja general
+```
+
+### 3.3 Tu sueldo y tus retiros, separados
+
+- **Sueldo del dueño**: un monto fijo al mes. **Es gasto** general, porque si no estuvieras
+  habría que pagarle a alguien para hacer tu trabajo. Si no se anota, el negocio se ve más
+  rentable de lo que es.
+- **Retiro de ganancias**: lo que sacas además del sueldo. **No es gasto**, es repartir lo ya
+  ganado. Se anota aparte y no afecta el resultado de ninguna sucursal.
+
+Así dejas de tocar el dinero de la empresa sin que se pierda el rastro.
+
+### 3.4 Saldo de apertura y conciliación
+- **Saldo de apertura al 1 de noviembre** de cada cuenta.
+- **Conciliación**: comparar el saldo del sistema contra el estado de cuenta del banco.
+
+### 3.5 Resultado: una pantalla que dice
+
+```
+Banco Industrial        Q  xx,xxx
+Banrural                Q  xx,xxx
+Caja general            Q   x,xxx
+Gavetas (5 sucursales)  Q   x,xxx
+─────────────────────────────────
+Dinero disponible       Q  xx,xxx
+Por pagar a proveedores Q  -x,xxx   (cuentas por pagar ya existen)
+Créditos por cobrar     Q   x,xxx
+```
+
+### 3.6 Advertencia: ganancia ≠ dinero en el banco
+
+Puedes ganar y tener poco dinero (compraste inventario, pagaste deudas, hay créditos sin
+cobrar), o al revés. Por eso conviene tener **dos reportes**:
+
+- **Estado de resultados**: ¿gané este mes?
+- **Flujo de dinero**: ¿dónde está el dinero y por dónde salió?
+
+---
+
+## 4. Orden recomendado
+
+### Mañana (operación, sin código): lo que más importa para que noviembre sirva
+1. Anotar los **saldos al 1 de noviembre**: cuánto hay en cada banco, en efectivo tuyo o de la
+   Caja general y el fondo de cada gaveta.
+2. Cargar la lista de **Costos fijos**: renta, luz, agua, internet, contador, tu sueldo, cuotas
+   de préstamos y vehículo, cada uno con su centro de costo.
+   - Regla: lo que entra por factura de proveedor **no** va en Costos fijos, o se cuenta dos veces.
+3. Revisar que cada **colaborador** tenga salario, prestaciones y "a quién se le carga" su
+   sueldo, incluido el piloto en Reparto.
+4. Desde mañana, **todo gasto se anota en el sistema**, aunque sea con la compra rápida.
+
+### Semana 1 (código)
+- Gráfica del **mes en curso**.
+- **Tesorería fase 1**: cuentas, saldos, transferencias, depósitos que suman al banco, pagos que
+  eligen cuenta, tu sueldo y tus retiros.
+
+### Semana 2
+- **Gastos fijos con fecha de pago**: aparecen como "por pagar" en el mes y se pagan desde una
+  cuenta.
+- **Planilla del mes pagada desde el sistema**. Hoy casi no se registra y se usa el salario base.
+
+### Semana 3
+- **Estado de resultados** de la empresa por mes.
+- Tablero del dueño **"¿cómo voy?"** con el **punto de equilibrio**: cuánto hay que vender al
+  día para cubrir los gastos fijos y si vas arriba o abajo.
+
+### Después
+- Conciliación bancaria.
+- Depreciación de activos fijos (horno, camión).
+- Presupuesto contra real.
+
+---
+
+## 5. Preguntas para diseñar Tesorería
+
+Contesta debajo de cada una.
+
+**1. ¿Cuántas cuentas de banco usa la empresa? ¿Alguna es personal tuya?**
+(nombre del banco y para qué se usa cada una)
+
+> Respuesta: Solo tengo una cuenta bancaria, del BAC y normalmente casi solo ingresa alli lo de las ventas del POS, es una cuenta personal no de la empresa pero solo tomo ese dinero para pagar facturas regularmente, la verdad la mayoria de dinero la tengo en caja general no en los bancos.
+
+**2. ¿Existe físicamente una "caja general"?** Es decir, efectivo que no está en ninguna gaveta
+y que guardas tú o la oficina. ¿Quién la maneja?
+
+> Respuesta: asi es, es donde mas guardo dinero
+
+**3. ¿Cuánto te vas a poner de sueldo, y desde qué cuenta te lo pagarías?**
+
+> Respuesta: si quiero ponerme sueldo pero lo quiero poder configurar en el sistema por si cambia, es de caja general
+
+**4. ¿Empiezo con el cambio de la gráfica al mes en curso?** (rápido, independiente de lo demás)
+
+> Respuesta: si empieza
+
+**5. ¿Estás de acuerdo con el orden de la sección 4, o quieres adelantar algo?**
+
+> Respuesta: si esta bien pero me parece mucho tiempo 3 semanas, lo quiero trabajar cuanto antes
+
+---
+
+## 6. Avance (1 nov 2026)
+
+- **Gráfica del mes: HECHA.** "Mes" ahora es del 1 a hoy, comparado contra los mismos días del
+  mes pasado (el 31 de marzo se compara contra febrero completo). Compila y tiene pruebas.
+  Hoy 1 de noviembre la línea no se dibuja porque el mes tiene un solo día; desde mañana sí.
+  Falta instalarla en el teléfono.
+
+---
+
+## 7. Diseño de Tesorería fase 1 (según tus respuestas)
+
+Lo que me dijiste cambia el diseño así:
+- Hay **dos lugares de dinero**: la **Caja general** (la mayor parte) y la **cuenta BAC** (entra
+  lo del POS, de ahí se pagan facturas).
+- La BAC es **personal**, pero el negocio la usa como suya.
+- Tu **sueldo sale de Caja general** y el monto se tiene que poder cambiar.
+- Quieres ir **rápido**: menos de 3 semanas.
+
+### 7.1 Cuentas
+
+| Cuenta | Qué es | Cómo sabe su saldo |
+|---|---|---|
+| **Caja general** | Efectivo que guardas tú | Saldo de apertura + entradas − salidas |
+| **BAC** | Tu cuenta (uso del negocio) | Saldo de apertura + entradas − salidas, y se compara con la app del banco |
+| **Gavetas** | Las cajas de cada sucursal | Ya existe (cuadre de turno) |
+
+### 7.2 De dónde salen los movimientos: casi todo AUTOMÁTICO
+
+La idea es que **nadie tenga que anotar dos veces**. Lo que ya se anota hoy mueve las cuentas solo:
+
+| Lo que ya pasa hoy | Mueve |
+|---|---|
+| Retiro al cerrar caja (no va al banco) | **+ Caja general** |
+| Depósito al banco con boleta | **+ BAC** |
+| Ventas con tarjeta y transferencia | **+ BAC** |
+| Gasto o compra pagada "Caja general / dueño" | **− Caja general** o **− BAC** (se pregunta cuál) |
+| Abono a factura de proveedor | **− Caja general** (efectivo) o **− BAC** (transferencia/cheque) |
+| Ingreso a una gaveta "desde caja general" | **− Caja general** |
+
+Y lo **nuevo** que se anota a mano en la pantalla de Tesorería:
+
+| Movimiento nuevo | Efecto | ¿Afecta la ganancia? |
+|---|---|---|
+| **Pagar mi sueldo** | − Caja general | **Sí**, gasto general |
+| **Retiro del dueño** (lo que sacas además del sueldo) | − Caja general o − BAC | **No**, es reparto de ganancia |
+| **Aporte del dueño** (pones dinero tuyo) | + Caja general o + BAC | No |
+| **Traslado** BAC ↔ Caja general (sacaste del cajero, depositaste) | − una, + otra | No |
+| **Comisión / cargo del banco** | − BAC | Sí, gasto general |
+| **Arqueo** (contaste y no cuadra) | Ajusta la diferencia | Sí, se ve como faltante/sobrante |
+
+### 7.3 Tu sueldo configurable
+
+- En **Costos fijos** ya se puede tener un renglón "Sueldo del dueño" (Generales). Lo cambias
+  ahí cuando quieras.
+- El botón **"Pagar mi sueldo"** toma ese monto, lo saca de Caja general y lo anota como gasto
+  general del mes (una vez por mes, sin duplicar).
+- Desde ahí, **todo lo demás que saques es "Retiro del dueño"**. Al final del mes ves:
+  "Ganancia Q X — Retiraste Q Y — Quedó en el negocio Q X − Y".
+
+### 7.4 La BAC personal: una sola regla
+
+Como la cuenta es tuya, a veces pagarás cosas personales con ella. **Regla:** todo lo que salga de
+la BAC y no sea del negocio se anota como **Retiro del dueño**. Si no, la BAC del sistema no cuadra
+con la del banco, y eso lo detecta la comparación semanal.
+
+(A futuro conviene abrir una cuenta a nombre del negocio, pero no es necesario para empezar.)
+
+### 7.5 El riesgo principal: la Caja general
+
+Es donde está la mayor parte del dinero y nadie la cuadra hoy. Recomiendo:
+- **Contarla una vez por semana** (por ejemplo, domingo) con el botón **Arqueo**: escribes lo que
+  hay, el sistema dice cuánto debería haber y la diferencia queda anotada.
+- Los primeros arqueos van a salir con diferencia porque hay cosas que hoy no se anotan. Eso es
+  útil: te dice qué te falta anotar.
+
+### 7.6 Lo que tienes que hacer mañana antes de abrir
+
+1. **Contar la Caja general** y anotar el monto: ese es su saldo de apertura.
+2. **Ver el saldo de la BAC** en la app del banco: ese es su saldo de apertura.
+3. Desde ese momento, cualquier dinero que entre o salga de esas dos, anotarlo (aunque sea en
+   papel hasta que la pantalla esté lista: luego se pasa).
+
+### 7.7 Tiempos (rápido)
+
+- **Tesorería fase 1** (cuentas, saldos de apertura, movimientos automáticos de la tabla 7.2,
+  sueldo, retiro, aporte, traslado, comisión, arqueo): es lo siguiente que hago.
+- **Gastos fijos "por pagar" + planilla pagada** y **Estado de resultados + punto de equilibrio**
+  van justo después, sin esperar semanas: depende de qué tan rápido pruebes cada parte.
+
+---
+
+## 8. Decisiones rápidas para arrancar Tesorería
+
+Contesta debajo de cada una (mi recomendación va primero).
+
+**A. Retiro al cerrar caja → Caja general.** ¿Suma **automático** a Caja general al cerrar, o
+prefieres que quede **"en camino"** hasta que tú confirmes que lo recibiste (como la boleta del
+banco)?
+Recomiendo **"en camino" hasta que lo confirmes**: es el momento en que el dinero pasa de la
+cajera (o del piloto) a ti, y es justo donde se pierde dinero sin que nadie lo vea.
+
+> Respuesta:Probemos en camino, vamos a ver como nos va
+
+**B. Ventas con tarjeta.** El banco te deposita la tarjeta **descontando la comisión** y unos
+días después. Recomiendo, para empezar, sumar a la BAC el **total vendido** el día de la venta, y
+la comisión anotarla con el movimiento "Comisión del banco" cuando revises el estado de cuenta.
+¿Te parece, o el BAC te deposita la tarjeta en otra cuenta?
+
+> Respuesta:si me parece asi, la verdad deposita ya descontando la comision pero no estoy seguro donde, se me olvido que tambien tenemos otra cuenta BI (que se reciben pagos ZIGI) y tambien otra cuenta del Banrural, alli se deposita a veces tambien, se me olvido eso, las transferencias a veces son  Zigi y otras veces depositan a BAC
+
+**C. ¿Quién más puede ver y mover la Caja general y la BAC?** Recomiendo **solo tú** (permiso
+nuevo, ni administradores lo tienen por defecto).
+
+> Respuesta: Solo yo y mi esposa que tambien esta como Owner
+
+**D. ¿Quién recoge el retiro de cada sucursal?** (tú, el piloto, la encargada lo lleva…) Lo
+necesito para la pregunta A.
+
+> Respuesta: Normalmente cuadro yo al final del dia y me llevo el dinero a caja general pero a veces pedimos que depositen y que el resto del dinero quede de caja inicial para el otro dia
+
+
+---
+
+## 9. Tesorería fase 1: HECHA (1 nov 2026, sin probar en dispositivo)
+
+Inicio → Administración → **Tesorería** (permiso `MANAGE_TREASURY`, sensible; el OWNER lo tiene
+siempre, así que tú y tu esposa entran sin configurar nada).
+
+### Qué hace
+- **Cuentas**: Caja general (efectivo) y cada banco (BAC, BI Zigi, Banrural…). Al crearla se
+  escribe lo que hay **en ese momento**; cuenta desde ese instante (`openingDate` = la hora exacta,
+  no el inicio del día: si la creas en la noche después de recoger los retiros, no se cuentan dos
+  veces).
+- **Saldo** = apertura + movimientos desde la apertura. No se guarda: se suma (`accountBalance`).
+- **En camino**: los retiros al cerrar caja (no los depósitos al banco) desde que abriste la caja
+  general. Botón **Recibí**: eliges dónde lo guardas y cuánto llegó; si llegó distinto, pide
+  motivo y queda la diferencia a la vista. Id fijo `retiro_{turno}`: no se cuenta dos veces.
+- **Mi sueldo**: monto mensual configurable (`treasurySettings/main`). **Pagar sueldo de
+  {mes}** saca el dinero de la cuenta elegida y crea el gasto del mes (Generales, Planilla) con id
+  fijo `sueldo_dueno_{YYYY-MM}`, así sale en el reporte financiero y en "Por sucursal".
+- **Anotar**: Retiro del dueño, Aporte del dueño, Comisión del banco, Otro ingreso, Otro egreso
+  (hoy / ayer / anteayer) y **Traslado entre cuentas** (dos renglones con el mismo `transferId`).
+- **Arqueo** (tocar una cuenta → Contar): escribes lo que hay; la diferencia queda como movimiento.
+- Borrar un movimiento: el traslado se borra completo, el sueldo borra también su gasto, el retiro
+  recibido vuelve a "en camino".
+
+### Datos
+`moneyAccounts/{id}`, `treasuryMovements/{id}` (planas, monto con signo), `treasurySettings/main`.
+Reglas: solo `MANAGE_TREASURY` lee o escribe esas tres (`isTreasury` en `firestore.rules`).
+**La regla todavía no está publicada**: mientras tanto cualquiera del personal podría leerlas por la
+regla general.
+
+### Lo que todavía NO entra solo (fase 1b, siguiente)
+Hasta que esté, **anótalo a mano con "Otro egreso / Otro ingreso"** o la cuenta no cuadra:
+- Compras y gastos pagados de "Caja general / dueño" → elegir de qué cuenta salió.
+- Abonos a facturas de proveedor → de qué cuenta.
+- Depósitos al banco con boleta → a qué banco entró.
+- Ventas con tarjeta y transferencia → a qué banco (transferencia: la cajera elige Zigi o BAC).
+- "Ingreso desde caja general" a una gaveta → sale de la caja general.
+- Retiros a medio turno (no al cierre).
+
+Cuando la fase 1b esté, esos movimientos se calcularán solos **desde el 1 de noviembre**, así que
+lo anotado a mano de esos tipos habrá que borrarlo para no contarlo dos veces (la pantalla lo dirá).
+
+### Mañana
+1. Antes de recoger nada: Tesorería → **Agregar caja general** con lo que contaste.
+2. **Agregar cuenta de banco** para BAC, BI (Zigi) y Banrural con el saldo de cada app.
+3. **Cambiar** en "Mi sueldo" y, cuando te lo pagues, **Pagar sueldo de noviembre**.
+4. Al cerrar el día, los retiros aparecen en **En camino** → **Recibí**.
+
+---
+
+## 10. Propuesta: más automático (1 nov 2026, después de la fase 1)
+
+Lo que pediste:
+1. Los cierres que haces **tú** entran solos a la Caja general, sin "Recibí".
+2. Si alguien lleva dinero al banco, que elija **a qué banco y a qué cuenta**.
+3. Un módulo **Cuentas bancarias** con el banco y el número de cada cuenta.
+4. Al pagar una factura en Compras, elegir de una lista: Caja general o una de las cuentas.
+   Si se paga desde la caja chica (gaveta), no se pregunta nada.
+5. La comisión de cada **POS del BAC**, por sucursal, **editable**: cada terminal puede cobrar
+   distinto.
+
+La idea de fondo: **la pregunta "¿de dónde salió el dinero?" se hace UNA vez, en el documento
+donde ya estás** (la factura, el depósito, el cobro), y la Tesorería se calcula sola. Nada se anota
+dos veces.
+
+### 10.1 Cierre de caja → Caja general, solo
+
+- Si quien cierra la caja eres **tú o tu esposa** (por usuario, o por PIN si tu ficha de
+  colaborador está ligada a tu usuario), el retiro del cierre **entra directo a la Caja general**.
+  No aparece en "En camino".
+- Si cierra **otra persona** y retira dinero, ese sí queda **"En camino"** hasta que lo recibas.
+  Así el control no se pierde cuando no estás tú.
+- Si al cerrar se elige **depositar al banco**, no va a la Caja general: va al banco (10.2).
+
+**Recomiendo esto en vez de "todo retiro entra solo"**: si una noche cierra la encargada, el
+dinero no queda dado por recibido sin que lo hayas tenido en la mano.
+
+### 10.2 Depósito al banco: elegir la cuenta
+
+Hoy la cajera escribe el nombre del banco a mano. Se cambia por una **lista de las cuentas** con
+banco y número (por ejemplo "BAC · 90123456 · Luis Fernando…"). Ventaja extra: la cajera ve el
+número de cuenta para llenar la boleta.
+- El dinero entra a esa cuenta **cuando se adjunta la boleta**, con el monto de la boleta.
+- Mientras no hay boleta, aparece en la Tesorería como "en camino al banco".
+
+### 10.3 Módulo nuevo: "Cuentas bancarias"
+
+Administración → **Cuentas bancarias** (lo maneja el dueño). Por cada cuenta:
+
+| Campo | Ejemplo |
+|---|---|
+| Banco | BAC, BI, Banrural |
+| Número de cuenta | 90123456 |
+| A nombre de | Luis Fernando… |
+| Tipo | Monetaria / Ahorro |
+| Para qué se usa | ☑ depósitos de las cajas ☑ transferencias de clientes ☑ pagos a proveedores |
+
+- Las cajeras **ven banco y número** (para depositar) pero **nunca el saldo**: el saldo solo se ve en
+  Tesorería.
+- Las cuentas que ya creaste en Tesorería (BAC, BI, Banrural) pasan a ser estas mismas; el saldo de
+  apertura se queda en Tesorería.
+
+### 10.4 Terminales POS (dentro de Cuentas bancarias)
+
+Por cada máquina POS:
+
+| Campo | Ejemplo |
+|---|---|
+| Nombre | POS BAC Pacajá |
+| Sucursal y caja donde está | Pacajá · Caja 1 |
+| Deposita en | BAC · 90123456 |
+| Comisión | 3.5 % (y si aplica, Q fijos por cobro) |
+| Desde | 1 nov 2026 |
+
+- **Editable**: si el BAC te cambia la comisión, pones la nueva **con su fecha**; lo cobrado antes
+  se queda con la comisión de antes (no se reescribe el pasado).
+- Con eso, **cada venta con tarjeta se reparte sola**:
+  - **Banco** recibe lo vendido **menos la comisión**.
+  - **La comisión es gasto de esa sucursal**: aparece en "Por sucursal". Hoy esa comisión no
+    aparece en ningún lado y hace que las tiendas que cobran mucho con tarjeta se vean mejor de lo
+    que están.
+  - El **recargo de tarjeta** que ya le cobras al cliente sigue siendo venta, y se ve al lado de la
+    comisión: así sabes si el recargo la cubre.
+- Ya no hay que anotar "Comisión del banco" a mano para el POS (solo para otros cargos del banco).
+
+### 10.5 Pagar en Compras: un solo selector
+
+En la factura (registrarla pagada, "Saldar" o "Abonar") y en la compra rápida hecha **desde
+Compras** (no desde la caja), se cambia "método de pago" por:
+
+```
+¿De dónde salió?   [Caja general]  [BAC 90123456]  [BI Zigi …]  [Banrural …]
+```
+
+- Caja general = efectivo. Cuenta de banco = transferencia o cheque (número de cheque opcional).
+- Desde la caja chica de una sucursal **no se pregunta**: sale de esa gaveta, como hoy.
+- Lo mismo en "Anotar gasto" desde la caja general (la luz, el contador).
+
+### 10.6 Transferencias de clientes
+
+Si hay **más de una cuenta** marcada "recibe transferencias" (BAC y BI Zigi), al cobrar con
+transferencia la cajera toca a cuál le pagaron. Con una sola, no pregunta nada.
+
+### 10.7 Orden (rápido)
+
+| Paso | Qué | Para qué |
+|---|---|---|
+| 1 | Cuentas bancarias + terminales POS con comisión | Base de todo lo demás |
+| 2 | Cierre tuyo → Caja general; depósito elige cuenta | Lo que pasa todos los días |
+| 3 | Compras y gastos eligen de dónde salió | Las salidas grandes |
+| 4 | Tarjeta (neto + comisión por sucursal) y transferencias por cuenta | Lo que entra al banco |
+
+Al terminar el paso 4, la Tesorería ya no necesita casi nada a mano: solo tu sueldo, tus retiros,
+traslados entre cuentas y el arqueo semanal.
+
+---
+
+## 11. Preguntas para arrancar
+
+**A. ¿Cómo cierras tú la caja?** ¿Entras con tu usuario, o con tu PIN en la tablet de la
+sucursal? (Si es con PIN, tu ficha de colaborador tiene que estar ligada a tu usuario; lo reviso
+yo.) ¿Tu esposa también cierra?
+
+> Respuesta:
+
+**B. ¿Estás de acuerdo con 10.1?** Tus cierres y los de tu esposa van directo a la Caja general;
+los de otra persona quedan "en camino".
+
+> Respuesta:
+
+**C. La comisión del POS BAC:** ¿es solo un porcentaje, o porcentaje + algo fijo por cobro? ¿Te
+retienen además IVA u otro impuesto en el depósito? ¿Pagas una renta mensual por cada máquina?
+(La renta iría como costo fijo de esa sucursal.) Si no lo sabes de memoria, un estado de cuenta del
+BAC de octubre lo dice.
+
+> Respuesta:
+
+**D. ¿Cuántas máquinas POS hay y en qué sucursales?**
+
+> Respuesta:
+
+**E. Pendiente de antes:** ¿publico la regla de seguridad de la Tesorería, hago el commit e
+instalamos?
+
+> Respuesta:

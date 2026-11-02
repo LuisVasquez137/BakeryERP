@@ -1,0 +1,728 @@
+package com.bakery.erp.presentation.treasury
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.bakery.erp.model.MoneyAccount
+import com.bakery.erp.model.MoneyAccountKind
+import com.bakery.erp.model.PendingPickup
+import com.bakery.erp.model.TreasuryMovement
+import com.bakery.erp.model.TreasuryMovementType
+import com.bakery.erp.model.User
+import com.bakery.erp.model.formatPeriodLabel
+import com.bakery.erp.ui.AdaptiveContainer
+import com.bakery.erp.ui.BrandTopAppBar
+import com.bakery.erp.ui.LoadingOverlay
+import com.bakery.erp.ui.theme.BrandChip
+import com.bakery.erp.ui.theme.BrandColors
+import com.bakery.erp.ui.theme.ChipTone
+import com.bakery.erp.util.fmtMoney
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.math.abs
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/** Qué diálogo está abierto. Uno a la vez. */
+private sealed interface TreasuryDialog {
+    data class Account(val existing: MoneyAccount?, val kind: String, val name: String) : TreasuryDialog
+    data class Simple(val type: String) : TreasuryDialog
+    data object Transfer : TreasuryDialog
+    data class Count(val accountId: String) : TreasuryDialog
+    data class Pickup(val pickup: PendingPickup) : TreasuryDialog
+    data object Salary : TreasuryDialog
+    data object PaySalary : TreasuryDialog
+    data class Movement(val movement: TreasuryMovement) : TreasuryDialog
+    data class AccountMenu(val account: AccountWithBalance) : TreasuryDialog
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TreasuryScreen(
+    user: User?,
+    onNavigateBack: () -> Unit,
+    viewModel: TreasuryViewModel
+) {
+    val state by viewModel.uiState.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    var dialog by remember { mutableStateOf<TreasuryDialog?>(null) }
+
+    LaunchedEffect(user?.orgId) { user?.orgId?.let { viewModel.start(it) } }
+    LaunchedEffect(state.message, state.error) {
+        val text = state.error ?: state.message ?: return@LaunchedEffect
+        if (state.error == null) dialog = null
+        snackbar.showSnackbar(text)
+        viewModel.clearMessages()
+    }
+
+    Scaffold(
+        topBar = {
+            BrandTopAppBar(
+                title = { Text("Tesorería") },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
+                },
+                actions = {
+                    IconButton(onClick = { dialog = TreasuryDialog.Account(null, MoneyAccountKind.BANK, "") }) {
+                        Icon(Icons.Default.Add, "Agregar cuenta")
+                    }
+                }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = BrandColors.Ivory
+    ) { padding ->
+        AdaptiveContainer(Modifier.padding(padding)) {
+            if (state.isLoading) {
+                CircularProgressIndicator(Modifier.align(Alignment.Center))
+                return@AdaptiveContainer
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (state.accounts.isEmpty()) {
+                    item { EmptyStart(onAdd = { kind, name -> dialog = TreasuryDialog.Account(null, kind, name) }) }
+                    return@LazyColumn
+                }
+                item { TotalsCard(state) }
+                items(state.activeAccounts, key = { it.account.id }) { a ->
+                    AccountCard(a, onClick = { dialog = TreasuryDialog.AccountMenu(a) })
+                }
+                if (state.pendingPickups.isNotEmpty()) {
+                    item { SectionTitle("En camino · Q${state.pendingTotal.fmtMoney()}") }
+                    items(state.pendingPickups, key = { it.sessionId }) { p ->
+                        PickupCard(p, onReceive = { dialog = TreasuryDialog.Pickup(p) })
+                    }
+                }
+                item {
+                    SalaryCard(
+                        state = state,
+                        onEdit = { dialog = TreasuryDialog.Salary },
+                        onPay = { dialog = TreasuryDialog.PaySalary }
+                    )
+                }
+                item {
+                    SectionTitle("Anotar")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            TreasuryMovementType.OWNER_DRAW,
+                            TreasuryMovementType.OWNER_CONTRIBUTION,
+                            TreasuryMovementType.BANK_FEE,
+                            TreasuryMovementType.OTHER_IN,
+                            TreasuryMovementType.OTHER_OUT
+                        ).forEach { type ->
+                            OutlinedButton(onClick = { dialog = TreasuryDialog.Simple(type) }) {
+                                Text(TreasuryMovementType.label(type))
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { dialog = TreasuryDialog.Transfer },
+                            enabled = state.activeAccounts.size >= 2
+                        ) { Text("Traslado entre cuentas") }
+                    }
+                }
+                item { SectionTitle("Movimientos") }
+                if (state.movements.isEmpty()) {
+                    item { Text("Todavía no hay movimientos.", color = BrandColors.MutedSlate) }
+                }
+                items(state.movements.take(100), key = { it.id }) { m ->
+                    MovementRow(m, state.accountName(m.accountId), onClick = { dialog = TreasuryDialog.Movement(m) })
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+        LoadingOverlay(visible = state.isSaving, message = "Guardando…")
+    }
+
+    val u = user ?: return
+    when (val d = dialog) {
+        null -> Unit
+        is TreasuryDialog.Account -> AccountDialog(d, onDismiss = { dialog = null }, onSave = viewModel::saveAccount)
+        is TreasuryDialog.AccountMenu -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text(d.account.account.name) },
+            text = { Text("Saldo en el sistema: Q${d.account.balance.fmtMoney()}") },
+            confirmButton = {
+                TextButton(onClick = { dialog = TreasuryDialog.Count(d.account.account.id) }) { Text("Contar (arqueo)") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val a = d.account.account
+                    dialog = TreasuryDialog.Account(a, a.kind, a.name)
+                }) { Text("Editar") }
+            }
+        )
+        is TreasuryDialog.Simple -> AmountDialog(
+            title = TreasuryMovementType.label(d.type),
+            hint = simpleHint(d.type),
+            accounts = state.activeAccounts,
+            defaultAccountId = defaultAccountFor(d.type, state),
+            onDismiss = { dialog = null },
+            onSave = { accountId, amount, date, note -> viewModel.addSimpleMovement(u, d.type, accountId, amount, date, note) }
+        )
+        TreasuryDialog.Transfer -> TransferDialog(state.activeAccounts, onDismiss = { dialog = null }) { from, to, amount, date, note ->
+            viewModel.transfer(u, from, to, amount, date, note)
+        }
+        is TreasuryDialog.Count -> {
+            val a = state.accounts.first { it.account.id == d.accountId }
+            CountDialog(a, onDismiss = { dialog = null }) { counted, note ->
+                viewModel.recordCount(u, a.account.id, counted, Clock.System.now().toEpochMilliseconds(), note)
+            }
+        }
+        is TreasuryDialog.Pickup -> PickupDialog(d.pickup, state.activeAccounts, onDismiss = { dialog = null }) { accountId, amount, note ->
+            viewModel.receivePickup(u, d.pickup, accountId, amount, note)
+        }
+        TreasuryDialog.Salary -> SalaryDialog(state.settings.ownerSalary, onDismiss = { dialog = null }, onSave = viewModel::saveOwnerSalary)
+        TreasuryDialog.PaySalary -> AmountDialog(
+            title = "Pagar sueldo de ${formatPeriodLabel(TreasuryViewModel.currentPeriod()).lowercase()}",
+            hint = "Sale de la cuenta y cuenta como gasto general del mes.",
+            accounts = state.activeAccounts,
+            defaultAccountId = state.activeAccounts.firstOrNull { it.account.kind == MoneyAccountKind.CASH }?.account?.id,
+            initialAmount = state.settings.ownerSalary,
+            showDate = false,
+            onDismiss = { dialog = null },
+            onSave = { accountId, amount, _, _ -> viewModel.payOwnerSalary(u, accountId, amount) }
+        )
+        is TreasuryDialog.Movement -> MovementDialog(d.movement, state, onDismiss = { dialog = null }) {
+            viewModel.deleteMovement(d.movement)
+        }
+    }
+}
+
+private fun simpleHint(type: String) = when (type) {
+    TreasuryMovementType.OWNER_DRAW -> "Lo que sacas además de tu sueldo. No baja la ganancia: es repartirla."
+    TreasuryMovementType.OWNER_CONTRIBUTION -> "Dinero tuyo que pones en el negocio. No es venta."
+    TreasuryMovementType.BANK_FEE -> "Lo que el banco descontó (comisión de tarjeta, cargos). Es gasto."
+    TreasuryMovementType.OTHER_IN -> "Dinero que entró y no es venta ni aporte."
+    else -> "Dinero que salió y no está anotado como gasto ni compra."
+}
+
+private fun defaultAccountFor(type: String, state: TreasuryUiState): String? {
+    val kind = if (type == TreasuryMovementType.BANK_FEE) MoneyAccountKind.BANK else MoneyAccountKind.CASH
+    return (state.activeAccounts.firstOrNull { it.account.kind == kind } ?: state.activeAccounts.firstOrNull())?.account?.id
+}
+
+// ── Piezas ──────────────────────────────────────────────────────────────────
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = BrandColors.Primary,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun EmptyStart(onAdd: (kind: String, name: String) -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Empieza anotando cuánto hay hoy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Cuenta la caja general y revisa el saldo de cada banco. Esos montos son el punto de " +
+                    "partida: desde ahí el sistema suma y resta solo.",
+                color = BrandColors.MutedSlate
+            )
+            Button(onClick = { onAdd(MoneyAccountKind.CASH, "Caja general") }, modifier = Modifier.fillMaxWidth()) {
+                Text("Agregar caja general")
+            }
+            OutlinedButton(onClick = { onAdd(MoneyAccountKind.BANK, "") }, modifier = Modifier.fillMaxWidth()) {
+                Text("Agregar cuenta de banco")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TotalsCard(state: TreasuryUiState) {
+    Card(colors = CardDefaults.cardColors(containerColor = BrandColors.Primary)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Dinero del negocio", color = Color.White.copy(alpha = 0.85f))
+            Text("Q${state.total.fmtMoney()}", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Efectivo Q${state.cashTotal.fmtMoney()} · Bancos Q${state.bankTotal.fmtMoney()}",
+                color = Color.White.copy(alpha = 0.9f)
+            )
+            if (state.pendingTotal > 0) {
+                Text("En camino Q${state.pendingTotal.fmtMoney()} (todavía no suma)", color = Color.White.copy(alpha = 0.9f))
+            }
+            Text("Sin contar lo que hay en las gavetas.", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun AccountCard(a: AccountWithBalance, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Color.White)
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (a.account.kind == MoneyAccountKind.BANK) Icons.Default.AccountBalance else Icons.Default.Payments,
+                null, tint = BrandColors.Primary, modifier = Modifier.size(28.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(a.account.name, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                Text("Desde ${dateLabel(a.account.openingDate)} · apertura Q${a.account.openingBalance.fmtMoney()}",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                "Q${a.balance.fmtMoney()}",
+                fontWeight = FontWeight.Bold,
+                color = if (a.balance < 0) BrandColors.Danger else BrandColors.TextSlate
+            )
+        }
+    }
+}
+
+@Composable
+private fun PickupCard(p: PendingPickup, onReceive: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.label, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                Text("Cerró ${dateTimeLabel(p.closedAt)}${if (p.closedByName.isNotBlank()) " · ${p.closedByName}" else ""}",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+                Text("Q${p.amount.fmtMoney()}", fontWeight = FontWeight.Bold, color = BrandColors.Primary)
+            }
+            Button(onClick = onReceive) { Text("Recibí") }
+        }
+    }
+}
+
+@Composable
+private fun SalaryCard(state: TreasuryUiState, onEdit: () -> Unit, onPay: () -> Unit) {
+    val month = formatPeriodLabel(TreasuryViewModel.currentPeriod()).substringBefore(' ').lowercase()
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Mi sueldo", fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                    Text(
+                        if (state.settings.ownerSalary > 0) "Q${state.settings.ownerSalary.fmtMoney()} al mes" else "Sin definir",
+                        color = BrandColors.MutedSlate
+                    )
+                }
+                TextButton(onClick = onEdit) { Text("Cambiar") }
+            }
+            val paid = state.salaryPaidThisMonth
+            if (paid != null) {
+                BrandChip("Pagado el ${dateLabel(paid.date)} · Q${abs(paid.amount).fmtMoney()}", ChipTone.SUCCESS)
+            } else {
+                Button(onClick = onPay, enabled = state.activeAccounts.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                    Text("Pagar sueldo de $month")
+                }
+            }
+            Text(
+                "Lo que saques además de tu sueldo anótalo como \"Retiro del dueño\".",
+                color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun MovementRow(m: TreasuryMovement, accountName: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(TreasuryMovementType.label(m.type), fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                val detail = listOf(m.sourceLabel, m.description).filter { it.isNotBlank() }.joinToString(" · ")
+                Text(
+                    listOf(accountName, dateLabel(m.date), detail).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                "${if (m.amount >= 0) "+" else "−"}Q${abs(m.amount).fmtMoney()}",
+                fontWeight = FontWeight.Bold,
+                color = if (m.amount >= 0) BrandColors.Success else BrandColors.TextSlate
+            )
+        }
+        HorizontalDivider(Modifier.padding(top = 6.dp), color = BrandColors.ChartTrack)
+    }
+}
+
+// ── Diálogos ────────────────────────────────────────────────────────────────
+
+private fun parseAmount(text: String): Double? = text.replace(",", "").trim().toDoubleOrNull()
+
+@Composable
+private fun AmountField(value: String, onChange: (String) -> Unit, label: String = "Monto (Q)") {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { v -> onChange(v.filter { it.isDigit() || it == '.' || it == ',' }) },
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccountPicker(accounts: List<AccountWithBalance>, selected: String?, onSelect: (String) -> Unit, label: String = "Cuenta") {
+    Text(label, style = MaterialTheme.typography.labelMedium, color = BrandColors.MutedSlate)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        accounts.forEach { a ->
+            FilterChip(selected = a.account.id == selected, onClick = { onSelect(a.account.id) }, label = { Text(a.account.name) })
+        }
+    }
+}
+
+/** Hoy o ayer: lo de días anteriores casi siempre es "se me olvidó anotarlo anoche". */
+@Composable
+private fun DayPicker(daysAgo: Int, onChange: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(0 to "Hoy", 1 to "Ayer", 2 to "Anteayer").forEach { (d, label) ->
+            FilterChip(selected = daysAgo == d, onClick = { onChange(d) }, label = { Text(label) })
+        }
+    }
+}
+
+private fun dateForDaysAgo(daysAgo: Int): Long {
+    val now = Clock.System.now().toEpochMilliseconds()
+    return now - daysAgo * 86_400_000L
+}
+
+@Composable
+private fun AccountDialog(d: TreasuryDialog.Account, onDismiss: () -> Unit, onSave: (MoneyAccount) -> Unit) {
+    val existing = d.existing
+    var name by rememberSaveable { mutableStateOf(d.name) }
+    var kind by rememberSaveable { mutableStateOf(d.kind) }
+    var opening by rememberSaveable { mutableStateOf(existing?.openingBalance?.takeIf { it != 0.0 }?.fmtMoney()?.replace(",", "") ?: "") }
+    var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
+    val amount = parseAmount(opening)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Nueva cuenta" else "Editar cuenta") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = kind == MoneyAccountKind.CASH, onClick = { kind = MoneyAccountKind.CASH }, label = { Text("Efectivo") })
+                    FilterChip(selected = kind == MoneyAccountKind.BANK, onClick = { kind = MoneyAccountKind.BANK }, label = { Text("Banco") })
+                }
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true,
+                    label = { Text(if (kind == MoneyAccountKind.BANK) "Nombre (BAC, BI Zigi, Banrural…)" else "Nombre") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AmountField(opening, { opening = it }, label = if (kind == MoneyAccountKind.BANK) "Saldo hoy en el banco (Q)" else "Lo que contaste hoy (Q)")
+                Text(
+                    if (existing == null) "Cuenta desde este momento: lo de antes queda dentro de este saldo. Lo que recibas después (retiros de caja, pagos) se anota aparte."
+                    else "Cuenta desde ${dateLabel(existing.openingDate)}. Cambiar el saldo de apertura mueve el saldo de hoy en lo mismo.",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                )
+                if (existing != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(selected = !active, onClick = { active = !active }, label = { Text("Ya no se usa (archivar)") })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && amount != null,
+                onClick = {
+                    onSave(
+                        (existing ?: MoneyAccount(openingDate = Clock.System.now().toEpochMilliseconds())).copy(
+                            name = name.trim(), kind = kind, openingBalance = amount ?: 0.0, active = active
+                        )
+                    )
+                }
+            ) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun AmountDialog(
+    title: String,
+    hint: String,
+    accounts: List<AccountWithBalance>,
+    defaultAccountId: String?,
+    initialAmount: Double = 0.0,
+    showDate: Boolean = true,
+    onDismiss: () -> Unit,
+    onSave: (accountId: String, amount: Double, date: Long, note: String) -> Unit
+) {
+    var accountId by rememberSaveable { mutableStateOf(defaultAccountId) }
+    var amountText by rememberSaveable { mutableStateOf(initialAmount.takeIf { it > 0 }?.fmtMoney()?.replace(",", "") ?: "") }
+    var note by rememberSaveable { mutableStateOf("") }
+    var daysAgo by rememberSaveable { mutableStateOf(0) }
+    val amount = parseAmount(amountText)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(hint, color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+                AccountPicker(accounts, accountId, { accountId = it })
+                AmountField(amountText, { amountText = it })
+                if (showDate) DayPicker(daysAgo) { daysAgo = it }
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Nota (opcional)") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = accountId != null && amount != null && amount > 0,
+                onClick = { onSave(accountId!!, amount!!, dateForDaysAgo(daysAgo), note) }
+            ) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun TransferDialog(
+    accounts: List<AccountWithBalance>,
+    onDismiss: () -> Unit,
+    onSave: (from: String, to: String, amount: Double, date: Long, note: String) -> Unit
+) {
+    var from by rememberSaveable { mutableStateOf<String?>(null) }
+    var to by rememberSaveable { mutableStateOf<String?>(null) }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    var daysAgo by rememberSaveable { mutableStateOf(0) }
+    val amount = parseAmount(amountText)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Traslado entre cuentas") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Sacaste del cajero, depositaste efectivo o pasaste de un banco a otro. No es gasto.",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+                AccountPicker(accounts, from, { from = it }, label = "Sale de")
+                AccountPicker(accounts.filter { it.account.id != from }, to, { to = it }, label = "Entra a")
+                AmountField(amountText, { amountText = it })
+                DayPicker(daysAgo) { daysAgo = it }
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Nota (opcional)") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = from != null && to != null && from != to && amount != null && amount > 0,
+                onClick = { onSave(from!!, to!!, amount!!, dateForDaysAgo(daysAgo), note) }
+            ) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun CountDialog(a: AccountWithBalance, onDismiss: () -> Unit, onSave: (counted: Double, note: String) -> Unit) {
+    var countedText by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    val counted = parseAmount(countedText)
+    val diff = counted?.let { it - a.balance }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Arqueo · ${a.account.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("El sistema dice Q${a.balance.fmtMoney()}. Escribe lo que hay de verdad.",
+                    color = BrandColors.MutedSlate)
+                AmountField(countedText, { countedText = it }, label = if (a.account.kind == MoneyAccountKind.BANK) "Saldo en la app del banco (Q)" else "Lo que contaste (Q)")
+                if (diff != null) {
+                    when {
+                        abs(diff) < 0.01 -> BrandChip("Cuadra", ChipTone.SUCCESS)
+                        diff > 0 -> BrandChip("Sobran Q${diff.fmtMoney()}", ChipTone.ATTENTION)
+                        else -> BrandChip("Faltan Q${(-diff).fmtMoney()}", ChipTone.DANGER)
+                    }
+                    if (abs(diff) >= 0.01) {
+                        Text("Casi siempre es algo que no se anotó (una compra, un retiro). Si lo encuentras, anótalo y vuelve a contar.",
+                            color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Nota (opcional)") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(enabled = counted != null, onClick = { onSave(counted!!, note) }) { Text("Guardar arqueo") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun PickupDialog(
+    p: PendingPickup,
+    accounts: List<AccountWithBalance>,
+    onDismiss: () -> Unit,
+    onSave: (accountId: String, amount: Double, note: String) -> Unit
+) {
+    var accountId by rememberSaveable {
+        mutableStateOf(accounts.firstOrNull { it.account.kind == MoneyAccountKind.CASH }?.account?.id ?: accounts.firstOrNull()?.account?.id)
+    }
+    var amountText by rememberSaveable { mutableStateOf(p.amount.fmtMoney().replace(",", "")) }
+    var note by rememberSaveable { mutableStateOf("") }
+    val amount = parseAmount(amountText)
+    val diff = amount?.let { it - p.amount }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Recibir retiro") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${p.label}: la caja dijo que salieron Q${p.amount.fmtMoney()}.", color = BrandColors.MutedSlate)
+                AccountPicker(accounts, accountId, { accountId = it }, label = "Lo guardas en")
+                AmountField(amountText, { amountText = it }, label = "Lo que recibiste (Q)")
+                if (diff != null && abs(diff) >= 0.01) {
+                    BrandChip(
+                        if (diff < 0) "Llegaron Q${(-diff).fmtMoney()} menos" else "Llegaron Q${diff.fmtMoney()} de más",
+                        if (diff < 0) ChipTone.DANGER else ChipTone.ATTENTION
+                    )
+                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("¿Qué pasó?") }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = accountId != null && amount != null && amount >= 0 &&
+                    (diff == null || abs(diff) < 0.01 || note.isNotBlank()),
+                onClick = { onSave(accountId!!, amount!!, note) }
+            ) { Text("Recibí") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun SalaryDialog(current: Double, onDismiss: () -> Unit, onSave: (Double) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(current.takeIf { it > 0 }?.fmtMoney()?.replace(",", "") ?: "") }
+    val amount = parseAmount(text)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mi sueldo mensual") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Es lo que te pagarías si fueras un empleado más. Si lo cambias, aplica desde el próximo pago.",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+                AmountField(text, { text = it })
+                Text("No lo pongas también en Costos fijos: se contaría dos veces.",
+                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { Button(enabled = amount != null, onClick = { onSave(amount!!) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun MovementDialog(m: TreasuryMovement, state: TreasuryUiState, onDismiss: () -> Unit, onDelete: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(TreasuryMovementType.label(m.type)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${if (m.amount >= 0) "Entró" else "Salió"} Q${abs(m.amount).fmtMoney()} · ${state.accountName(m.accountId)}")
+                Text(dateTimeLabel(m.date), color = BrandColors.MutedSlate)
+                if (m.counterpartAccountId.isNotEmpty()) {
+                    Text("${if (m.amount < 0) "Hacia" else "Desde"} ${state.accountName(m.counterpartAccountId)}", color = BrandColors.MutedSlate)
+                }
+                if (m.type == TreasuryMovementType.COUNT_ADJUSTMENT) {
+                    Text("Sistema Q${m.expectedAmount.fmtMoney()} · contado Q${m.countedAmount.fmtMoney()}", color = BrandColors.MutedSlate)
+                }
+                if (m.type == TreasuryMovementType.DRAWER_PICKUP && abs(m.amount - m.expectedAmount) >= 0.01) {
+                    Text("La caja dijo Q${m.expectedAmount.fmtMoney()}", color = BrandColors.Danger)
+                }
+                if (m.sourceLabel.isNotBlank()) Text(m.sourceLabel, color = BrandColors.MutedSlate)
+                if (m.description.isNotBlank()) Text(m.description)
+                if (m.createdByUserName.isNotBlank()) Text("Anotó ${m.createdByUserName}", color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
+                if (confirming) {
+                    Text(
+                        when (m.type) {
+                            TreasuryMovementType.TRANSFER -> "Se borran los dos lados del traslado."
+                            TreasuryMovementType.OWNER_SALARY -> "Se borra también el gasto del sueldo del mes."
+                            TreasuryMovementType.DRAWER_PICKUP -> "El retiro vuelve a quedar \"en camino\"."
+                            else -> "El saldo de la cuenta se recalcula."
+                        },
+                        color = BrandColors.Danger
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (confirming) Button(onClick = onDelete) { Text("Sí, borrar") }
+            else TextButton(onClick = onDismiss) { Text("Cerrar") }
+        },
+        dismissButton = {
+            if (confirming) TextButton(onClick = { confirming = false }) { Text("No") }
+            else TextButton(onClick = { confirming = true }) { Text("Borrar", color = BrandColors.Danger) }
+        }
+    )
+}
+
+// ── Fechas ──────────────────────────────────────────────────────────────────
+
+private val MONTHS = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+private fun dateLabel(millis: Long): String {
+    if (millis <= 0) return "—"
+    val d = Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.currentSystemDefault())
+    return "${d.dayOfMonth} ${MONTHS[d.monthNumber - 1]}"
+}
+
+private fun dateTimeLabel(millis: Long): String {
+    if (millis <= 0) return "—"
+    val d = Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.currentSystemDefault())
+    return "${d.dayOfMonth} ${MONTHS[d.monthNumber - 1]} ${d.hour}:${d.minute.toString().padStart(2, '0')}"
+}

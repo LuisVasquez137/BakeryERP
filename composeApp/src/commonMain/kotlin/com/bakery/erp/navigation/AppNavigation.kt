@@ -235,6 +235,7 @@ sealed class Screen(val route: String) {
             if (branchId != null) "branches/form?branchId=$branchId" else "branches/form"
     }
     object FixedBudgetList : Screen("fixedBudget")
+    object Treasury : Screen("treasury")
     object FixedBudgetForm : Screen("fixedBudget/form?itemId={itemId}") {
         fun route(itemId: String? = null) =
             if (itemId != null) "fixedBudget/form?itemId=$itemId" else "fixedBudget/form"
@@ -607,6 +608,7 @@ fun AppNavigation(
     val standardCostViewModel = vms.standardCost
     val deliveryCostViewModel = vms.deliveryCost
     val branchResultViewModel = vms.branchResult
+    val treasuryViewModel = vms.treasury
     val customerOrderViewModel = vms.customerOrder
     val externalCustomerViewModel = vms.externalCustomer
     val organizationSettingsViewModel = vms.organizationSettings
@@ -851,6 +853,7 @@ fun AppNavigation(
                 onNavigateToBranches = { navController.navigate(Screen.BranchList.route) },
                 onNavigateToExpenses = { navController.navigate(Screen.ExpenseList.route) },
                 onNavigateToFixedBudget = { navController.navigate(Screen.FixedBudgetList.route) },
+                onNavigateToTreasury = { navController.navigate(Screen.Treasury.route) },
                 onNavigateToQuickPurchase = { navController.navigate(Screen.CashExpenseForm.route()) },
                 onNavigateToPlantIssues = { navController.navigate(Screen.PlantIssueReport.route) },
                 onNavigateToUsers = { navController.navigate(Screen.UserList.route) },
@@ -2594,6 +2597,16 @@ fun AppNavigation(
                     user = state.user,
                     onNavigateBack = { navController.popBackStack() },
                     viewModel = deliveryCostViewModel
+                )
+            }
+        }
+        composable(Screen.Treasury.route) {
+            RequirePermission(state.user, Permission.MANAGE_TREASURY,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.treasury.TreasuryScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
+                    viewModel = treasuryViewModel
                 )
             }
         }

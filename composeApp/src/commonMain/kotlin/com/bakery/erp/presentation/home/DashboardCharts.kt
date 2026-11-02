@@ -359,13 +359,13 @@ private fun PlaceholderCard(modifier: Modifier) {
 private fun periodTitle(p: DashboardPeriod) = when (p) {
     DashboardPeriod.TODAY -> "Ventas de hoy"
     DashboardPeriod.WEEK -> "Ventas · últimos 7 días"
-    DashboardPeriod.MONTH -> "Ventas · últimos 30 días"
+    DashboardPeriod.MONTH -> "Ventas · este mes"
 }
 
 private fun periodCompare(p: DashboardPeriod) = when (p) {
     DashboardPeriod.TODAY -> "vs. el mismo día de la semana pasada"
     DashboardPeriod.WEEK -> "vs. semana pasada"
-    DashboardPeriod.MONTH -> "vs. 30 días anteriores"
+    DashboardPeriod.MONTH -> "vs. los mismos días del mes pasado"
 }
 
 private fun deltaText(delta: Double): String =

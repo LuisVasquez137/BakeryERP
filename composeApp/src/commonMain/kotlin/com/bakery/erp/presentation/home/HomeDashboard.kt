@@ -99,18 +99,35 @@ data class NextCustomerOrder(val time: String, val title: String, val customer: 
 
 // ── Cálculos (puros) ─────────────────────────────────────────────────────────
 
-/** Días del período: hoy cuenta como uno. */
-fun DashboardPeriod.days(): Int = when (this) {
-    DashboardPeriod.TODAY -> 1
-    DashboardPeriod.WEEK -> 7
-    DashboardPeriod.MONTH -> 30
+/**
+ * Días que cubre un período del tablero y los del período con el que se compara.
+ * [days] y [prevDays] cuentan hoy (y su equivalente anterior) como uno.
+ */
+data class PeriodRange(val from: LocalDate, val days: Int, val prevFrom: LocalDate, val prevDays: Int) {
+    val until: LocalDate get() = from.plus(DatePeriod(days = days))
+    val prevUntil: LocalDate get() = prevFrom.plus(DatePeriod(days = prevDays))
+    /** El día del período anterior que corresponde a "hoy": se recorta a la hora actual. */
+    val prevLastDay: LocalDate get() = prevFrom.plus(DatePeriod(days = prevDays - 1))
 }
 
 /**
- * Cuántos días atrás está el período con el que se compara. Hoy se compara contra el
- * mismo día de la semana pasada (un sábado contra un viernes no dice nada).
+ * Hoy se compara contra el mismo día de la semana pasada (un sábado contra un viernes no
+ * dice nada). El mes es el del calendario: del 1 a hoy, contra los mismos días del mes
+ * anterior (el 31 de marzo se compara contra febrero completo).
  */
-fun DashboardPeriod.compareShiftDays(): Int = if (this == DashboardPeriod.TODAY) 7 else days()
+fun DashboardPeriod.range(today: LocalDate): PeriodRange = when (this) {
+    DashboardPeriod.TODAY -> PeriodRange(today, 1, today.minus(DatePeriod(days = 7)), 1)
+    DashboardPeriod.WEEK -> {
+        val from = today.minus(DatePeriod(days = 6))
+        PeriodRange(from, 7, from.minus(DatePeriod(days = 7)), 7)
+    }
+    DashboardPeriod.MONTH -> {
+        val from = LocalDate(today.year, today.month, 1)
+        val prevFrom = from.minus(DatePeriod(months = 1))
+        val prevMonthLength = from.minus(DatePeriod(days = 1)).dayOfMonth
+        PeriodRange(from, today.dayOfMonth, prevFrom, minOf(today.dayOfMonth, prevMonthLength))
+    }
+}
 
 /**
  * Lo vendido en un día hasta la hora [hour] y [minute]: las horas completas más la parte
@@ -220,9 +237,7 @@ fun buildOwnerPeriod(
     previous: SalesSummary,
     previousLastDay: SalesSummary
 ): OwnerPeriodData {
-    val n = period.days()
-    val shift = period.compareShiftDays()
-    val from = today.minus(DatePeriod(days = n - 1))
+    val range = period.range(today)
 
     // El último día del período anterior va recortado a esta misma hora.
     val previousComparable = previous.totalRevenue - previousLastDay.totalRevenue +
@@ -233,8 +248,8 @@ fun buildOwnerPeriod(
         hours.filter { it <= hour }.map { ChartPoint(shortHour(it), current.hourHistogram[it] ?: 0.0) } to
             hours.map { ChartPoint(shortHour(it), previous.hourHistogram[it] ?: 0.0) }
     } else {
-        dailyPoints(current, from, n, today) to
-            dailyPoints(previous, from.minus(DatePeriod(days = shift)), n, today.minus(DatePeriod(days = shift)))
+        dailyPoints(current, range.from, range.days, today) to
+            dailyPoints(previous, range.prevFrom, range.prevDays, range.prevLastDay)
     }
 
     // El cambio por sucursal usa el mismo recorte que el total, repartido en proporción:

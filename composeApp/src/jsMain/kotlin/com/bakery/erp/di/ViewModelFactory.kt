@@ -265,6 +265,9 @@ actual fun createAppViewModels(): AppViewModels {
             com.bakery.erp.data.FirebaseStandardCostRepository(firestore),
             com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo)
         ),
+        treasury = com.bakery.erp.presentation.treasury.TreasuryViewModel(
+            com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo), cashSessionRepo, branchRepo
+        ),
         customerOrder = CustomerOrderViewModel(
             customerOrderRepo, externalCustomerRepo, productionRepo,
             productRepoJs, branchRepo, priceListRepo

@@ -211,7 +211,17 @@ service cloud.firestore {
         && (!(collection in ['standardCosts', 'standardCostPeriods']) || hasPermission('MANAGE_PRICE_LISTS'))
         && (collection != 'fixedBudget' || hasPermission('MANAGE_FIXED_BUDGET'))
         && (collection != 'externalCustomers' || externalCustomerWriteOk())
-        && (collection != 'jobPositions' || hasPermission('MANAGE_EMPLOYEES'));
+        && (collection != 'jobPositions' || hasPermission('MANAGE_EMPLOYEES'))
+        && (!isTreasury(collection) || hasPermission('MANAGE_TREASURY'))
+        // Cuentas bancarias (banco y número, sin saldo) y terminales POS: todos las leen —la
+        // cajera necesita el número para depositar—, solo quien maneja la tesorería las cambia.
+        && (!(collection in ['bankAccounts', 'posTerminals']) || hasPermission('MANAGE_TREASURY'));
+    }
+
+    // Tesorería: cuánto dinero tiene el negocio en la caja general y en cada banco. Ni
+    // leerla puede quien no tenga el permiso (el dueño lo tiene siempre).
+    function isTreasury(collection) {
+      return collection in ['moneyAccounts', 'treasuryMovements', 'treasurySettings'];
     }
 
     // Clientes externos. La lista de precios de un revendedor ES el precio al que se le vende:
@@ -265,7 +275,8 @@ service cloud.firestore {
 
     match /companies/{companyId}/{collection}/{docId} {
       // Colaboradores: lectura con su propia regla (solo personal, no revendedores).
-      allow read: if isApprovedMemberOf(companyId) && collection != 'employees';
+      allow read: if isApprovedMemberOf(companyId) && collection != 'employees'
+                  && (!isTreasury(collection) || hasPermission('MANAGE_TREASURY'));
       allow create: if canWriteCollection(companyId, collection) && branchOkOnCreate(collection);
       allow update: if canWriteCollection(companyId, collection);
       allow delete: if canWriteCollection(companyId, collection) && !isHistory(collection);

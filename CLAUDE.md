@@ -82,6 +82,8 @@ companies/{c}/
   finishedStocks/{branchId}_{productId}    ← stock terminado por sucursal (avgUnitCost)
   finishedMovements/{id}                   ← Kardex terminado
   assets/{id}/history/{id}                 ← Activos fijos + historial
+  moneyAccounts/{id}                       ← caja general y bancos (saldo = apertura + movimientos)
+  treasuryMovements/{id}                   ← plana, monto con signo; ids fijos sueldo_dueno_{mes}, retiro_{turno}
 ```
 
 **Por qué `branchStocks` es plana**: 1 query filtrando en memoria por `branchId`, vs N queries por ingrediente.
@@ -135,6 +137,7 @@ nonWasmMain/  data/ (impls compartidas), di/AppModule.kt
 | `arquitectura/distribucion.md` | Listas de precios, despacho (`DispatchNote`), tablero de Reparto, cadena de entrega/canastas, `DeliveryRun`, inventario de tienda |
 | `arquitectura/pos-ventas.md` | Venta por grupo de precio, control de cajas (horarios, bitácora, cadena de turnos), cobro, último cobro, créditos, anticipos |
 | `arquitectura/fel.md` | FEL Guatemala / Digifact: servidor, configuración, facturar al cobrar, ticket con QR, anular/reemitir, restaurante (ComandaYa) |
+| `arquitectura/propuesta-tesoreria-y-ganancia-real.md` | Tesorería: caja general y bancos (`moneyAccounts`, `treasuryMovements`), retiros en camino, sueldo/retiro del dueño, arqueo; plan de ganancia real |
 | `arquitectura/reportes.md` | Agregaciones `aggregateXxxInRange`, reportes, Home y banner de alertas |
 | `arquitectura/otros.md` | Notificaciones/push, activos fijos, selfie de asistencia |
 | `arquitectura/seguridad-accesos.md` | Reglas Firestore/Storage (se publican desde el repo, pruebas en `rules-tests/`), roles, plan cuenta de sucursal + PIN |
