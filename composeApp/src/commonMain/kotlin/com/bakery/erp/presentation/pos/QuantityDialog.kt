@@ -25,6 +25,10 @@ fun QuantityDialog(
 ) {
     var manualText by remember { mutableStateOf("") }
     val manual = manualText.toDoubleOrNull() ?: 0.0
+    // Un solo "sí" por diálogo: si la tablet tarda un instante en cerrarlo, el segundo toque
+    // de quien creyó que no le agarró NO suma otra vez (pasaba: tocaba 1 y quedaban 2).
+    var confirmed by remember { mutableStateOf(false) }
+    val confirmOnce: (Double) -> Unit = { qty -> if (!confirmed) { confirmed = true; onConfirm(qty) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -49,12 +53,12 @@ fun QuantityDialog(
                         label = { Text("Otra cantidad") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { if (manual > 0) onConfirm(manual) }),
+                        keyboardActions = KeyboardActions(onDone = { if (manual > 0) confirmOnce(manual) }),
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        onClick = { if (manual > 0) onConfirm(manual) },
+                        onClick = { if (manual > 0) confirmOnce(manual) },
                         enabled = manual > 0,
                         modifier = Modifier.height(56.dp)
                     ) { Text("Agregar") }
@@ -65,7 +69,7 @@ fun QuantityDialog(
                         for (col in 0 until 3) {
                             val n = row * 3 + col + 1
                             ElevatedButton(
-                                onClick = { onConfirm(n.toDouble()) },
+                                onClick = { confirmOnce(n.toDouble()) },
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {

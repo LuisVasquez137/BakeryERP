@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.model.BreadCount
 import com.bakery.erp.model.BreadCountStatus
+import com.bakery.erp.model.isVoided
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.util.fmtMoney
@@ -199,7 +200,7 @@ private fun CountCard(count: BreadCount, canSeeValue: Boolean, onClick: () -> Un
                 Text(count.countDate, fontWeight = FontWeight.SemiBold, color = DeepSeaBlue)
                 AssistChip(
                     onClick = onClick,
-                    label = { Text(BreadCountStatus.label(count.status)) },
+                    label = { Text(if (count.isVoided) "Anulado" else BreadCountStatus.label(count.status)) },
                     colors = AssistChipDefaults.assistChipColors(
                         containerColor = if (count.status == BreadCountStatus.CLOSED)
                             Color(0xFF1B5E20).copy(alpha = 0.12f)

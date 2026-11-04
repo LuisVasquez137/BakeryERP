@@ -39,7 +39,11 @@ data class BranchResultUiState(
     val error: String? = null,
     val result: BranchResultsMonth? = null,
     /** El pan del mes se valoró a costo estándar congelado (si no, con la lista "Sucursales"). */
-    val standardCostFrozen: Boolean = false
+    val standardCostFrozen: Boolean = false,
+    /** La empresa entera, renglón por renglón y con punto de equilibrio. Mismos números que [result]. */
+    val statement: com.bakery.erp.domain.IncomeStatement? = null,
+    /** Solo en el mes en curso: avance contra el punto de equilibrio. */
+    val pace: com.bakery.erp.domain.BreakEvenPace? = null
 )
 
 /** "Resultado por sucursal": cuánto aporta cada tienda, cómo salió cada planta y los generales. */
@@ -55,7 +59,10 @@ class BranchResultViewModel(
     private val stockTransferRepository: com.bakery.erp.domain.StockTransferRepository,
     // Comisión y renta del POS: se cargan a la tienda que cobró con tarjeta.
     private val cashSessionRepository: com.bakery.erp.domain.CashSessionRepository,
-    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository
+    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository,
+    // Estado de resultados: costos fijos del presupuesto aún sin anotar y el sueldo del dueño.
+    private val fixedBudgetRepository: com.bakery.erp.domain.FixedBudgetRepository,
+    private val treasuryRepository: com.bakery.erp.domain.TreasuryRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BranchResultUiState(period = currentMonth()))
@@ -97,6 +104,9 @@ class BranchResultViewModel(
         // Traslados del mes en que se RECIBIERON: es cuando el costo cambió de sucursal.
         val transfersD = async { runCatching { stockTransferRepository.getReceivedInRange(companyId, from, until) }.getOrElse { emptyList() } }
         val frozenD = async { runCatching { standardCostRepository.getPeriod(companyId, period) }.getOrNull() }
+        val fixedItemsD = async { runCatching { fixedBudgetRepository.getFixedBudgetItems(companyId) }.getOrElse { emptyList() } }
+        // Solo el dueño lee la tesorería: para los demás el sueldo pendiente sale en 0.
+        val ownerSalaryD = async { runCatching { treasuryRepository.getSettings(companyId).ownerSalary }.getOrElse { 0.0 } }
         // Solo las compras del mes ya recibidas; sus líneas dicen qué es reventa y qué insumo.
         val purchases = purchaseRepository.getPurchases(companyId)
             .filter { it.date in from until until && it.status != PurchaseStatus.PENDING_RECEIPT }
@@ -118,11 +128,33 @@ class BranchResultViewModel(
         val (deliveryPay, deliveryPeople) = deliveryPayroll(employees, payroll)
         val delivery = deliveryMonthCost(deliveryExpenses(expenses), deliveryPay, deliveryPeople, storeDeliveries(notes, tz))
 
+        val salesByBranch = salesD.await().byBranch.associate { it.branchId to it.total }
+        val statement = com.bakery.erp.domain.incomeStatement(
+            sales = salesByBranch.values.sum(),
+            purchases = purchases,
+            expenses = expenses,
+            employees = employees,
+            payrollRecords = payroll,
+            delivery = delivery,
+            period = period,
+            fixedItems = fixedItemsD.await(),
+            ownerSalary = ownerSalaryD.await()
+        )
+        val today = Clock.System.now().toLocalDateTime(tz).date
+        val pace = if (period != currentMonth()) null else statement.breakEven?.let { be ->
+            val days = LocalDate(today.year, today.monthNumber, 1).let { first ->
+                (28..31).last { d -> runCatching { LocalDate(first.year, first.monthNumber, d) }.isSuccess }
+            }
+            com.bakery.erp.domain.BreakEvenPace(today.dayOfMonth, days, be, statement.sales)
+        }
+
         BranchResultUiState(
             period = period,
+            statement = statement,
+            pace = pace,
             result = branchResults(
                 branches = branchesD.await(),
-                salesByBranch = salesD.await().byBranch.associate { it.branchId to it.total },
+                salesByBranch = salesByBranch,
                 notes = notes,
                 purchases = purchases,
                 expenses = expenses,

@@ -21,6 +21,9 @@ interface CounterRemovalRepository {
      */
     suspend fun register(companyId: String, removal: CounterRemoval, responsible: Employee?): CounterRemoval
 
+    /** Todas las de un tipo, de cualquier sucursal y fecha (la cuenta del administrador). */
+    suspend fun getByKind(companyId: String, kind: String): List<CounterRemoval>
+
     suspend fun getForSession(companyId: String, sessionId: String): List<CounterRemoval>
 
     /** De la sucursal ([branchId] vacío = todas) en el rango, la más reciente primero. */

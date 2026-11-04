@@ -75,6 +75,16 @@ contar sin autorización. Decisiones tomadas con él:
   - **Si alguien recibe**, `closeSession` abre SOLO el siguiente turno de la misma caja con
     `openingBalance` = efectivo entregado, `carriedInCard/Transfer`, `previousSessionId` y el
     colaborador que recibe; la pantalla va directo al POS de ese turno (`onHandedOver`).
+    **El turno nuevo es del equipo que operaba la caja** (`nextShiftAccountId` = `cashierId` de
+    la sesión cerrada), no de quien cuadra: fix del 3 nov 2026. Antes, si el dueño cuadraba
+    desde su celular y escogía a la cajera, el turno nacía con la cuenta del dueño: su celular
+    entraba a vender y la tablet lo veía ajeno ("Cerrar caja"). Pasó en Salida el 2 y 3 nov. Si el
+    turno queda en otro equipo, quien cuadra vuelve a la lista (no entra al POS). Revisión:
+    `functions/tools/inspect-misowned-sessions.js`.
+    El POS de la tablet escucha su sesión: si la cierran desde otro equipo, vuelve solo a la
+    lista de cajas (`onSessionClosedElsewhere`) con el aviso "X cuadró la caja y se la entregó
+    a Y. Toca «Continuar»". Flujo del cuadre a media jornada: el dueño cuadra desde su celular,
+    retira, entrega a la cajera → la tablet regresa a la lista → "Continuar" con el fondo nuevo.
   - **"Nadie" (cierre del día)**: lo que queda es para mañana. La primera apertura de esa caja
     muestra "Se dejaron Q X" (`loadOpeningExpected` → `expectedOpeningCash` del último cierre con
     entrega) y la diferencia en vivo; se guarda en `openingExpected` y la bitácora la anota
@@ -288,6 +298,13 @@ dispositivo):
   carrito lleva %. `POSViewModel.employeeDiscountAmount` → `employeeCashDiscount` suma línea por
   línea (medio centavo sube); el pan de grupo y el restaurante no descuentan. Va a
   `Sale.discount` + `discountAccountId/Label`. Lo fiado, con tarjeta o transferencia: sin descuento.
+- **Hasta dónde descontar (nov 2026)**: la pestaña Precios del producto muestra el costo, lo que
+  deja a precio normal, y deja teclear el % **o** lo que paga el colaborador en Q (se guarda el %
+  con 4 decimales para que el redondeo de caja dé justo ese precio). Avisa en rojo si queda bajo
+  costo, dice el máximo sin perder y trae "A costo". No bloquea: el dueño puede decidir perder.
+  Costo = presentación de compra predeterminada (reventa, como el POS) o costo estándar congelado
+  del mes (o del anterior) vía `PriceListRepository.getStandardUnitCost`. Lógica pura en
+  `model/EmployeeDiscount.kt` (`EmployeeDiscountTest`), UI en `EmployeeDiscountSection.kt`.
 
 ### Anticipos de clientes (`CustomerDeposit`) — reemplazan el papel de "ya pagó"
 
@@ -729,6 +746,30 @@ sistema no sabe quién tiró el pan: cada caso tiene un control que hace que men
 - Pendiente: el descuento en planilla del cargo lo decide el dueño con su contador (queda como
   deuda en la cuenta, no se descuenta solo).
 
+### A cuenta del administrador (nov 2026)
+
+Producto que se llevan los dueños (Fernando y Sindel). Antes la opción era sacarlo como merma o
+regalo (ensucia reportes y cuota) o pagarlo; el dueño se paga sueldo, así que lo que se lleva
+debe salir **de su sueldo**, no de la empresa. 5.º caso de "Sacar de estantería"
+(`CounterRemovalKind.ADMIN_ACCOUNT`):
+
+- **Lo registra la cajera** en la tablet cuando le entrega el producto al dueño (decisión del
+  dueño, 4 nov: que el personal vea que ni el dueño toma producto sin anotarlo). Cualquier caja,
+  sin PIN ni nota, y **sin escoger cuál dueño**: es una sola cuenta del administrador.
+- Sale **a costo** (`chargeAmount = totalCost`, Kardex `CUENTA_ADMINISTRADOR`); bloquea si no hay
+  costo. No mueve la gaveta, no es merma ni regalo (el financiero no lo resta, igual que el accidente).
+- **Avisa siempre** (`NotificationType.ADMIN_ACCOUNT_CHARGE`, permiso `MANAGE_TREASURY`, que
+  los OWNER tienen implícito): les llega a todos los dueños que haya — nadie saca a nombre de
+  ellos sin que se sepa.
+- **Tesorería**: saldo = cargos − `TreasuryMovement.adminAccountDeducted` de los sueldos
+  (`adminAccountStatus`, se suma al leer, nunca se guarda). "Pagar sueldo" relee los cargos y
+  descuenta todo lo pendiente hasta el monto del sueldo (`adminDeductionFor`); lo sacado después
+  de pagar queda para el siguiente sueldo. Borrar el pago devuelve lo descontado a pendiente.
+- El movimiento y el **gasto del sueldo son el neto** (sueldo − descontado): el producto ya está
+  en las compras de insumos/reventa del estado de resultados; con el sueldo completo se restaría
+  dos veces. La nota del gasto dice el sueldo completo y lo descontado.
+- Pruebas en `AdminAccountTest`.
+
 ### Pan de colaborador (oct 2026)
 
 De cortesía, las colaboradoras pueden tomar pan de Q0.50 (y de ningún otro precio). Antes no
@@ -841,3 +882,35 @@ en `jsMain/di/PlatformInitializer.kt` y el POS web no cobra sin conexión. Fase 
 **Pendiente**: el contador `pendingSales` vive en memoria (si cierran la app sin red, las ventas suben igual
 pero el contador arranca en 0); detectar pendientes de verdad requeriría `hasPendingWrites` en un listener.
 iOS: `incrementBy` y `rememberIsOnline` sin compilar/implementar.
+
+## Ofertas por producto (nov 2026)
+
+Porciones de pastel por vencer, pan de muerto que hay que mover, "los martes la concha a Q1.50".
+Una `Promotion` (`model/Promotion.kt`, `PromotionTest`) es producto + sucursal + precio fijo o %
++ cantidad límite opcional + fechas + días de la semana y horario opcionales.
+
+- **La caja la aplica sola** (`presentation/pos/PromotionCart.kt::priceCartWithPromotions`,
+  `PromotionCartTest`): si la cajera pudiera decidir, cobraría completo, registraría la oferta y
+  se quedaría la diferencia. Cada cambio del carrito y cada cambio de las ofertas (listener)
+  junta las líneas de un producto y las vuelve a partir: hasta lo que le queda a la oferta en una
+  línea `PROMOTION` (con `promotionId` y `listUnitPrice` = el normal), el resto a precio normal.
+  La línea "normal" se reconoce por `priceSource`, no por el id (una cuenta en espera retomada
+  trae el precio de oferta sin el id). Si hay varias, la de precio más bajo.
+- **No aplica**: a revendedor (vuelve a una línea normal y la reprecia su lista), al pan de grupo
+  (no se elige en caja; el formulario ni lo ofrece), a la entrega de anticipo (`DEPOSIT_AGREED`).
+  No se suma al descuento de colaborador.
+- **Contador**: `soldUnits` se SUMA en el servidor dentro del `WriteBatch` del cobro (funciona sin
+  internet; dos cajas sin conexión pueden pasarse por una o dos unidades, aceptado). Anular la
+  venta lo resta. Con oferta puede haber dos líneas del mismo producto: el cobro suma el saldo de
+  terminado una vez por producto y deja un movimiento por línea.
+- **Quién**: permiso `MANAGE_PROMOTIONS` (sensible), en su sucursal. Tope 50% salvo el dueño,
+  validado en el formulario (`promotionProblem`) y en la regla (`promotionPriceOk` lee el
+  `salePrice` del producto). La caja solo puede tocar `soldUnits`; terminar solo cambia
+  `active/endedByUserName/endedAt`; nadie borra. Cada oferta nueva avisa a `VIEW_CASH_AUDIT`
+  (`PROMOTION_CREATED` → pantalla Ofertas de la sucursal).
+- **Factura** (`functions/fel/nucXmlBuilder.js::lineasFacturables`): precio normal con su
+  descuento. El descuento de oferta va por unidad y se suma al final: no se resta del descuento
+  del encabezado (colaborador) y no se duplica si el recargo de tarjeta parte una línea.
+- **Pantalla** Inicio → Ofertas (`PromotionScreen`): activas/programadas/agotadas/terminadas, con
+  vendidas, quedan y "se dejó de cobrar". La ficha del POS muestra OFERTA y el normal tachado.
+

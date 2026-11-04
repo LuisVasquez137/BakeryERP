@@ -38,8 +38,30 @@ data class BreadCount(
     val salesWindowFrom: Long = 0L,
     val salesWindowUntil: Long = 0L,
     val createdAt: Long = 0L,
-    val closedAt: Long? = null
+    val closedAt: Long? = null,
+    /**
+     * Conteo anulado por un script de reparación (un cierre a medias que ya escribió movimientos
+     * y que el conteo siguiente absorbió). Va como CLOSED para que ninguna versión de la app lo
+     * pueda volver a cerrar, con la merma de sus líneas en 0. No cuenta como cierre anterior.
+     */
+    val voidReason: String? = null,
+    /**
+     * Conteo a ciegas (nov 2026, ver `selectNightCountProducts`): solo trae lo que hay que
+     * contar, no muestra lo esperado y cada renglón arranca sin número (vacío = sin contar, no 0).
+     * false en los conteos viejos, que siguen con el formulario de antes.
+     */
+    val blind: Boolean = false,
+    /**
+     * Cuándo se dio "Terminé de contar". A partir de ahí los números ya no se cambian y recién
+     * se ve qué falta, para poner la razón: si se viera antes, se podría ajustar el número.
+     */
+    val countsLockedAt: Long? = null
 )
+
+val BreadCount.isCountingStep: Boolean
+    get() = blind && status == BreadCountStatus.DRAFT && countsLockedAt == null
+
+val BreadCount.isVoided: Boolean get() = !voidReason.isNullOrBlank()
 
 object BreadCountStatus {
     const val DRAFT  = "DRAFT"

@@ -1,6 +1,10 @@
 package com.bakery.erp.presentation.treasury
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.bakery.erp.util.fmtTrim
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -91,6 +95,7 @@ private sealed interface TreasuryDialog {
     data class AccountMenu(val account: AccountWithBalance) : TreasuryDialog
     data class OpenBank(val bank: BankAccount) : TreasuryDialog
     data class PayFixed(val payable: com.bakery.erp.model.FixedPayable) : TreasuryDialog
+    data object AdminAccount : TreasuryDialog
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -191,7 +196,8 @@ fun TreasuryScreen(
                     SalaryCard(
                         state = state,
                         onEdit = { dialog = TreasuryDialog.Salary },
-                        onPay = { dialog = TreasuryDialog.PaySalary }
+                        onPay = { dialog = TreasuryDialog.PaySalary },
+                        onAdminAccount = { dialog = TreasuryDialog.AdminAccount }
                     )
                 }
                 item {
@@ -268,7 +274,10 @@ fun TreasuryScreen(
         TreasuryDialog.Salary -> SalaryDialog(state.settings.ownerSalary, onDismiss = { dialog = null }, onSave = viewModel::saveOwnerSalary)
         TreasuryDialog.PaySalary -> AmountDialog(
             title = "Pagar sueldo de ${formatPeriodLabel(TreasuryViewModel.currentPeriod()).lowercase()}",
-            hint = "Sale de la cuenta y cuenta como gasto general del mes.",
+            hint = "Sale de la cuenta y cuenta como gasto general del mes." +
+                (state.adminAccount?.balance?.takeIf { it > 0.004 }?.let {
+                    " Se descuentan hasta Q${it.fmtMoney()} a cuenta del administrador (sale el resto)."
+                } ?: ""),
             accounts = state.activeAccounts,
             defaultAccountId = state.activeAccounts.firstOrNull { it.account.kind == MoneyAccountKind.CASH }?.account?.id,
             initialAmount = state.settings.ownerSalary,
@@ -279,6 +288,7 @@ fun TreasuryScreen(
         is TreasuryDialog.Movement -> MovementDialog(d.movement, state, onDismiss = { dialog = null }) {
             viewModel.deleteMovement(d.movement)
         }
+        TreasuryDialog.AdminAccount -> AdminAccountDialog(state.adminAccount, onDismiss = { dialog = null })
         is TreasuryDialog.PayFixed -> PayFixedDialog(d.payable, state.activeAccounts, onDismiss = { dialog = null }) { accountId, amount ->
             viewModel.payFixed(d.payable, accountId, amount)
         }
@@ -524,7 +534,7 @@ private fun PickupCard(p: PendingPickup, onReceive: () -> Unit) {
 }
 
 @Composable
-private fun SalaryCard(state: TreasuryUiState, onEdit: () -> Unit, onPay: () -> Unit) {
+private fun SalaryCard(state: TreasuryUiState, onEdit: () -> Unit, onPay: () -> Unit, onAdminAccount: () -> Unit) {
     val month = formatPeriodLabel(TreasuryViewModel.currentPeriod()).substringBefore(' ').lowercase()
     Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -540,10 +550,32 @@ private fun SalaryCard(state: TreasuryUiState, onEdit: () -> Unit, onPay: () -> 
             }
             val paid = state.salaryPaidThisMonth
             if (paid != null) {
-                BrandChip("Pagado el ${dateLabel(paid.date)} · Q${abs(paid.amount).fmtMoney()}", ChipTone.SUCCESS)
+                BrandChip(
+                    "Pagado el ${dateLabel(paid.date)} · Q${abs(paid.amount).fmtMoney()}" +
+                        if (paid.adminAccountDeducted > 0.004) " (− Q${paid.adminAccountDeducted.fmtMoney()} a cuenta)" else "",
+                    ChipTone.SUCCESS
+                )
             } else {
                 Button(onClick = onPay, enabled = state.activeAccounts.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                     Text("Pagar sueldo de $month")
+                }
+            }
+            val admin = state.adminAccount
+            if (admin != null && admin.charges.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onAdminAccount).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("A cuenta del administrador", fontWeight = FontWeight.Medium, color = BrandColors.TextSlate)
+                        Text(
+                            if (admin.balance > 0.004)
+                                "Q${admin.balance.fmtMoney()} pendiente · se descuenta del próximo sueldo"
+                            else "Al día: todo se descontó del sueldo",
+                            color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    TextButton(onClick = onAdminAccount) { Text("Ver") }
                 }
             }
             Text(
@@ -552,6 +584,48 @@ private fun SalaryCard(state: TreasuryUiState, onEdit: () -> Unit, onPay: () -> 
             )
         }
     }
+}
+
+/**
+ * Lo que se llevaron los dueños desde "Sacar de estantería", a costo. El saldo es cargos − lo
+ * descontado en sueldos (ver [com.bakery.erp.model.adminAccountStatus]).
+ */
+@Composable
+private fun AdminAccountDialog(status: com.bakery.erp.model.AdminAccountStatus?, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("A cuenta del administrador") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (status == null) {
+                    Text("Leyendo…", color = BrandColors.MutedSlate)
+                    return@Column
+                }
+                Text(
+                    "Cargado Q${status.charged.fmtMoney()} · descontado Q${status.deducted.fmtMoney()} · " +
+                        "pendiente Q${status.balance.fmtMoney()}",
+                    fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate
+                )
+                status.charges.forEach { r ->
+                    Column {
+                        Text(
+                            r.lines.joinToString { "${it.quantity.fmtTrim()} ${it.productName}" },
+                            fontWeight = FontWeight.Medium, color = BrandColors.TextSlate
+                        )
+                        Text(
+                            "${dateLabel(r.createdAt)} · ${r.branchName} · entregó ${r.createdByUserName} · Q${r.chargeAmount.fmtMoney()} a costo",
+                            color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    HorizontalDivider(color = BrandColors.ChartTrack)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+    )
 }
 
 @Composable

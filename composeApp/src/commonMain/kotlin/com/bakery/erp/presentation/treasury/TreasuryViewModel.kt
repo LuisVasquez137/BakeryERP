@@ -37,6 +37,7 @@ import com.bakery.erp.model.nextPeriod
 import com.bakery.erp.model.ownerSalaryExpenseId
 import com.bakery.erp.model.ownerSalaryMovementId
 import com.bakery.erp.model.pendingPickups
+import com.bakery.erp.util.fmtMoney
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -71,6 +72,8 @@ data class TreasuryUiState(
     val salaryPaidThisMonth: TreasuryMovement? = null,
     /** Costos fijos sin pagar desde que cuenta la tesorería (ver [fixedPayables]). */
     val fixedPayables: List<com.bakery.erp.model.FixedPayable> = emptyList(),
+    /** Producto que se llevaron los dueños a costo, y lo que falta descontar del sueldo. */
+    val adminAccount: com.bakery.erp.model.AdminAccountStatus? = null,
     /** Leyendo cajas, compras y depósitos para los movimientos automáticos. */
     val isRefreshing: Boolean = false,
     val isSaving: Boolean = false,
@@ -105,7 +108,9 @@ class TreasuryViewModel(
     /** Costos fijos: lo que queda "Por pagar" del mes. */
     private val fixedBudgetRepository: com.bakery.erp.domain.FixedBudgetRepository,
     /** Planilla pagada desde "Planilla del mes". */
-    private val payrollRepository: com.bakery.erp.domain.PayrollRepository
+    private val payrollRepository: com.bakery.erp.domain.PayrollRepository,
+    /** "A cuenta del administrador": lo que se descuenta del sueldo del dueño. */
+    private val counterRemovalRepository: com.bakery.erp.domain.CounterRemovalRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TreasuryUiState())
@@ -123,6 +128,7 @@ class TreasuryViewModel(
     private var drawerFlows: List<com.bakery.erp.model.DrawerGeneralCash> = emptyList()
     private var expenses: List<Expense> = emptyList()
     private var fixedItems: List<com.bakery.erp.model.FixedBudgetItem> = emptyList()
+    private var adminCharges: List<com.bakery.erp.model.CounterRemoval>? = null
 
     /** Todos los movimientos que cuentan para el saldo. */
     private val allMovements: List<TreasuryMovement> get() = latestManual + derived
@@ -187,6 +193,7 @@ class TreasuryViewModel(
                 fixedPayables = if (since == null) emptyList() else com.bakery.erp.model.fixedPayables(
                     fixedItems, expenses, periodsBetween(since, Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault()), period
                 ),
+                adminAccount = adminCharges?.let { com.bakery.erp.model.adminAccountStatus(it, latestManual) },
                 banksWithoutOpening = latestBanks.filter { b -> b.active && latestAccounts.none { it.id == b.id } },
                 gaps = gaps ?: st.gaps
             )
@@ -201,6 +208,7 @@ class TreasuryViewModel(
     /** Vuelve a leer cajas, depósitos, compras y gastos para los movimientos automáticos. */
     fun refresh() {
         val since = openingSince() ?: run { publish(emptyList()); return }
+        loadAdminCharges()
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
@@ -217,6 +225,14 @@ class TreasuryViewModel(
                 }
                 .onFailure { e -> _uiState.update { it.copy(error = "No se pudo leer todo: ${e.message ?: "sin conexión"}") } }
             _uiState.update { it.copy(isRefreshing = false) }
+        }
+    }
+
+    /** Cargos a cuenta del administrador (de cualquier fecha: el saldo arrastra entre meses). */
+    private fun loadAdminCharges() {
+        viewModelScope.launch {
+            runCatching { counterRemovalRepository.getByKind(companyId, com.bakery.erp.model.CounterRemovalKind.ADMIN_ACCOUNT) }
+                .onSuccess { adminCharges = it; publish() }
         }
     }
 
@@ -385,6 +401,13 @@ class TreasuryViewModel(
      */
     fun payOwnerSalary(user: User, accountId: String, amount: Double) = write("Sueldo pagado") {
         require(amount > 0) { "Escribe el monto del sueldo." }
+        // Lo pendiente a cuenta del administrador, releído justo antes: un cargo de hace un
+        // minuto también entra. Lo que no cabe en este sueldo queda para el siguiente.
+        val charges = counterRemovalRepository.getByKind(companyId, com.bakery.erp.model.CounterRemovalKind.ADMIN_ACCOUNT)
+        adminCharges = charges
+        val pending = com.bakery.erp.model.adminAccountStatus(charges, latestManual).balance
+        val deducted = com.bakery.erp.model.adminDeductionFor(amount, pending)
+        val net = amount - deducted
         val period = currentPeriod()
         val nowMs = Clock.System.now().toEpochMilliseconds()
         val by = user.displayName.ifEmpty { user.email }
@@ -393,9 +416,12 @@ class TreasuryViewModel(
             orgId = companyId,
             name = "Sueldo del dueño",
             category = ExpenseCategory.PLANILLA,
-            amount = amount,
+            // El gasto es lo que salió en dinero: el producto descontado ya está en las compras de
+            // insumos y reventa; contarlo también aquí lo restaría dos veces de la ganancia.
+            amount = net,
             period = period,
-            notes = "Pagado desde ${_uiState.value.accountName(accountId)}",
+            notes = "Pagado desde ${_uiState.value.accountName(accountId)}" +
+                if (deducted > 0.0) ". Sueldo Q${amount.fmtMoney()} − Q${deducted.fmtMoney()} a cuenta del administrador" else "",
             // GENERAL sin cuenta: el movimiento de la tesorería ya saca el dinero; con cuenta
             // aquí se contaría dos veces.
             paidFrom = ExpensePaidFrom.GENERAL,
@@ -410,11 +436,13 @@ class TreasuryViewModel(
             TreasuryMovement(
                 id = ownerSalaryMovementId(period),
                 accountId = accountId,
-                amount = -amount,
+                amount = -net,
                 date = nowMs,
                 type = TreasuryMovementType.OWNER_SALARY,
-                description = "Sueldo de ${formatPeriodLabel(period).lowercase()}",
+                description = "Sueldo de ${formatPeriodLabel(period).lowercase()}" +
+                    if (deducted > 0.0) " (Q${amount.fmtMoney()} − Q${deducted.fmtMoney()} a cuenta del administrador)" else "",
                 expenseId = expense.id,
+                adminAccountDeducted = deducted,
                 createdByUserId = user.id,
                 createdByUserName = by
             ),

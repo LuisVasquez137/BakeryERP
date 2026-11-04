@@ -79,6 +79,8 @@ data class AppViewModels(
     val saleHistory: SaleHistoryViewModel,
     /** Sacar del mostrador sin venta: merma, accidente, regalo. */
     val counterRemoval: com.bakery.erp.presentation.pos.CounterRemovalViewModel,
+    /** Ofertas por producto y sucursal. */
+    val promotion: com.bakery.erp.presentation.pos.PromotionViewModel,
     /** Traslados de inventario entre sucursales. */
     val stockTransfer: com.bakery.erp.presentation.transfers.StockTransferViewModel,
     /** Recordatorios de la caja: encargos por entregar y traslados por recibir. */

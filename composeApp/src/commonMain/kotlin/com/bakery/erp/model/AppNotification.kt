@@ -72,6 +72,12 @@ object NotificationType {
     const val SALE_PAYMENT_CHANGED = "SALE_PAYMENT_CHANGED"
 
     /**
+     * Un dueño sacó producto a cuenta del administrador (nov 2026). A los dueños, siempre: así
+     * nadie saca a nombre de ellos sin que el otro se entere.
+     */
+    const val ADMIN_ACCOUNT_CHARGE = "ADMIN_ACCOUNT_CHARGE"
+
+    /**
      * Depósito al banco desde una caja: salió el efectivo, llegó la boleta (con diferencia si la
      * hay) o se dejó sin boleta. Al dueño: es la forma de saber que el dinero llegó al banco.
      */
@@ -86,6 +92,9 @@ object NotificationType {
     /** Traslado de inventario: va en camino a la sucursal (avisa a quien recibe) o llegó con faltante. */
     const val STOCK_TRANSFER = "STOCK_TRANSFER"
 
+    /** Alguien puso un producto en oferta (lo ve el dueño: es bajar precios). */
+    const val PROMOTION_CREATED = "PROMOTION_CREATED"
+
     fun label(type: String) = when (type) {
         ORDER_RECEIVED -> "Pedido recibido"
         ORDER_IN_LOT -> "Pedido tomado"
@@ -98,6 +107,7 @@ object NotificationType {
         BANK_DEPOSIT -> "Depósito al banco"
         COUNTER_ACCIDENT -> "Accidente en mostrador"
         STOCK_TRANSFER -> "Traslado"
+        PROMOTION_CREATED -> "Oferta nueva"
         else -> "Aviso"
     }
 }
@@ -119,6 +129,8 @@ object NotificationTarget {
     const val COUNTER_REMOVALS = "COUNTER_REMOVALS"
     /** Detalle de un traslado; `targetId` = el traslado. */
     const val STOCK_TRANSFER_DETAIL = "STOCK_TRANSFER_DETAIL"
+    /** Ofertas de una sucursal; `targetId` = sucursal. */
+    const val PROMOTIONS = "PROMOTIONS"
 }
 
 /**

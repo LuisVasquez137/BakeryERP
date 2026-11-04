@@ -247,6 +247,14 @@ fun CounterRemovalDialog(
                         charge = draft.totalCost,
                         enabled = !state.isBusy
                     )
+                    CounterRemovalKind.ADMIN_ACCOUNT -> {
+                        Text(
+                            (if (draft.totalCost > 0.0) "Q ${draft.totalCost.fmtMoney(2)} a costo. " else "Sale a costo. ") +
+                                "Se descuenta del sueldo del administrador y los dueños reciben aviso.",
+                            color = BrandColors.TextSlate,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     CounterRemovalKind.COURTESY -> {
                         val left = (state.courtesyQuota - state.courtesyUsedToday).coerceAtLeast(0.0)
                         val value = draft.totalPrice
@@ -309,6 +317,7 @@ private fun kindTitle(kind: String) = when (kind) {
     CounterRemovalKind.SPOILED -> "Merma: ya no se puede vender"
     CounterRemovalKind.ACCIDENT -> "Se cayó o se arruinó aquí"
     CounterRemovalKind.STAFF_BREAD -> "Pan de colaborador"
+    CounterRemovalKind.ADMIN_ACCOUNT -> "A cuenta del administrador"
     else -> "Lo regalé"
 }
 
@@ -360,6 +369,11 @@ private fun KindChoice(
         },
         enabled = !isPreparing && hasGroups && staffBreadLimit > 0.0,
         onClick = { onPick(CounterRemovalKind.STAFF_BREAD) }
+    )
+    KindOption(
+        title = "A cuenta del administrador",
+        body = "Producto que le entregas al dueño. Sale a costo, se descuenta de su sueldo y los dueños reciben aviso.",
+        onClick = { onPick(CounterRemovalKind.ADMIN_ACCOUNT) }
     )
 }
 

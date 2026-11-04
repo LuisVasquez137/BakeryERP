@@ -19,6 +19,7 @@ import com.bakery.erp.model.POSCategory
 import com.bakery.erp.model.SaleStatus
 import com.bakery.erp.model.allocateGroupSales
 import com.bakery.erp.model.effectiveWaste
+import com.bakery.erp.model.isVoided
 import com.bakery.erp.model.groupDisplayName
 import com.bakery.erp.model.groupUnitsById
 import kotlinx.datetime.LocalDate
@@ -33,6 +34,8 @@ import dev.gitlive.firebase.firestore.Timestamp
 import dev.gitlive.firebase.firestore.toMilliseconds
 import dev.gitlive.firebase.firestore.where
 import kotlin.math.abs
+import kotlin.random.Random
+import com.bakery.erp.model.selectNightCountProducts
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -68,8 +71,15 @@ class FirebaseBreadCountRepository(
         }
         val docRef = countsCol(companyId).document
         val now = Clock.System.now().toEpochMilliseconds()
-        val stocks = finishedStockRepo.getStocksForBranch(companyId, branchId)
-            .filter { it.currentStock > 0 }
+        val picks = selectNightCountProducts(
+            stocks = finishedStockRepo.getStocksForBranch(companyId, branchId),
+            groupProductIds = posCategoryRepository.getCategories(companyId)
+                .filter { it.sellAsGroup && it.appliesToBranch(branchId) }
+                .flatMap { it.productIds }.toSet(),
+            salePriceById = salePrices(companyId),
+            lastDifferenceValue = lastDifferenceValue(companyId, branchId),
+            random = Random(now)
+        )
         val header = BreadCount(
             id = docRef.id,
             branchId = branchId,
@@ -78,26 +88,26 @@ class FirebaseBreadCountRepository(
             countedByUserId = countedByUserId,
             countedByUserName = countedByUserName,
             status = BreadCountStatus.DRAFT,
-            lineCount = stocks.size,
-            createdAt = now
+            lineCount = picks.size,
+            createdAt = now,
+            blind = true
         )
         docRef.set(header.toMap())
-        // Snapshot inicial: una línea por producto con stock > 0.
-        stocks.forEach { stock ->
+        // A ciegas: el esperado queda guardado (es la foto contra la que se cierra) pero la
+        // pantalla no lo muestra, y el renglón arranca SIN contar. Vacío ≠ 0.
+        picks.forEach { pick ->
+            val stock = pick.stock
             val lineRef = linesCol(companyId, header.id).document
-            val line = BreadCountLine(
+            lineRef.set(BreadCountLine(
                 id = lineRef.id,
                 productId = stock.productId,
                 productName = stock.productName,
                 expectedStock = stock.currentStock,
-                countedStock = stock.currentStock,
-                difference = 0.0,
-                reason = "",
-                reasonNote = "",
+                countedStock = 0.0,
                 unitCostSnapshot = stock.avgUnitCost,
-                valueImpact = 0.0
-            )
-            lineRef.set(line.toMap())
+                counted = false,
+                pickReason = pick.reason
+            ).toMap())
         }
         return header
     }
@@ -134,29 +144,71 @@ class FirebaseBreadCountRepository(
         .sortedByDescending { it.countDate }
 
     override suspend fun updateLine(companyId: String, countId: String, line: BreadCountLine) {
-        val diff = line.countedStock - line.expectedStock
+        val header = getCount(companyId, countId)
+        if (header?.status == BreadCountStatus.CLOSED) throw IllegalStateException("El conteo ya está cerrado.")
+        // Ya se terminó de contar: solo se puede poner la razón, el número queda como estaba.
+        val toSave = if (header?.blind == true && header.countsLockedAt != null) {
+            val saved = linesCol(companyId, countId).document(line.id).get().toLine()
+            line.copy(countedStock = saved.countedStock, counted = saved.counted)
+        } else line
+        writeLine(companyId, countId, toSave)
+    }
+
+    private suspend fun writeLine(companyId: String, countId: String, line: BreadCountLine) {
+        val diff = if (line.counted) line.countedStock - line.expectedStock else 0.0
         val valueImpact = diff * line.unitCostSnapshot
         linesCol(companyId, countId).document(line.id)
             .set(line.copy(difference = diff, valueImpact = valueImpact).toMap())
     }
 
+    override suspend fun lockCounts(companyId: String, countId: String) {
+        val header = getCount(companyId, countId) ?: throw IllegalStateException("Conteo no encontrado.")
+        if (!header.blind || header.countsLockedAt != null || header.status == BreadCountStatus.CLOSED) return
+        val missing = getLines(companyId, countId).count { !it.counted }
+        if (missing > 0) throw IllegalStateException("Faltan $missing producto(s) por contar.")
+        countsCol(companyId).document(countId)
+            .update("countsLockedAt" to Clock.System.now().toEpochMilliseconds())
+    }
+
+    /** Precio de venta por producto, para saber cuáles son caros. Viejos pueden venir como Long. */
+    private suspend fun salePrices(companyId: String): Map<String, Double> =
+        firestore.collection("companies/$companyId/products").get().documents.associate { d ->
+            d.id to (runCatching { d.get<Double?>("salePrice") }.getOrNull()
+                ?: runCatching { d.get<Long?>("salePrice")?.toDouble() }.getOrNull() ?: 0.0)
+        }
+
+    /** |diferencia| a costo de cada pan en el último conteo cerrado de la sucursal (sin lo vendido por grupo). */
+    private suspend fun lastDifferenceValue(companyId: String, branchId: String): Map<String, Double> {
+        val last = countsCol(companyId).where { "branchId" equalTo branchId }.get().documents
+            .map { it.toCount() }
+            .filter { it.status == BreadCountStatus.CLOSED && !it.isVoided }
+            .maxByOrNull { it.closedAt ?: 0L } ?: return emptyMap()
+        return getLines(companyId, last.id).associate { l ->
+            val units = if (l.difference > 0) l.difference else l.effectiveWaste
+            l.productId to units * l.unitCostSnapshot
+        }.filterValues { it > 0.0 }
+    }
+
     override suspend fun groupSalesWindow(companyId: String, countId: String): GroupSalesWindow {
         val header = getCount(companyId, countId)
             ?: throw IllegalStateException("Conteo no encontrado: $countId")
-        val closed = header.status == BreadCountStatus.CLOSED
-        // Un conteo ya cerrado conserva su ventana: recalcularla con "ahora" mostraría ventas
-        // que le tocan al conteo siguiente.
-        val until = if (closed && header.salesWindowUntil > 0) header.salesWindowUntil
+        // La ventana se fija en el PRIMER intento de cierre (closeCount la escribe antes de
+        // tocar el stock) y ya no se mueve: un reintento reparte exactamente lo mismo, y
+        // recalcularla con "ahora" mostraría ventas que le tocan al conteo siguiente.
+        val frozen = header.salesWindowUntil > 0
+        val until = if (frozen) header.salesWindowUntil
                     else Clock.System.now().toEpochMilliseconds()
-        val from = if (closed && header.salesWindowFrom > 0) {
+        val from = if (frozen && header.salesWindowFrom > 0) {
             header.salesWindowFrom
         } else {
             // Desde el cierre del conteo anterior de la sucursal: un día sin contar se acumula
             // al siguiente en vez de perderse. El primer conteo arranca al inicio de su día.
             val previousClose = countsCol(companyId).where { "branchId" equalTo header.branchId }
                 .get().documents.map { it.toCount() }
-                .filter { it.id != countId && it.status == BreadCountStatus.CLOSED }
-                .mapNotNull { it.closedAt }
+                .filter { it.id != countId && it.status == BreadCountStatus.CLOSED && !it.isVoided }
+                // Hasta donde repartió aquel conteo, no cuándo terminó de cerrarse: si su cierre
+                // se reintentó al día siguiente, las ventas de en medio son de éste.
+                .mapNotNull { c -> c.salesWindowUntil.takeIf { it > 0 } ?: c.closedAt }
                 .filter { it < until }
                 .maxOrNull()
             // +1: la consulta de ventas incluye los dos extremos, y una venta justo en el
@@ -216,7 +268,20 @@ class FirebaseBreadCountRepository(
             ?: throw IllegalStateException("Conteo no encontrado: $countId")
         if (header.status == BreadCountStatus.CLOSED) return header
         val lines = getLines(companyId, countId)
+        if (header.blind) {
+            val missing = lines.count { !it.counted }
+            if (missing > 0) throw IllegalStateException("Faltan $missing producto(s) por contar.")
+            if (header.countsLockedAt == null) throw IllegalStateException("Primero toca \"Terminé de contar\".")
+        }
         val window = groupSalesWindow(companyId, countId)
+        // Encabezado antes que stock: la ventana queda escrita antes del primer movimiento, así
+        // un reintento reparte lo mismo y los ids fijos de abajo lo vuelven un no-op.
+        if (header.salesWindowUntil <= 0) {
+            countsCol(companyId).document(countId).update(
+                "salesWindowFrom" to window.fromMillis,
+                "salesWindowUntil" to window.untilMillis
+            )
+        }
         val allocation = allocateGroupSales(window.unitsByGroup, window.groupProductIds, lines, window.staffUnitsByGroup)
         val groupOfProduct = window.groupOfProduct
         val now = Clock.System.now().toEpochMilliseconds()
@@ -238,7 +303,7 @@ class FirebaseBreadCountRepository(
                 if (sold > 0.0) {
                     val groupId = groupOfProduct[line.productId].orEmpty()
                     val groupName = window.groupNames[groupId].orEmpty().ifEmpty { "por grupo" }
-                    finishedStockRepo.applyMovement(companyId, FinishedStockMovement(
+                    finishedStockRepo.applyMovementOnce(companyId, countMovementId(countId, line.productId, FinishedMovementType.VENTA), FinishedStockMovement(
                         productId = line.productId,
                         productName = line.productName,
                         branchId = header.branchId,
@@ -256,7 +321,7 @@ class FirebaseBreadCountRepository(
                 }
                 if (staff > 0.0) {
                     // A costo: es lo que resta el reporte financiero, como los regalos.
-                    finishedStockRepo.applyMovement(companyId, FinishedStockMovement(
+                    finishedStockRepo.applyMovementOnce(companyId, countMovementId(countId, line.productId, FinishedMovementType.PAN_COLABORADOR), FinishedStockMovement(
                         productId = line.productId,
                         productName = line.productName,
                         branchId = header.branchId,
@@ -278,7 +343,7 @@ class FirebaseBreadCountRepository(
                         BreadCountReason.label(line.reason) else BreadCountReason.label(BreadCountReason.DESCONOCIDO)
                     val reasonText = "Conteo $countId · $reasonLabel" +
                         if (line.reasonNote.isNotBlank()) " · ${line.reasonNote}" else ""
-                    finishedStockRepo.applyMovement(companyId, FinishedStockMovement(
+                    finishedStockRepo.applyMovementOnce(companyId, countMovementId(countId, line.productId, FinishedMovementType.MERMA), FinishedStockMovement(
                         productId = line.productId,
                         productName = line.productName,
                         branchId = header.branchId,
@@ -306,8 +371,11 @@ class FirebaseBreadCountRepository(
                     ).toMap()
                 )
             } else {
-                totalSurplus += absDiff * unitCost
-                finishedStockRepo.applyMovement(companyId, FinishedStockMovement(
+                // Subir un negativo hasta 0 no es pan encontrado: se vendió antes de registrar
+                // la entrada. Solo lo que pasa de 0 es sobrante.
+                val fromNegative = (-line.expectedStock).coerceIn(0.0, absDiff)
+                totalSurplus += (absDiff - fromNegative) * unitCost
+                finishedStockRepo.applyMovementOnce(companyId, countMovementId(countId, line.productId, FinishedMovementType.AJUSTE), FinishedStockMovement(
                     productId = line.productId,
                     productName = line.productName,
                     branchId = header.branchId,
@@ -317,7 +385,11 @@ class FirebaseBreadCountRepository(
                     unitPriceAtMovement = unitCost,
                     referenceType = FinishedMovementReference.ADJUSTMENT,
                     referenceId = countId,
-                    reason = "Conteo $countId · Sobrante en conteo físico",
+                    reason = "Conteo $countId · " + when {
+                        fromNegative >= absDiff -> "Corrige saldo negativo (vendido antes de registrar la entrada)"
+                        fromNegative > 0.0 -> "Corrige saldo negativo y sobrante en conteo físico"
+                        else -> "Sobrante en conteo físico"
+                    },
                     createdByUserId = currentUserId,
                     createdByUserName = currentUserName,
                     createdAt = now
@@ -349,7 +421,7 @@ class FirebaseBreadCountRepository(
         val counts = countsCol(companyId).get().documents
             .map { it.toCount() }
             .filter {
-                it.status == BreadCountStatus.CLOSED &&
+                it.status == BreadCountStatus.CLOSED && !it.isVoided &&
                     it.countDate.startsWith(yearMonth) &&
                     (branchId.isEmpty() || it.branchId == branchId)
             }
@@ -395,7 +467,10 @@ class FirebaseBreadCountRepository(
         "salesWindowFrom" to salesWindowFrom,
         "salesWindowUntil" to salesWindowUntil,
         "createdAt" to createdAt,
-        "closedAt" to closedAt
+        "closedAt" to closedAt,
+        "voidReason" to voidReason,
+        "blind" to blind,
+        "countsLockedAt" to countsLockedAt
     )
 
     private fun DocumentSnapshot.toCount() = BreadCount(
@@ -415,7 +490,10 @@ class FirebaseBreadCountRepository(
         salesWindowFrom = readMillis("salesWindowFrom"),
         salesWindowUntil = readMillis("salesWindowUntil"),
         createdAt = readMillis("createdAt"),
-        closedAt = readMillisNullable("closedAt")
+        closedAt = readMillisNullable("closedAt"),
+        voidReason = get<String?>("voidReason"),
+        blind = runCatching { get<Boolean?>("blind") }.getOrNull() ?: false,
+        countsLockedAt = readMillisNullable("countsLockedAt")
     )
 
     private fun BreadCountLine.toMap(): Map<String, Any?> = firestoreSafeOf(
@@ -431,7 +509,9 @@ class FirebaseBreadCountRepository(
         "valueImpact" to valueImpact,
         "soldAsGroup" to soldAsGroup,
         "staffBread" to staffBread,
-        "wasteQuantity" to wasteQuantity
+        "wasteQuantity" to wasteQuantity,
+        "counted" to counted,
+        "pickReason" to pickReason
     )
 
     private fun DocumentSnapshot.toLine() = BreadCountLine(
@@ -448,7 +528,9 @@ class FirebaseBreadCountRepository(
         soldAsGroup = get<Double?>("soldAsGroup") ?: 0.0,
         staffBread = runCatching { get<Double?>("staffBread") }.getOrNull()
             ?: runCatching { get<Long?>("staffBread")?.toDouble() }.getOrNull() ?: 0.0,
-        wasteQuantity = get<Double?>("wasteQuantity")
+        wasteQuantity = get<Double?>("wasteQuantity"),
+        counted = runCatching { get<Boolean?>("counted") }.getOrNull() ?: true,
+        pickReason = get<String?>("pickReason") ?: ""
     )
 
     private fun DocumentSnapshot.readMillis(field: String): Long =
@@ -460,3 +542,10 @@ class FirebaseBreadCountRepository(
         runCatching { get<Timestamp?>(field)?.toMilliseconds()?.toLong() }.getOrNull()
             ?: runCatching { get<Long?>(field) }.getOrNull()
 }
+
+/**
+ * Id fijo del movimiento que un conteo escribe por pan y tipo: el cierre se puede repetir
+ * (se cayó el internet, doble toque) y cada movimiento entra una sola vez.
+ */
+internal fun countMovementId(countId: String, productId: String, type: String) =
+    "bc_${countId}_${productId}_$type"

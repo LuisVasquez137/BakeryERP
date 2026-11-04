@@ -100,7 +100,10 @@ data class CartLine(
     /** Empaque cobrado (la bolsa): sin producto ni inventario. Ver [PackagingItem]. */
     val packagingItemId: String = "",
     /** Recargo por tarjeta. Nunca está en el carrito visible: se agrega al cobrar. */
-    val cardSurcharge: Boolean = false
+    val cardSurcharge: Boolean = false,
+    /** Oferta aplicada por la caja ([priceCartWithPromotions]); [listUnitPrice] = el normal. */
+    val promotionId: String = "",
+    val listUnitPrice: Double = 0.0
 ) {
     val subtotal: Double get() = quantity * unitPrice
     val isGroup: Boolean get() = quickGroupId.isNotEmpty()
@@ -125,6 +128,8 @@ data class POSUiState(
      */
     val ingredientStockByIngredientId: Map<String, Double> = emptyMap(),
     val posCategories: List<POSCategory> = emptyList(),
+    /** Ofertas de la sucursal, en vivo (todas; cuál aplica lo decide [priceCartWithPromotions]). */
+    val promotions: List<com.bakery.erp.model.Promotion> = emptyList(),
     /**
      * Empaques que se cobran (bolsa, caja), activos. Vacío en la panadería que no cobra la
      * bolsa: entonces el POS no muestra los botones.
@@ -284,7 +289,9 @@ class POSViewModel(
     /** Cuentas en espera del turno. */
     private val heldCartRepository: com.bakery.erp.domain.HeldCartRepository,
     /** Bitácora de cajas: descartar una cuenta en espera queda registrado. */
-    private val cashAuditRepository: com.bakery.erp.domain.CashAuditRepository
+    private val cashAuditRepository: com.bakery.erp.domain.CashAuditRepository,
+    /** Ofertas por producto de la sucursal. */
+    private val promotionRepository: com.bakery.erp.domain.PromotionRepository
 ) : ViewModel() {
 
     private var organizationName: String = ""
@@ -294,6 +301,7 @@ class POSViewModel(
 
     private var stockObserveJob: Job? = null
     private var categoriesObserveJob: Job? = null
+    private var promotionsObserveJob: Job? = null
     private var sessionObserveJob: Job? = null
     private var pendingObserveJob: Job? = null
     private var packagingObserveJob: Job? = null
@@ -347,6 +355,7 @@ class POSViewModel(
                 observeStocks(companyId, result.session.branchId)
                 loadIngredientStock(companyId, result.session.branchId, result.products)
                 observePOSCategories(companyId, result.session.branchId)
+                observePromotions(companyId, result.session.branchId)
                 observePackagingItems(companyId)
                 observeCardRules(companyId)
                 observeHeldCarts(companyId, result.session.id)
@@ -422,6 +431,55 @@ class POSViewModel(
                     _uiState.update { it.copy(ingredientStockByIngredientId = stocks) }
                 }
         }
+    }
+
+    /**
+     * En vivo: si otra caja vende las últimas unidades de la oferta o la encargada la termina,
+     * el carrito abierto se vuelve a calcular. Si no se pueden leer, se cobra a precio normal:
+     * una oferta nunca puede impedir una venta.
+     */
+    private fun observePromotions(companyId: String, branchId: String) {
+        promotionsObserveJob?.cancel()
+        promotionsObserveJob = viewModelScope.launch {
+            promotionRepository.observeForBranch(companyId, branchId)
+                .catch { emit(emptyList()) }
+                .collect { list ->
+                    _uiState.update { it.copy(promotions = list) }
+                    if (!_uiState.value.isCheckingOut) {
+                        _uiState.update { it.copy(cart = withPromotions(it.cart)) }
+                    }
+                }
+        }
+    }
+
+    /** Hora local del aparato: las cajas están en la sucursal. */
+    private fun promotionClock(): PromotionClock {
+        // Se pide una vez por ficha en cada redibujo: se calcula una vez por minuto.
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val minute = nowMs / 60_000
+        promotionClockCache?.takeIf { it.first == minute }?.let { return it.second }
+        val now = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(TimeZone.currentSystemDefault())
+        return PromotionClock(
+            date = now.date.toString(),
+            isoWeekday = now.dayOfWeek.ordinal + 1,
+            minuteOfDay = now.hour * 60 + now.minute
+        ).also { promotionClockCache = minute to it }
+    }
+    private var promotionClockCache: Pair<Long, PromotionClock>? = null
+
+    /** El carrito con las ofertas vigentes aplicadas. A revendedor no se le aplican. */
+    private fun withPromotions(cart: List<CartLine>): List<CartLine> {
+        val s = _uiState.value
+        return priceCartWithPromotions(cart, s.productsById, s.promotions, promotionClock(),
+            enabled = s.resellerSale == null)
+    }
+
+    /** La oferta que aplica ahora a [product] (para la ficha del POS), o null. */
+    fun activePromotionFor(product: Product): com.bakery.erp.model.Promotion? {
+        val s = _uiState.value
+        if (s.resellerSale != null) return null
+        val c = promotionClock()
+        return com.bakery.erp.model.bestPromotion(s.promotions, product.id, product.salePrice, c.date, c.isoWeekday, c.minuteOfDay)
     }
 
     private fun observePOSCategories(companyId: String, branchId: String) {
@@ -564,7 +622,8 @@ class POSViewModel(
                 _uiState.update {
                     it.copy(
                         isHoldBusy = false,
-                        cart = lines - gone.toSet(),
+                        cart = priceCartWithPromotions(lines - gone.toSet(), it.productsById, it.promotions,
+                            promotionClock(), enabled = true),
                         resellerSale = null,
                         error = if (gone.isNotEmpty())
                             "Otra caja ya recibió ${gone.joinToString { g -> g.productName }}; se quitó de la cuenta."
@@ -774,7 +833,7 @@ class POSViewModel(
         val offer = product.id !in declinedPortionPrompts && shouldOfferPortioning(
             product, inCart, stockOf(product.id), stockOf(product.portionOfProductId)
         )
-        _uiState.update { it.copy(cart = newCart, portionPrompt = if (offer) product else it.portionPrompt) }
+        _uiState.update { it.copy(cart = withPromotions(newCart), portionPrompt = if (offer) product else it.portionPrompt) }
     }
 
     /** "Ahora no": la venta sigue (queda el aviso de sobreventa) y no se insiste en esta cuenta. */
@@ -847,7 +906,7 @@ class POSViewModel(
         val newCart = _uiState.value.cart.map {
             if (it.key == key) it.copy(quantity = newQuantity) else it
         }
-        _uiState.update { it.copy(cart = newCart) }
+        _uiState.update { it.copy(cart = withPromotions(newCart)) }
     }
 
     fun removeLine(key: String) {
@@ -1244,6 +1303,8 @@ class POSViewModel(
                         priceSource = line.priceSource,
                         // stockDeducted lo decide el repo al persistir
                         stockDeducted = false,
+                        promotionId = line.promotionId,
+                        listUnitPrice = line.listUnitPrice,
                         linkedIngredientId = product?.linkedIngredientId.orEmpty(),
                         linkedIngredientName = product?.linkedIngredientName.orEmpty(),
                         ingredientUnitsPerSale = product?.ingredientUnitsPerSale ?: 0.0,
@@ -2169,10 +2230,16 @@ class POSViewModel(
         val resale = state.resellerSale
         val categoriesById = state.posCategories.associateBy { it.id }
         val dropped = mutableListOf<String>()
-        val repriced = state.cart.mapNotNull { line ->
+        // Primero las ofertas: a revendedor no se le aplican (vuelven a una línea normal) y al
+        // volver a mostrador se aplican otra vez.
+        val withOffers = priceCartWithPromotions(state.cart, state.productsById, state.promotions,
+            promotionClock(), enabled = resale == null)
+        val repriced = withOffers.mapNotNull { line ->
             when {
                 // La bolsa vale lo mismo para todos: no está en ninguna lista de precios.
                 line.isRestaurant || line.isPackaging -> line
+                // Ya tiene el precio de oferta: repreciarla la devolvería al normal.
+                line.priceSource == SaleLinePriceSource.PROMOTION -> line
                 line.isGroup -> {
                     val price = categoriesById[line.quickGroupId]?.let { groupPriceFor(it) }
                     if (price == null) { dropped += line.productName; null }

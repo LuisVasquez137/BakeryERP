@@ -273,6 +273,51 @@ function absorberRecargo(lines, recargo) {
   return out;
 }
 
+/**
+ * Las líneas de una venta (documentos de `sales/{id}/lines`) como renglones de factura.
+ *
+ * - El recargo por tarjeta no va descrito: se reparte entre los productos de la MISMA venta. Si
+ *   la venta solo trae el recargo (el cobro fue de cuentas del restaurante), se devuelve marcado
+ *   y certificarVentas lo reparte entre todas las líneas del DTE.
+ * - El descuento del encabezado (colaborador, promoción de ComandaYa) se reparte entre las
+ *   líneas: la SAT lo pide por item, no global.
+ * - Oferta (nov 2026, `promotionId` + `listUnitPrice`): la factura muestra el precio NORMAL con
+ *   su descuento. Se guarda por unidad y se suma al final, para que no se reste del descuento del
+ *   encabezado y no se duplique si el recargo parte una línea en dos.
+ * - El domicilio de una cuenta del restaurante no viene como línea y no lleva el descuento de la
+ *   comida: sin esta línea la factura sale por menos de lo cobrado.
+ */
+function lineasFacturables(todas, sale) {
+  const recargo = todas.filter((l) => l.cardSurcharge === true)
+    .reduce((a, l) => a + (Number(l.subtotal) || (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0)), 0);
+  const productos = todas.filter((l) => l.cardSurcharge !== true).map((l) => {
+    const unit = Number(l.unitPrice) || 0;
+    const list = Number(l.listUnitPrice) || 0;
+    const ofertaPorUnidad = l.promotionId && list > unit ? r2(list - unit) : 0;
+    return {
+      description: l.productName || l.quickGroupName || "Producto",
+      qty: Number(l.quantity) || 0,
+      unitPrice: ofertaPorUnidad > 0 ? list : unit,
+      discount: Number(l.discount) || 0,
+      ofertaPorUnidad,
+    };
+  });
+  const lines = recargo > 0.004
+    ? (productos.length ? absorberRecargo(productos, recargo)
+      : [{ description: "Recargo", qty: 1, unitPrice: recargo, discount: 0, recargoPendiente: true }])
+    : productos;
+  const yaPorLinea = lines.reduce((a, l) => a + (Number(l.discount) || 0), 0);
+  const pendiente = Math.max(0, (Number(sale.discount) || 0) - yaPorLinea);
+  const conDescuento = pendiente > 0.004 ? prorateDiscount(lines, pendiente) : lines;
+  const conOferta = conDescuento.map(({ ofertaPorUnidad, ...l }) => (ofertaPorUnidad > 0
+    ? { ...l, discount: r2((Number(l.discount) || 0) + ofertaPorUnidad * (Number(l.qty) || 0)) }
+    : l));
+  const domicilio = Number(sale.externalDeliveryFee) || 0;
+  return domicilio > 0.004
+    ? [...conOferta, { description: "Servicio a domicilio", qty: 1, unitPrice: domicilio, discount: 0 }]
+    : conOferta;
+}
+
 // ── Emisor / receptor ───────────────────────────────────────────────────────
 
 function buildContacto(correo) {
@@ -406,6 +451,7 @@ module.exports = {
   buildItems,
   prorateDiscount,
   absorberRecargo,
+  lineasFacturables,
   referenciaInterna,
   frasesLegibles,
   numeroALetras,

@@ -50,6 +50,8 @@ object FinishedMovementType {
      * a costo. Lo escribe el servidor al llegar la cuenta de ComandaYa. Ver `RestaurantDish`.
      */
     const val CONSUMO_RESTAURANTE = "CONSUMO_RESTAURANTE"
+    /** Se lo llevó un dueño, a costo, a cuenta de su sueldo (ver CounterRemovalKind.ADMIN_ACCOUNT). */
+    const val CUENTA_ADMINISTRADOR = "CUENTA_ADMINISTRADOR"
 
     fun label(type: String) = when (type) {
         RECEPCION     -> "Recepción"
@@ -64,6 +66,7 @@ object FinishedMovementType {
         CORTESIA      -> "Regalo"
         PAN_COLABORADOR -> "Pan de colaborador"
         CONSUMO_RESTAURANTE -> "Usado en restaurante"
+        CUENTA_ADMINISTRADOR -> "A cuenta del administrador"
         else         -> "Desconocido"
     }
 }

@@ -58,9 +58,13 @@ class FirebaseFinishedStockRepository(
         companyId: String, branchId: String, productId: String,
         fromMillis: Long?, untilMillis: Long?
     ): List<FinishedStockMovement> {
-        val all = movementsCol(companyId).get().documents
+        // Dos igualdades: Firestore las resuelve con los índices de un campo, sin índice
+        // compuesto. Antes se leía el Kardex de TODA la empresa para mostrar un producto.
+        val all = movementsCol(companyId)
+            .where { "branchId" equalTo branchId }
+            .where { "productId" equalTo productId }
+            .get().documents
             .map { it.toMovement() }
-            .filter { it.branchId == branchId && it.productId == productId }
         return all
             .filter { fromMillis == null || it.createdAt >= fromMillis }
             .filter { untilMillis == null || it.createdAt <= untilMillis }
@@ -91,6 +95,30 @@ class FirebaseFinishedStockRepository(
                 createdAt = if (movement.createdAt == 0L) now else movement.createdAt
             )
             set(moveRef, finalMove.toMap())
+        }
+    }
+
+    override suspend fun applyMovementOnce(
+        companyId: String,
+        movementId: String,
+        movement: FinishedStockMovement
+    ): Boolean {
+        val docId = finishedStockDocId(movement.branchId, movement.productId)
+        val stockRef = stocksCol(companyId).document(docId)
+        val moveRef = movementsCol(companyId).document(movementId)
+        return firestore.runTransaction {
+            // Las lecturas antes que las escrituras (regla de las transacciones).
+            val already = get(moveRef).exists
+            if (already) return@runTransaction false
+            val snap = get(stockRef)
+            val current = if (snap.exists) snap.toStock() else null
+            val now = Clock.System.now().toEpochMilliseconds()
+            set(stockRef, nextStock(docId, current, movement, now).toMap())
+            set(moveRef, movement.copy(
+                id = movementId,
+                createdAt = if (movement.createdAt == 0L) now else movement.createdAt
+            ).toMap())
+            true
         }
     }
 

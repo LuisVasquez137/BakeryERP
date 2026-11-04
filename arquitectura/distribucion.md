@@ -226,6 +226,47 @@ Plano `companies/{c}/finishedStocks/{branchId}_{productId}` con `currentStock` +
 
 **Tipos**: RECEPCION (auto), VENTA, MERMA, AJUSTE, TRANSFERENCIA (traslado entre sucursales, ± con costo), DEVOLUCION, PORCIONADO.
 
+### Kardex en tabla y conteo que no se repite (3 nov 2026)
+
+Las encargadas veían productos en negativo y el sistema decía Q1,700 de merma en noviembre.
+Diagnóstico con datos (`functions/tools/inspect-stock-integrity.js`, `inspect-merma-sources.js`):
+
+- **Kardex en tabla** (`FinishedStockMovementListScreen`): Había · Cambio · Quedó, fila en rojo
+  cuando queda negativo. El movimiento **no guarda saldo** (el cobro del POS suma en el servidor
+  sin internet y no lo conoce), así que se reconstruye sumando todo el historial
+  (`model/KardexBalance.kt::buildKardexTable`, `KardexBalanceTest`); si la suma no cuadra con
+  `currentStock` la pantalla lo dice. `getMovementsForProduct` ahora filtra en el servidor por
+  sucursal + producto (antes leía el Kardex de toda la empresa).
+- **Cierre del conteo repetible** (Bombero 29 oct se aplicó dos veces por doble toque; Almolonga
+  29 oct se cayó a medias, quedó DRAFT y se reaplicó al día siguiente): los movimientos del
+  conteo llevan id fijo `bc_{conteo}_{producto}_{tipo}` y entran con
+  `FinishedStockRepository.applyMovementOnce` (lee el movimiento en la misma transacción; si
+  existe, no hace nada). La ventana de ventas de grupo se escribe en el encabezado **antes** del
+  primer movimiento y queda congelada, así un reintento reparte lo mismo; el conteo siguiente
+  arranca en `salesWindowUntil` del anterior (no en `closedAt`, que con un reintento tardío se
+  comería ventas). Guarda de doble toque en `BreadCountViewModel.closeCount`.
+- **Los negativos entran al conteo** (`currentStock != 0`, contado prellenado en 0): antes solo
+  los positivos, y un negativo nunca se corregía. Subir de negativo a 0 no cuenta como sobrante.
+- **No se "devuelven" duplicados viejos al stock**: cada conteo cerrado deja la existencia igual
+  a lo contado, así que el conteo siguiente ya los absorbió (salieron como sobrante). Devolverlos
+  dejaría el inventario mal. `tools/repair-counts-nov2026.js` solo anota los movimientos, anula
+  los borradores colgados (`BreadCount.voidReason`, van CLOSED para que ninguna versión de la app
+  los cierre, líneas con merma 0) y une el "Chile En Escabeche" repetido.
+- **Conteo de la noche a ciegas y por muestra** (`BreadCount.blind`): contar ~150 productos
+  diario no se sostiene, y lo vendido suelto ya se descuenta al cobrar. `openOrResume` arma la
+  lista con `selectNightCountProducts` (`model/NightCountSelection.kt`, tests): todo el pan de
+  grupo (sin conteo no hay reparto de la venta), los negativos, los de precio ≥ Q25, hasta 5 de
+  los que más descuadraron en el último conteo y 10 al azar (semilla = hora de apertura). Lo
+  que no está en la lista no se toca. Dos pasos: **contar** (no se ve esperado ni diferencias,
+  renglón vacío = `counted=false`, "No hay ninguno" = 0 explícito; no se puede seguir con
+  vacíos) → `lockCounts` ("Terminé de contar", `countsLockedAt`) → **revisar** (los números ya no
+  cambian, también en `updateLine`; recién se ve qué no cuadró y se pone la razón) → cerrar.
+  Conteos viejos (`blind=false`) siguen con el formulario prellenado. **Ojo transición**: un
+  conteo a ciegas cerrado desde una app vieja toma los vacíos como 0 → merma enorme; instalar en
+  todos los aparatos de la sucursal a la vez.
+- Pendiente conocido: `expectedStock` es la foto al ABRIR el conteo; ventas sueltas o
+  recepciones mientras está abierto se vuelven merma/sobrante falso (medido: Q48 en una semana).
+
 **La lista no sale solo de los documentos de stock** (`model/StoreInventory.kt::buildStoreInventoryRows`,
 tests en `StoreInventoryTest`). Un `FinishedProductStock` nace con el primer movimiento, así que
 un producto de reventa recién dado de alta no aparecía en ninguna sucursal —ni en 0— y no había

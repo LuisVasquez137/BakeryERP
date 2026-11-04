@@ -446,6 +446,33 @@ describe('fase 4', () => {
     await assertSucceeds(setDoc(doc(as('posAdmin'), 'companies/orgA/paymentRules/card'), { surchargeMode: 'BELOW' }));
   });
 
+  test('ofertas: la encargada con permiso, hasta 50%; la caja solo suma lo vendido', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users/ofertasA'), profile({ permissions: ['MANAGE_PROMOTIONS', 'OPERATE_POS'], branchIds: ['b1'] }));
+      await setDoc(doc(db, 'companies/orgA/products/pastel'), { name: 'Porción', salePrice: 18 });
+    });
+    const promo = (over) => ({ branchId: 'b1', productId: 'pastel', promoPrice: 12, soldUnits: 0, active: true, ...over });
+    const enc = as('ofertasA');
+    await assertSucceeds(setDoc(doc(enc, 'companies/orgA/promotions/o1'), promo()));
+    await assertSucceeds(setDoc(doc(enc, 'companies/orgA/promotions/o2'), promo({ promoPrice: 9 })));
+    // Más del 50%: solo el dueño.
+    await assertFails(setDoc(doc(enc, 'companies/orgA/promotions/o3'), promo({ promoPrice: 8.99 })));
+    await assertSucceeds(setDoc(doc(as('ownerA'), 'companies/orgA/promotions/o3'), promo({ promoPrice: 2 })));
+    // Otra sucursal o sin permiso: no.
+    await assertFails(setDoc(doc(enc, 'companies/orgA/promotions/o4'), promo({ branchId: 'b2' })));
+    const caj = as('cajeraA');
+    await assertFails(setDoc(doc(caj, 'companies/orgA/promotions/o5'), promo()));
+    // La caja suma lo vendido, pero no puede cambiar el precio ni terminarla.
+    await assertSucceeds(updateDoc(doc(caj, 'companies/orgA/promotions/o1'), { soldUnits: 3 }));
+    await assertFails(updateDoc(doc(caj, 'companies/orgA/promotions/o1'), { promoPrice: 1 }));
+    await assertFails(updateDoc(doc(caj, 'companies/orgA/promotions/o1'), { active: false }));
+    // Terminarla: la encargada sí; cambiarle el precio después, no.
+    await assertSucceeds(updateDoc(doc(enc, 'companies/orgA/promotions/o1'), { active: false, endedByUserName: 'X', endedAt: 1 }));
+    await assertFails(updateDoc(doc(enc, 'companies/orgA/promotions/o2'), { promoPrice: 1 }));
+    await assertFails(deleteDoc(doc(enc, 'companies/orgA/promotions/o2')));
+  });
+
   test('tesorería: solo el dueño (o MANAGE_TREASURY) ve y mueve saldos', async () => {
     const own = as('ownerA');
     await assertSucceeds(setDoc(doc(own, 'companies/orgA/moneyAccounts/caja'), { name: 'Caja general', openingBalance: 1000 }));

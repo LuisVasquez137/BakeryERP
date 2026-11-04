@@ -4,6 +4,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.TimeZone
 import com.bakery.erp.model.formatPeriodLabel
 import com.bakery.erp.model.standardCostDocId
+import com.bakery.erp.model.previousPeriod
 import com.bakery.erp.domain.PriceListRepository
 import com.bakery.erp.domain.PriceSource
 import com.bakery.erp.domain.ResolvedPrice
@@ -190,9 +191,22 @@ class FirebasePriceListRepository(
         )
     }
 
-    private suspend fun standardCostFor(companyId: String, productId: String): ResolvedPrice? {
+    override suspend fun getStandardUnitCost(companyId: String, productId: String): ResolvedPrice? {
+        val period = currentCostPeriod()
+        return standardCostFor(companyId, productId, period)
+            ?: standardCostFor(companyId, productId, previousPeriod(period))
+    }
+
+    private fun currentCostPeriod(): String {
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-        val period = "${now.year}-${now.monthNumber.toString().padStart(2, '0')}"
+        return "${now.year}-${now.monthNumber.toString().padStart(2, '0')}"
+    }
+
+    private suspend fun standardCostFor(
+        companyId: String,
+        productId: String,
+        period: String = currentCostPeriod()
+    ): ResolvedPrice? {
         val snap = runCatching {
             firestore.collection("companies/$companyId/standardCosts")
                 .document(standardCostDocId(period, productId)).get()

@@ -179,9 +179,23 @@ class BreadCountViewModel(
         }
     }
 
-    fun closeCount(companyId: String, countId: String, notes: String?, currentUser: User) {
+    /** "Terminé de contar": bloquea los números; el encabezado llega por el listener. */
+    fun lockCounts(companyId: String, countId: String) {
+        if (_uiState.value.isLoading) return
+        _uiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, isClosed = false) }
+            runCatching { repo.lockCounts(companyId, countId) }
+                .onSuccess { _uiState.update { it.copy(isLoading = false) } }
+                .onFailure { err -> _uiState.update { it.copy(isLoading = false, error = err.message) } }
+        }
+    }
+
+    fun closeCount(companyId: String, countId: String, notes: String?, currentUser: User) {
+        // Doble toque: el segundo cierre corría a la vez que el primero (Bombero, 29 oct).
+        // El repositorio ya no duplica, pero tampoco hay por qué hacer el trabajo dos veces.
+        if (_uiState.value.isLoading) return
+        _uiState.update { it.copy(isLoading = true, error = null, isClosed = false) }
+        viewModelScope.launch {
             runCatching {
                 repo.closeCount(companyId, countId, notes, currentUser.id, currentUser.displayName)
             }.onSuccess { closed ->

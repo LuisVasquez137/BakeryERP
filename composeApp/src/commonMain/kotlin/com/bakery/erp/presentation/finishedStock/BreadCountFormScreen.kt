@@ -65,6 +65,7 @@ import com.bakery.erp.model.Permission
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.model.BreadCountReason
 import com.bakery.erp.model.BreadCountStatus
+import com.bakery.erp.model.isCountingStep
 import com.bakery.erp.model.GroupAllocation
 import com.bakery.erp.model.GroupSalesWindow
 import com.bakery.erp.model.allocateGroupSales
@@ -102,6 +103,8 @@ fun BreadCountFormScreen(
     val snackbar = remember { SnackbarHostState() }
     var notes by rememberSaveable { mutableStateOf("") }
     var showConfirm by remember { mutableStateOf(false) }
+    var showLockConfirm by remember { mutableStateOf(false) }
+    var onlyMissing by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(companyId, countId) {
         if (companyId.isNotEmpty()) viewModel.observeCount(companyId, countId)
@@ -116,6 +119,12 @@ fun BreadCountFormScreen(
     val header = state.currentCount
     val lines = state.currentLines
     val isClosed = header?.status == BreadCountStatus.CLOSED
+    // Conteo a ciegas: paso 1 contar (sin esperado, sin diferencias), paso 2 revisar (números
+    // bloqueados, recién ahí se ve qué falta y se pone la razón).
+    val blind = header?.blind == true
+    val counting = header?.isCountingStep == true
+    val reviewing = blind && !isClosed && !counting
+    val missingCount = lines.filter { !it.counted }
     val window = state.groupWindow
     val groupOfProduct = window?.groupOfProduct.orEmpty()
     // Del faltante de un pan del grupo, lo primero que se descuenta es lo vendido como grupo;
@@ -195,7 +204,7 @@ fun BreadCountFormScreen(
                             }
                         }
                     }
-                    if (canSeeValue) item(key = "kpis") {
+                    if (canSeeValue && !counting) item(key = "kpis") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             KpiBox(label = "Mermas (valor)",
                                 value = "Q ${totalShortage.fmtMoney(2)}",
@@ -205,7 +214,7 @@ fun BreadCountFormScreen(
                                 color = if (totalSurplus > 0) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    if (window != null && window.groupProductIds.isNotEmpty()) item(key = "group") {
+                    if (!counting && window != null && window.groupProductIds.isNotEmpty()) item(key = "group") {
                         GroupSalesCard(
                             window = window,
                             allocation = allocation,
@@ -215,7 +224,30 @@ fun BreadCountFormScreen(
                             onRefresh = { viewModel.refreshGroupSales(companyId, countId) }
                         )
                     }
-                    items(lines, key = { it.id }) { line ->
+                    if (counting) item(key = "howto") {
+                        BlindCountHelp(
+                            missing = missingCount.size,
+                            total = lines.size,
+                            onlyMissing = onlyMissing,
+                            onToggleOnlyMissing = { onlyMissing = !onlyMissing }
+                        )
+                    }
+                    // Paso 2: solo lo que no cuadró; lo demás ya está bien y no hace falta verlo.
+                    val shown = when {
+                        counting && onlyMissing -> lines.filter { !it.counted }
+                        counting -> lines.sortedWith(compareBy({ groupOfProduct[it.productId] == null }, { it.productName }))
+                        reviewing -> lines.filter { it.countedStock != it.expectedStock }
+                        else -> lines
+                    }
+                    if (reviewing) item(key = "review") {
+                        Text(
+                            "Ya no se pueden cambiar los números. ${lines.size - shown.size} productos cuadraron; " +
+                                "abajo los que no. Poné la razón de lo que falta y cerrá.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandColors.TextSlate
+                        )
+                    }
+                    items(shown, key = { it.id }) { line ->
                         LineRow(
                             line = line,
                             imageUrl = state.productImages[line.productId],
@@ -223,6 +255,8 @@ fun BreadCountFormScreen(
                             soldAsGroup = soldOf(line),
                             staffBread = staffOf(line),
                             readOnly = isClosed,
+                            blind = counting,
+                            countLocked = reviewing,
                             onChange = { updated -> viewModel.updateLine(companyId, countId, updated) }
                         )
                     }
@@ -237,7 +271,26 @@ fun BreadCountFormScreen(
                     }
                 }
 
-                if (!isClosed) {
+                if (counting) {
+                    Column(
+                        Modifier.fillMaxWidth().navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (missingCount.isEmpty()) showLockConfirm = true else onlyMissing = true
+                            },
+                            enabled = !state.isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (missingCount.isEmpty()) "Terminé de contar"
+                                else "Faltan ${missingCount.size} por contar",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (!isClosed) {
                     Column(
                         Modifier.fillMaxWidth().navigationBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -265,6 +318,25 @@ fun BreadCountFormScreen(
                 }
             }
         }
+    }
+
+    if (showLockConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLockConfirm = false },
+            title = { Text("¿Terminaste de contar?") },
+            text = {
+                Text("Después ya no se pueden cambiar los números. Si tenés duda de alguno, " +
+                    "volvé a contarlo antes de seguir.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLockConfirm = false
+                    onlyMissing = false
+                    viewModel.lockCounts(companyId, countId)
+                }) { Text("Sí, terminé", fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton(onClick = { showLockConfirm = false }) { Text("Seguir contando") } }
+        )
     }
 
     if (showConfirm && user != null && header != null) {
@@ -378,10 +450,19 @@ private fun LineRow(
     soldAsGroup: Double,
     staffBread: Double,
     readOnly: Boolean,
+    blind: Boolean = false,
+    countLocked: Boolean = false,
     onChange: (BreadCountLine) -> Unit
 ) {
+    // Conteo nuevo (trae pickReason): vacío = sin contar y un 0 escrito se ve como 0. En los
+    // viejos el 0 se mostraba vacío (venían prellenados con lo esperado).
+    val isNewCount = line.pickReason.isNotEmpty()
     var countedText by rememberSaveable(line.id) {
-        mutableStateOf(if (line.countedStock == 0.0) "" else line.countedStock.fmt(0))
+        mutableStateOf(when {
+            !line.counted -> ""
+            line.countedStock == 0.0 && !isNewCount -> ""
+            else -> line.countedStock.fmt(0)
+        })
     }
     val parsed = countedText.toDoubleOrNull() ?: 0.0
     val diff = parsed - line.expectedStock
@@ -413,14 +494,27 @@ private fun LineRow(
                 Column(Modifier.weight(1f)) {
                     Text(line.productName, fontWeight = FontWeight.SemiBold,
                         style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                    Text(
+                    if (blind) {
+                        Text(
+                            if (line.counted) "Contado" else "Sin contar",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (line.counted) FontWeight.Normal else FontWeight.SemiBold,
+                            color = if (line.counted) BrandColors.Success else BrandColors.AccentDeep
+                        )
+                    } else Text(
                         "Esperado ${line.expectedStock.fmt(0)}" +
                             if (diff != 0.0) " · Dif. ${if (diff > 0) "+" else ""}${diff.fmt(0)}" else "",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (diff != 0.0) FontWeight.SemiBold else FontWeight.Normal,
                         color = diffColor
                     )
-                    if (groupName != null && diff < 0) {
+                    if (line.expectedStock < 0) {
+                        Text("El sistema lo tiene en negativo: se vendió antes de registrar la " +
+                                "entrada. Contá lo que hay; al cerrar queda en ese número.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrandColors.MutedSlate)
+                    }
+                    if (!blind && groupName != null && diff < 0) {
                         Text("Vendido ($groupName) ${sold.fmt(0)}" +
                                 (if (staff > 0) " · colaboradores ${staff.fmt(0)}" else "") +
                                 " · merma ${waste.fmt(0)}",
@@ -433,20 +527,29 @@ private fun LineRow(
                 OutlinedTextField(
                     value = countedText,
                     onValueChange = {
-                        if (readOnly) return@OutlinedTextField
+                        if (readOnly || countLocked) return@OutlinedTextField
                         countedText = it.filter { c -> c.isDigit() || c == '.' }
-                        val newParsed = countedText.toDoubleOrNull() ?: 0.0
-                        onChange(line.copy(countedStock = newParsed))
+                        val newParsed = countedText.toDoubleOrNull()
+                        onChange(
+                            if (isNewCount) line.copy(countedStock = newParsed ?: 0.0, counted = newParsed != null)
+                            else line.copy(countedStock = newParsed ?: 0.0)
+                        )
                     },
-                    placeholder = { Text("0") },
+                    placeholder = { Text(if (blind) "?" else "0") },
                     singleLine = true,
-                    readOnly = readOnly,
+                    readOnly = readOnly || countLocked,
                     textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.width(84.dp)
                 )
             }
-            if (waste > 0) {
+            if (blind && !line.counted) {
+                TextButton(onClick = {
+                    countedText = "0"
+                    onChange(line.copy(countedStock = 0.0, counted = true))
+                }) { Text("No hay ninguno") }
+            }
+            if (!blind && waste > 0) {
                 Spacer(Modifier.height(6.dp))
                 ReasonPicker(
                     selected = line.reason,
@@ -503,6 +606,29 @@ private fun ReasonPicker(selected: String, onSelect: (String) -> Unit, enabled: 
                     onClick = { onSelect(code); expanded = false }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BlindCountHelp(missing: Int, total: Int, onlyMissing: Boolean, onToggleOnlyMissing: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = BrandColors.PrimaryContainer)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Contá lo que hay en el estante", fontWeight = FontWeight.SemiBold, color = BrandColors.Primary)
+            Text(
+                "Hoy tocan $total productos: todo el pan de grupo, los que el sistema tiene en negativo, " +
+                    "los caros y algunos al azar. Lo que no está en la lista no hace falta contarlo. " +
+                    "Si no hay ninguno, tocá «No hay ninguno»: dejarlo vacío no cuenta como 0.",
+                style = MaterialTheme.typography.bodySmall,
+                color = BrandColors.TextSlate
+            )
+            if (missing > 0) TextButton(onClick = onToggleOnlyMissing) {
+                Text(if (onlyMissing) "Ver todos" else "Ver solo los $missing que faltan")
+            } else Text("Ya contaste todos.", style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold, color = BrandColors.Success)
         }
     }
 }

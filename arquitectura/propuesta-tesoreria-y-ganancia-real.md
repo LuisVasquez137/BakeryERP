@@ -572,3 +572,18 @@ la bonificación de Q250 ya va dentro del salario.
 - Pendiente: pago del IGSS al instituto (laboral retenido + patronal) — hoy anotarlo como costo fijo o
   "Otro egreso"; aguinaldo y bono 14.
 
+### Estado de resultados + punto de equilibrio (2 nov)
+- `domain/IncomeStatement.kt::incomeStatement` con LOS MISMOS insumos que `branchResults`, y su
+  `profit` = `BranchResultsMonth.companyCheck` (test `IncomeStatementTest`). Se calcula en
+  `BranchResultViewModel` (estado `statement`, `pace`); pantalla `IncomeStatementScreen`, ruta
+  `reports/income-statement`, primer reporte del grupo de costos (`VIEW_FINANCIAL_REPORT`).
+- Renglones: ventas − materia prima − reventa = utilidad bruta; fijos (planilla y prestaciones,
+  reparto, sueldo del dueño `sueldo_dueno_*`, `fijo_*` por categoría, renta POS) y variables
+  (comisión POS `pos_comision_*` y el resto de gastos por categoría).
+- Punto de equilibrio = fijos ÷ (1 − variables/ventas). Los fijos incluyen `fixedNotYetPosted`:
+  costos fijos del presupuesto sin anotar y sueldo del dueño sin pagar (de `treasurySettings`;
+  quien no es OWNER lee 0). No restan a la ganancia hasta que pasen.
+- `BreakEvenPace` (solo mes en curso): necesario a hoy = PE × día/días del mes, arriba/abajo y
+  cuánto vender por día el resto del mes.
+- Limitación: inventario por compras del mes (sin conteo valorizado inicio/fin).
+

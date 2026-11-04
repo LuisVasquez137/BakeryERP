@@ -47,8 +47,19 @@ data class SaleLine(
      * Recargo por pagar con tarjeta ([CardPaymentRules]). Va en el ticket, pero NO descrito en
      * la factura: el servidor lo reparte entre los productos (`absorberRecargo`).
      */
-    val cardSurcharge: Boolean = false
+    val cardSurcharge: Boolean = false,
+    /**
+     * Oferta con la que salió ([Promotion]); vacío = precio normal. [unitPrice] ya es el de
+     * oferta; [listUnitPrice] es el normal, para que la factura muestre el descuento y el
+     * reporte diga cuánto se dejó de cobrar.
+     */
+    val promotionId: String = "",
+    val listUnitPrice: Double = 0.0
 )
+
+/** Lo que se dejó de cobrar en esta línea por la oferta. */
+val SaleLine.promotionDiscount: Double
+    get() = if (promotionId.isEmpty()) 0.0 else ((listUnitPrice - unitPrice) * quantity).coerceAtLeast(0.0)
 
 /** `true` si la línea cobra un empaque (la bolsa) y no pan. */
 val SaleLine.isPackaging: Boolean
@@ -77,6 +88,8 @@ object SaleLinePriceSource {
     const val CARD_SURCHARGE     = "CARD_SURCHARGE"
     /** Entrega de un anticipo ("Entregar"): el precio que se le dijo al cliente al dejarlo. */
     const val DEPOSIT_AGREED     = "DEPOSIT_AGREED"
+    /** Precio de oferta ([Promotion]), aplicado solo por la caja. */
+    const val PROMOTION          = "PROMOTION"
 }
 
 /** Clave con la que una línea de grupo entra al desglose por producto de los reportes. */

@@ -215,7 +215,29 @@ service cloud.firestore {
         && (!isTreasury(collection) || hasPermission('MANAGE_TREASURY'))
         // Cuentas bancarias (banco y número, sin saldo) y terminales POS: todos las leen —la
         // cajera necesita el número para depositar—, solo quien maneja la tesorería las cambia.
-        && (!(collection in ['bankAccounts', 'posTerminals']) || hasPermission('MANAGE_TREASURY'));
+        && (!(collection in ['bankAccounts', 'posTerminals']) || hasPermission('MANAGE_TREASURY'))
+        && (collection != 'promotions' || promotionWriteOk(companyId));
+    }
+
+    // Ofertas (nov 2026, model/Promotion.kt). La caja solo suma lo vendido (`soldUnits`, en el
+    // paquete del cobro). Crear o terminar es de MANAGE_PROMOTIONS en su sucursal, y quien no es
+    // dueño no puede bajar más del 50% del precio del producto. Ninguna se borra.
+    function promotionWriteOk(companyId) {
+      return (request.method == 'update'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['soldUnits']))
+        || (request.method == 'update'
+              && hasPermission('MANAGE_PROMOTIONS')
+              && canAccessBranch(resource.data.get('branchId', ''))
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'endedByUserName', 'endedAt']))
+        || (request.method == 'create'
+              && hasPermission('MANAGE_PROMOTIONS')
+              && canAccessBranch(request.resource.data.get('branchId', ''))
+              && promotionPriceOk(companyId));
+    }
+
+    function promotionPriceOk(companyId) {
+      return me().role == 'OWNER'
+        || request.resource.data.promoPrice >= get(/databases/$(database)/documents/companies/$(companyId)/products/$(request.resource.data.productId)).data.salePrice * 0.5;
     }
 
     // Tesorería: cuánto dinero tiene el negocio en la caja general y en cada banco. Ni

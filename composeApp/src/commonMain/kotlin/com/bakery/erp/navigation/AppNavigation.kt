@@ -503,6 +503,7 @@ sealed class Screen(val route: String) {
     object StandardCostReport : Screen("reports/standard-cost")
     object DeliveryCostReport : Screen("reports/delivery-cost")
     object BranchResultReport : Screen("reports/branch-result")
+    object IncomeStatementReport : Screen("reports/income-statement")
 
     // Pedidos de clientes
     object CustomerOrderList : Screen("customerOrders")
@@ -523,6 +524,10 @@ sealed class Screen(val route: String) {
     }
     object OrganizationSettings : Screen("organization/settings")
     object FelSetup : Screen("fel/setup")
+    object Promotions : Screen("pos/promotions?branchId={branchId}") {
+        fun route(branchId: String?) =
+            if (branchId.isNullOrEmpty()) "pos/promotions" else "pos/promotions?branchId=$branchId"
+    }
     object CounterRemovals : Screen("pos/counterRemovals?branchId={branchId}") {
         fun route(branchId: String?) =
             if (branchId.isNullOrEmpty()) "pos/counterRemovals" else "pos/counterRemovals?branchId=$branchId"
@@ -708,6 +713,8 @@ fun AppNavigation(
                 navController.navigate(Screen.CashAudit.route(targetId))
             NotificationTarget.COUNTER_REMOVALS ->
                 navController.navigate(Screen.CounterRemovals.route(targetId))
+            NotificationTarget.PROMOTIONS ->
+                navController.navigate(Screen.Promotions.route(targetId))
             NotificationTarget.STOCK_TRANSFER_DETAIL ->
                 if (targetId.isNotEmpty()) navController.navigate(Screen.StockTransferDetail.route(targetId))
                 else navController.navigate(Screen.StockTransferList.route(null))
@@ -898,6 +905,7 @@ fun AppNavigation(
                 onNavigateToFelSetup = { navController.navigate(Screen.FelSetup.route) },
                 onNavigateToCashAudit = { navController.navigate(Screen.CashAudit.route(null)) },
                 onNavigateToCounterRemovals = { navController.navigate(Screen.CounterRemovals.route(null)) },
+                onNavigateToPromotions = { navController.navigate(Screen.Promotions.route(null)) },
                 onNavigateToStockTransfers = { navController.navigate(Screen.StockTransferList.route(null)) },
                 onNavigateToResellerApproval = { navController.navigate(Screen.ResellerApproval.route) },
                 onNavigateToNotificationTarget = ::navigateToNotificationTarget,
@@ -1370,6 +1378,14 @@ fun AppNavigation(
                     onNavigateToCashExpense = { sid -> navController.navigate(Screen.CashExpenseForm.route(sid)) },
                     onNavigateToSessionDetail = { sid -> navController.navigate(Screen.CashSessionDetail.route(sid)) },
                     onNavigateToRegisterSales = { b, r -> navController.navigate(Screen.RegisterSales.route(b, r)) },
+                    onSessionClosedElsewhere = {
+                        // A la lista de cajas, esté o no en la pila (se pudo entrar al POS por otro lado).
+                        if (!navController.popBackStack(Screen.POSHome.route, inclusive = false)) {
+                            navController.navigate(Screen.POSHome.route) {
+                                popUpTo(Screen.POSScreen.route) { inclusive = true }
+                            }
+                        }
+                    },
                     authViewModel = viewModel,
                     viewModel = posViewModel,
                     cashSessionViewModel = cashSessionViewModel,
@@ -2518,6 +2534,7 @@ fun AppNavigation(
                             com.bakery.erp.presentation.reports.ReportKey.BRANCH_SUPPLY -> Screen.BranchSupplyReport.route
                             com.bakery.erp.presentation.reports.ReportKey.FINANCIAL -> Screen.FinancialReport.route
                             com.bakery.erp.presentation.reports.ReportKey.BRANCH_RESULT -> Screen.BranchResultReport.route
+                            com.bakery.erp.presentation.reports.ReportKey.INCOME_STATEMENT -> Screen.IncomeStatementReport.route
                             com.bakery.erp.presentation.reports.ReportKey.PRODUCT_COST -> Screen.ProductCostReport.route
                             com.bakery.erp.presentation.reports.ReportKey.STANDARD_COST -> Screen.StandardCostReport.route
                             com.bakery.erp.presentation.reports.ReportKey.DELIVERY_COST -> Screen.DeliveryCostReport.route
@@ -2634,6 +2651,17 @@ fun AppNavigation(
                     user = state.user,
                     onNavigateBack = { navController.popBackStack() },
                     viewModel = payrollRunViewModel
+                )
+            }
+        }
+        composable(Screen.IncomeStatementReport.route) {
+            RequirePermission(state.user, Permission.VIEW_FINANCIAL_REPORT,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.reports.productcost.IncomeStatementScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenBranches = { navController.navigate(Screen.BranchResultReport.route) },
+                    viewModel = branchResultViewModel
                 )
             }
         }
@@ -2761,6 +2789,19 @@ fun AppNavigation(
                     onNavigateBack = { navController.popBackStack() },
                     authViewModel = viewModel,
                     viewModel = cashAuditViewModel
+                )
+            }
+        }
+        composable(
+            route = Screen.Promotions.route,
+            arguments = listOf(navArgument("branchId") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
+            RequirePermission(state.user, Permission.MANAGE_PROMOTIONS, onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.pos.PromotionScreen(
+                    initialBranchId = entry.savedStateHandle.get<String>("branchId"),
+                    onNavigateBack = { navController.popBackStack() },
+                    authViewModel = viewModel,
+                    viewModel = vms.promotion
                 )
             }
         }

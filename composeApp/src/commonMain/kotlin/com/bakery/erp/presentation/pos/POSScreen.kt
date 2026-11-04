@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.model.priceFor
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.ui.graphics.graphicsLayer
@@ -121,7 +122,13 @@ fun POSScreen(
     /** Recordatorios: encargos por entregar y traslados por recibir en esta sucursal. */
     remindersViewModel: PosRemindersViewModel? = null,
     /** Abre el traslado para recibirlo. */
-    onOpenTransfer: (transferId: String) -> Unit = {}
+    onOpenTransfer: (transferId: String) -> Unit = {},
+    /**
+     * La caja se cerró desde OTRO equipo (el dueño cuadró desde su celular): este punto de
+     * venta ya no puede cobrar en ella y vuelve a la lista de cajas, donde el turno entregado
+     * aparece con "Continuar".
+     */
+    onSessionClosedElsewhere: () -> Unit = onNavigateBack
 ) {
     val state by viewModel.uiState.collectAsState()
     val creditState = creditViewModel?.uiState?.collectAsState()?.value
@@ -152,6 +159,21 @@ fun POSScreen(
     }
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it); viewModel.clearError() }
+    }
+    // Se escucha la caja en vivo: si la cerraron desde otro equipo, aquí ya no se cobra en ella.
+    // (El cierre hecho en ESTE equipo sale por su propia pantalla y quita el POS de la pila.)
+    val closedSession = state.session?.takeIf {
+        it.id == sessionId && it.status == com.bakery.erp.model.CashSessionStatus.CLOSED
+    }
+    LaunchedEffect(closedSession?.id) {
+        val s = closedSession ?: return@LaunchedEffect
+        val who = s.closedByUserName.ifBlank { "Alguien" }
+        cashSessionViewModel.showMessage(
+            if (s.receivedByEmployeeName.isNotBlank())
+                "$who cuadró la caja y se la entregó a ${s.receivedByEmployeeName}. Toca «Continuar» para seguir cobrando."
+            else "$who cerró la caja. Para seguir cobrando hay que abrir caja."
+        )
+        onSessionClosedElsewhere()
     }
     val canSellOnCredit = user?.hasPermission(Permission.SELL_ON_CREDIT) == true
     val canCollectCredit = user?.hasPermission(Permission.COLLECT_CREDIT_PAYMENT) == true
@@ -323,7 +345,10 @@ fun POSScreen(
 
     // Mapa productId -> CartLine (para tile selected state y tap-to-deselect)
     val cartByProductId = remember(state.cart) {
-        state.cart.filter { it.hasProductStock }.associateBy { it.productId }
+        // Con oferta un producto puede ir en dos renglones (oferta + precio normal): la ficha
+        // muestra el total de los dos.
+        state.cart.filter { it.hasProductStock }.groupBy { it.productId }
+            .mapValues { (_, lines) -> lines.first().copy(quantity = lines.sumOf { it.quantity }) }
     }
     val cartItemCount = state.cart.sumOf { it.quantity }.toInt()
 
@@ -658,6 +683,7 @@ fun POSScreen(
                                 popularity = state.popularityByKey,
                                 onGroupClick = { groupQuantityFor = it },
                                 priceOf = { viewModel.unitPriceFor(it) },
+                                promoOf = { viewModel.activePromotionFor(it) },
                                 groupPriceOf = { viewModel.groupPriceFor(it) },
                                 // Junto al carrito: fichas más chicas para que quepan 6 por fila.
                                 minTileWidth = 96.dp,
@@ -726,6 +752,7 @@ fun POSScreen(
                             popularity = state.popularityByKey,
                             onGroupClick = { groupQuantityFor = it },
                             priceOf = { viewModel.unitPriceFor(it) },
+                            promoOf = { viewModel.activePromotionFor(it) },
                             groupPriceOf = { viewModel.groupPriceFor(it) },
                             modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp)
                         )
@@ -1454,6 +1481,8 @@ private fun ProductGrid(
     onGroupClick: (POSCategory) -> Unit = {},
     /** Precio que muestra cada ficha: el público o el del revendedor. Null = sin precio. */
     priceOf: (Product) -> Double? = { it.salePrice },
+    /** Oferta que aplica ahora a la ficha, si hay. */
+    promoOf: (Product) -> com.bakery.erp.model.Promotion? = { null },
     groupPriceOf: (POSCategory) -> Double? = { it.groupUnitPrice },
     /** Ancho mínimo de cada ficha; define cuántas caben por fila. */
     minTileWidth: Dp = 118.dp,
@@ -1513,17 +1542,12 @@ private fun ProductGrid(
         }
         return
     }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = minTileWidth),
-        modifier = modifier,
-        contentPadding = PaddingValues(4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Cada grupo entra en el orden por lo que se vende: su ficha va delante del primer
-        // producto que vende menos que él. `products` ya viene ordenado.
+    // Cada grupo entra en el orden por lo que se vende: su ficha va delante del primer
+    // producto que vende menos que él. `products` ya viene ordenado. Se arma una vez por
+    // cambio de catálogo, no en cada toque (cada pan agregado redibuja la cuadrícula).
+    val tiles = remember(products, groups, popularity) {
         val sortedGroups = groups.sortedByDescending { popularity[groupSaleKey(it.id)] ?: 0.0 }
-        val tiles = buildList<Any> {
+        buildList<Any> {
             var gi = 0
             products.forEach { p ->
                 val pRank = popularity[p.id] ?: 0.0
@@ -1535,6 +1559,14 @@ private fun ProductGrid(
             }
             while (gi < sortedGroups.size) add(sortedGroups[gi++])
         }
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = minTileWidth),
+        modifier = modifier,
+        contentPadding = PaddingValues(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         items(tiles, key = { t -> if (t is Product) t.id else "grp_" + (t as POSCategory).id }) { t ->
             if (t is POSCategory) {
                 GroupTile(
@@ -1546,9 +1578,11 @@ private fun ProductGrid(
             } else {
                 val p = t as Product
                 val line = cartByProductId[p.id]
+                val promo = promoOf(p)
                 ProductTile(
                     product = p,
-                    unitPrice = priceOf(p),
+                    unitPrice = promo?.priceFor(p.salePrice) ?: priceOf(p),
+                    regularPrice = if (promo != null) p.salePrice else null,
                     quantityInCart = line?.quantity ?: 0.0,
                     onClick = { onProductClick(p) }
                 )
@@ -1626,7 +1660,9 @@ private fun ProductTile(
     product: Product,
     unitPrice: Double?,
     quantityInCart: Double,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    /** Con oferta: el precio normal, que se muestra tachado. */
+    regularPrice: Double? = null
 ) {
     val selected = quantityInCart > 0
     val primary = MaterialTheme.colorScheme.primary
@@ -1670,12 +1706,35 @@ private fun ProductTile(
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                                 else MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        unitPrice?.let { "Q ${it.fmtMoney(2)}" } ?: "Sin precio",
-                        color = if (unitPrice != null) primary else MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.ExtraBold,
-                        style = MaterialTheme.typography.titleSmall
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            unitPrice?.let { "Q ${it.fmtMoney(2)}" } ?: "Sin precio",
+                            color = if (unitPrice != null) primary else MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (regularPrice != null) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Q ${regularPrice.fmtMoney(2)}",
+                                color = BrandColors.MutedSlate,
+                                style = MaterialTheme.typography.labelSmall,
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+            if (regularPrice != null) {
+                Surface(
+                    color = BrandColors.Accent,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                ) {
+                    Text("OFERTA", color = BrandColors.OnAccent, fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
             }
             if (selected) {
@@ -1927,7 +1986,14 @@ private fun CartLineRow(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    Text(
+                    if (line.promotionId.isNotEmpty()) {
+                        Text(
+                            "Oferta: Q ${line.unitPrice.fmtMoney(2)} c/u (normal Q ${line.listUnitPrice.fmtMoney(2)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.AccentDeep
+                        )
+                    } else Text(
                         "Q ${line.unitPrice.fmtMoney(2)} c/u",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

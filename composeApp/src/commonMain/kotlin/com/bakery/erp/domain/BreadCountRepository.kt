@@ -38,6 +38,12 @@ interface BreadCountRepository {
     suspend fun updateLine(companyId: String, countId: String, line: BreadCountLine)
 
     /**
+     * "Terminé de contar" del conteo a ciegas: falla si queda algún renglón sin contar. Después
+     * de esto los números no cambian (también lo valida [updateLine]).
+     */
+    suspend fun lockCounts(companyId: String, countId: String)
+
+    /**
      * Ventas por grupo de precio ("Pan Q0.50") que le tocan a este conteo: desde el cierre del
      * conteo anterior de la sucursal hasta ahora. Es lo que el cierre reparte entre los panes
      * del grupo; la pantalla lo pide para mostrar el reparto antes de cerrar.

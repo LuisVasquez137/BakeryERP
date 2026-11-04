@@ -25,6 +25,13 @@ interface PriceListRepository {
     suspend fun deletePrice(companyId: String, productId: String, listId: String)
 
     /**
+     * Costo estándar congelado del producto: el del mes en curso o, si aún no se congeló, el del
+     * mes anterior. `unitPrice` = costo, `priceListName` = de qué mes es. Null si no hay. Lo usa
+     * la pestaña Precios para mostrar hasta dónde se puede descontar a colaboradores.
+     */
+    suspend fun getStandardUnitCost(companyId: String, productId: String): ResolvedPrice? = null
+
+    /**
      * Resuelve el precio unitario para un producto al despachar hacia una sucursal.
      * Orden: `branch.defaultPriceListId` → lista default WHOLESALE → 0.0.
      * Devuelve `(unitPrice, priceListId, priceListName)` — el id de la lista usada

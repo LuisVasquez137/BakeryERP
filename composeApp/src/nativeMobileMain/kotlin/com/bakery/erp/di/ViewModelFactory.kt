@@ -36,6 +36,7 @@ actual fun createAppViewModels(): AppViewModels {
         cashSession = koin.get(),
         saleHistory = koin.get(),
         counterRemoval = koin.get(),
+        promotion = koin.get(),
         stockTransfer = koin.get(),
         posReminders = koin.get(),
         cashRegisterAdmin = koin.get(),

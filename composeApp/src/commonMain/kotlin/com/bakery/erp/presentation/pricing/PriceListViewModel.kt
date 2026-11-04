@@ -14,6 +14,9 @@ import kotlin.random.Random
 data class PriceListUiState(
     val lists: List<PriceList> = emptyList(),
     val pricesForProduct: List<ProductPrice> = emptyList(),
+    /** Costo estándar del producto abierto en el form (para el descuento a colaboradores). */
+    val standardCostForProduct: com.bakery.erp.domain.ResolvedPrice? = null,
+    val standardCostProductId: String = "",
     val isLoading: Boolean = false,
     val isSaved: Boolean = false,
     val isDeleted: Boolean = false,
@@ -82,6 +85,11 @@ class PriceListViewModel(
             runCatching { repository.getPricesForProduct(companyId, productId) }
                 .onSuccess { _uiState.value = _uiState.value.copy(pricesForProduct = it) }
                 .onFailure { _uiState.value = _uiState.value.copy(error = it.message) }
+        }
+        viewModelScope.launch {
+            // Sin costo no se rompe nada: la pestaña solo deja de mostrar la ganancia.
+            val cost = runCatching { repository.getStandardUnitCost(companyId, productId) }.getOrNull()
+            _uiState.value = _uiState.value.copy(standardCostForProduct = cost, standardCostProductId = productId)
         }
     }
 

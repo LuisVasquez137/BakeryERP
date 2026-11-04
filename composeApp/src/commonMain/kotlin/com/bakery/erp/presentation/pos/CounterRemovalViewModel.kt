@@ -151,6 +151,7 @@ class CounterRemovalViewModel(
                     day?.staffBreadLimit ?: 0.0, day?.staffBreadToday?.get(draft.responsibleEmployeeId) ?: 0.0
                 )?.let { throw IllegalStateException(it) }
 
+
                 var responsible: Employee? = null
                 var confirmation = ""
                 if (draft.isStaffBread) {
@@ -200,6 +201,7 @@ class CounterRemovalViewModel(
                 ), responsible)
 
                 if (saved.isAccident && responsible != null) notifyAccidentIfNeeded(companyId, saved, responsible, currentUser)
+                if (saved.isAdminAccount) notifyAdminAccount(companyId, saved, currentUser)
                 saved
             }.onSuccess { saved ->
                 _uiState.update {
@@ -225,6 +227,8 @@ class CounterRemovalViewModel(
                 "Accidente registrado: $units, Q ${r.chargeAmount.fmtMoney(2)} a la cuenta de ${r.responsibleEmployeeName}"
             CounterRemovalKind.COURTESY -> "Regalo registrado: $units (Q ${r.totalPrice.fmtMoney(2)})"
             CounterRemovalKind.STAFF_BREAD -> "Pan de colaborador: ${r.groupUnits.fmtTrim()} para ${r.responsibleEmployeeName}"
+            CounterRemovalKind.ADMIN_ACCOUNT ->
+                "A cuenta del administrador: $units, Q ${r.chargeAmount.fmtMoney(2)} a costo"
             else -> "Merma registrada: $units"
         }
     }
@@ -246,6 +250,29 @@ class CounterRemovalViewModel(
                     r.lines.joinToString { "${it.quantity.fmtTrim()} ${it.productName}" } + ". $why.",
                 targetBranchIds = listOf(r.branchId),
                 requiredPermission = Permission.VIEW_CASH_AUDIT.name,
+                targetScreen = NotificationTarget.COUNTER_REMOVALS,
+                targetId = r.branchId,
+                createdByUserId = by.id,
+                createdByUserName = by.displayName
+            ))
+        }
+    }
+
+    /**
+     * A los dueños, siempre: es la forma de que nadie saque producto a nombre de ellos sin que se
+     * enteren. MANAGE_TREASURY = quien ve la cuenta en Tesorería (los OWNER lo tienen implícito).
+     * Lo registra la cajera, así que les llega a todos los dueños (los que haya).
+     */
+    private suspend fun notifyAdminAccount(companyId: String, r: CounterRemoval, by: User) {
+        runCatching {
+            notificationRepository.push(companyId, AppNotification(
+                type = NotificationType.ADMIN_ACCOUNT_CHARGE,
+                title = "A cuenta del administrador: Q ${r.chargeAmount.fmtMoney(2)}",
+                body = "${r.branchName} · ${r.registerName} · ${by.displayName} entregó " +
+                    r.lines.joinToString { "${it.quantity.fmtTrim()} ${it.productName}" } +
+                    " (a costo). Se descuenta del sueldo.",
+                targetBranchIds = listOf(r.branchId),
+                requiredPermission = Permission.MANAGE_TREASURY.name,
                 targetScreen = NotificationTarget.COUNTER_REMOVALS,
                 targetId = r.branchId,
                 createdByUserId = by.id,

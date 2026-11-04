@@ -1,6 +1,8 @@
 package com.bakery.erp.presentation.pos.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -28,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,15 +99,23 @@ fun DenominationCounter(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // En tablet acostada la tarjeta mide ~800dp: con todo el ancho, el nombre del billete
+        // quedaba a la izquierda y su campo hasta la derecha, y se perdía cuál era cuál. Se
+        // limita el ancho y se centra; en teléfono no cambia nada.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier.widthIn(max = MaxCounterWidth).fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(title, fontWeight = FontWeight.SemiBold, color = DeepSeaBlue)
             HorizontalDivider()
 
             Text("Billetes", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CashDenominations.BILLS.forEach { denom ->
+            CashDenominations.BILLS.forEachIndexed { index, denom ->
                 DenominationRow(
                     denom = denom,
+                    striped = index % 2 == 1,
                     quantity = counts[denom.code] ?: 0,
                     expected = expectedCounts?.get(denom.code),
                     readOnly = readOnly,
@@ -118,9 +130,10 @@ fun DenominationCounter(
             Spacer(Modifier.height(4.dp))
             Text("Monedas", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CashDenominations.COINS.forEach { denom ->
+            CashDenominations.COINS.forEachIndexed { index, denom ->
                 DenominationRow(
                     denom = denom,
+                    striped = index % 2 == 1,
                     quantity = counts[denom.code] ?: 0,
                     expected = expectedCounts?.get(denom.code),
                     readOnly = readOnly,
@@ -144,12 +157,16 @@ fun DenominationCounter(
                 Text("Q ${total.fmtMoney(2)}", fontWeight = FontWeight.Bold, color = BrandColors.AccentDeep)
             }
         }
+        }
     }
 }
+
+private val MaxCounterWidth = 520.dp
 
 @Composable
 private fun DenominationRow(
     denom: CashDenomination,
+    striped: Boolean,
     quantity: Int,
     expected: Int?,
     readOnly: Boolean,
@@ -157,8 +174,13 @@ private fun DenominationRow(
 ) {
     val subtotal = denom.value * quantity
     val emphasized = denom.type == CashDenominationType.BILL && denom.value >= 50.0
+    // Cebra: una fila sí y otra no con fondo azul claro, para seguir la fila con la vista
+    // desde el nombre hasta el subtotal.
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (striped) BrandColors.PrimaryContainer else Color.Transparent)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // La etiqueta es el elemento flexible (weight): absorbe la compresión en pantallas
@@ -188,6 +210,11 @@ private fun DenominationRow(
             singleLine = true,
             readOnly = readOnly,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                disabledContainerColor = Color.White
+            ),
             modifier = Modifier.width(76.dp),
             placeholder = { Text("0") }
         )
@@ -203,7 +230,7 @@ private fun DenominationRow(
                 "esp. $expected",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (expected == quantity) MaterialTheme.colorScheme.outline
-                        else Color(0xFFB00020)
+                        else BrandColors.Danger
             )
         }
         Spacer(Modifier.width(6.dp))

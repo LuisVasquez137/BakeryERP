@@ -116,6 +116,7 @@ class FirebaseTreasuryRepository(
         "expectedAmount" to expectedAmount,
         "countedAmount" to countedAmount,
         "expenseId" to expenseId,
+        "adminAccountDeducted" to adminAccountDeducted,
         "createdByUserId" to createdByUserId,
         "createdByUserName" to createdByUserName,
         "createdAt" to createdAt
@@ -159,6 +160,7 @@ class FirebaseTreasuryRepository(
         expectedAmount = money("expectedAmount"),
         countedAmount = money("countedAmount"),
         expenseId = str("expenseId"),
+        adminAccountDeducted = money("adminAccountDeducted"),
         createdByUserId = str("createdByUserId"),
         createdByUserName = str("createdByUserName"),
         createdAt = millis("createdAt")

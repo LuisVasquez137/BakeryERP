@@ -34,7 +34,14 @@ data class BreadCountLine(
      * Merma real de la línea: faltante − [soldAsGroup] − [staffBread]. `null` en conteos anteriores al
      * reparto por grupo, donde todo faltante era merma ([effectiveWaste] cae a eso).
      */
-    val wasteQuantity: Double? = null
+    val wasteQuantity: Double? = null,
+    /**
+     * En el conteo a ciegas, si ya se escribió un número (0 incluido). Vacío ≠ 0: no se puede
+     * terminar de contar con renglones vacíos. `true` en los conteos viejos (venían prellenados).
+     */
+    val counted: Boolean = true,
+    /** Por qué entró al conteo de la noche (`CountPickReason`). Vacío en conteos viejos. */
+    val pickReason: String = ""
 )
 
 /** Unidades de merma de la línea, para reportes. */

@@ -38,9 +38,11 @@ class FirebaseCounterRemovalRepository(
         val lines = if (removal.isStaffBread) emptyList() else removal.lines.filter { it.quantity > 0.0 }
         val accident = removal.kind == CounterRemovalKind.ACCIDENT
         require(!accident || responsible != null) { "Accidente sin responsable" }
+        // A cuenta del administrador: lo que se descuenta del sueldo, a costo.
+        val charged = accident || removal.isAdminAccount
         val saved = removal.copy(
             lines = lines,
-            chargeAmount = if (accident) removal.totalCost else 0.0,
+            chargeAmount = if (charged) removal.totalCost else 0.0,
             creditMovementId = if (accident) accidentMovementId(removal.id) else "",
             createdAt = removal.createdAt.takeIf { it > 0 } ?: now
         )
@@ -95,6 +97,10 @@ class FirebaseCounterRemovalRepository(
         }
         return saved
     }
+
+    override suspend fun getByKind(companyId: String, kind: String): List<CounterRemoval> =
+        col(companyId).where { "kind" equalTo kind }.get().documents
+            .map { it.toRemoval() }.sortedByDescending { it.createdAt }
 
     override suspend fun getForSession(companyId: String, sessionId: String): List<CounterRemoval> =
         col(companyId).where { "sessionId" equalTo sessionId }.get().documents

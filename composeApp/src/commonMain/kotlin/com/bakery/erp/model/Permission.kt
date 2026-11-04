@@ -95,6 +95,8 @@ enum class Permission {
     BANK_DEPOSIT,
     /** Perdonar el accidente de otra colaboradora (nunca el propio). Ver `CounterRemoval`. */
     FORGIVE_STAFF_ACCIDENT,
+    /** Poner productos en oferta en su sucursal (tope 50%, avisa al dueño). Ver `Promotion`. */
+    MANAGE_PROMOTIONS,
 
     // Conteo de pan (cierre de día)
     COUNT_FINISHED_STOCK,
@@ -183,6 +185,7 @@ enum class Permission {
         WITHDRAW_AT_CLOSE -> "Retirar efectivo al cerrar caja"
         BANK_DEPOSIT -> "Depositar al banco desde la caja"
         FORGIVE_STAFF_ACCIDENT -> "Perdonar accidentes de colaboradores"
+        MANAGE_PROMOTIONS -> "Poner productos en oferta"
         COUNT_FINISHED_STOCK -> "Conteo de pan al cierre"
         VIEW_BREAD_COUNTS -> "Ver conteos de pan"
         VIEW_OPERATIONS_REPORT -> "Ver gráficas del inicio"
@@ -261,6 +264,7 @@ enum class Permission {
         SPOT_CHECK_CASH -> "Puede hacer cuadres sorpresa a cualquier caja abierta sin cerrarla (auditoría en caliente para owners y supervisores)"
         VIEW_CASH_AUDIT -> "Puede ver la bitácora de cajas por sucursal y recibe el aviso cuando alguien entra al cierre fuera del horario de esa caja"
         WITHDRAW_AT_CLOSE -> "Puede sacar efectivo de la gaveta al cerrar el turno; lo que queda pasa al siguiente turno o al día siguiente"
+        MANAGE_PROMOTIONS -> "Puede poner productos en oferta en su sucursal (por cantidad, fechas, días u horario), hasta 50% de descuento. El dueño recibe aviso de cada oferta"
         FORGIVE_STAFF_ACCIDENT -> "Puede perdonar el cobro de producto que a otra colaboradora se le cayó o arruinó en el mostrador. Nunca el suyo propio: ése lo decide el dueño, que recibe aviso"
         BANK_DEPOSIT -> "Puede sacar efectivo de la gaveta para llevarlo al banco (a medio turno o al cerrar) y adjuntar la foto de la boleta; el dueño recibe aviso"
         COUNT_FINISHED_STOCK -> "Puede contar físicamente el pan al cierre del día y aplicar mermas automáticas por las diferencias"
@@ -314,7 +318,7 @@ enum class Permission {
         OPERATE_POS, VIEW_SALES, MANAGE_POS_CONFIG,
         VIEW_SALES_VALUE, VOID_SALE,
         MANAGE_DAILY_CASH_CLOSE, SPOT_CHECK_CASH, VIEW_CASH_AUDIT, WITHDRAW_AT_CLOSE, BANK_DEPOSIT,
-        FORGIVE_STAFF_ACCIDENT -> "Ventas (POS)"
+        FORGIVE_STAFF_ACCIDENT, MANAGE_PROMOTIONS -> "Ventas (POS)"
         COUNT_FINISHED_STOCK, VIEW_BREAD_COUNTS -> "Distribución"
         VIEW_OPERATIONS_REPORT, VIEW_SALES_REPORT,
         VIEW_PRODUCTION_REPORT, VIEW_FINANCIAL_REPORT,
@@ -342,5 +346,7 @@ enum class Permission {
             // Costos de producto, costo estándar, reparto y resultado por sucursal cuelgan de él.
             this == VIEW_FINANCIAL_REPORT || this == MANAGE_TREASURY ||
             // Perdonar es dar dinero de la empresa: se marca a propósito, no con el atajo del grupo.
-            this == FORGIVE_STAFF_ACCIDENT
+            this == FORGIVE_STAFF_ACCIDENT ||
+            // Bajar precios también es dar dinero de la empresa.
+            this == MANAGE_PROMOTIONS
 }

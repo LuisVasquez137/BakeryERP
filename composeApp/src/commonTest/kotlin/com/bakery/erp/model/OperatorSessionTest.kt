@@ -85,6 +85,17 @@ class OperatorSessionTest {
     }
 
     @Test
+    fun `el turno entregado sigue en el equipo de la caja aunque se cuadre desde otro`() {
+        val tabletSession = CashSession(id = "s1", cashierId = "dev1", openedByEmployeeId = "e1")
+        val ownerPhone = device.copy(id = "owner", role = UserRole.OWNER, isDeviceAccount = false)
+        assertEquals("dev1", com.bakery.erp.presentation.pos.nextShiftAccountId(tabletSession, ownerPhone))
+        // Doble turno en la misma tablet: sigue en la tablet.
+        assertEquals("dev1", com.bakery.erp.presentation.pos.nextShiftAccountId(tabletSession, effectiveUser(device, op("OPERATE_POS"))))
+        // Sesión vieja sin cuenta: se queda en quien cierra.
+        assertEquals("owner", com.bakery.erp.presentation.pos.nextShiftAccountId(CashSession(id = "s2"), ownerPhone))
+    }
+
+    @Test
     fun `reglas del PIN iguales a las del servidor`() {
         listOf("1357", "2580", "1243").forEach { assertNull(pinProblem(it), it) }
         listOf("123", "13579", "907153", "12a4", "1111", "0000", "1234", "4321").forEach {

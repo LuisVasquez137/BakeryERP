@@ -2,6 +2,7 @@ package com.bakery.erp.presentation.finishedStock
 
 import com.bakery.erp.ui.BrandTopAppBar
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,15 +19,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.TrendingDown
-import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +32,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,9 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.FinishedMovementType
 import com.bakery.erp.model.FinishedStockMovement
+import com.bakery.erp.model.KardexRow
+import com.bakery.erp.model.buildKardexTable
 import com.bakery.erp.model.Permission
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.presentation.auth.AuthViewModel
@@ -138,17 +139,43 @@ fun FinishedStockMovementListScreen(
 
                     Spacer(Modifier.height(12.dp))
 
+                    val table = remember(state.movements, currentStock) {
+                        buildKardexTable(state.movements, currentStock?.currentStock)
+                    }
+
                     when {
                         state.isMovementsLoading ->
                             CircularProgressIndicator(modifier = Modifier.padding(16.dp))
                         state.movements.isEmpty() ->
                             EmptyKardex()
-                        else -> LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(state.movements, key = { it.id }) { m ->
-                                MovementCard(movement = m, canSeeValue = canSeeValue)
+                        else -> {
+                            if (table.unexplained != 0.0) {
+                                Text(
+                                    "Ojo: la existencia guardada no cuadra con este historial por " +
+                                        "${if (table.unexplained > 0) "+" else ""}${table.unexplained.fmt(0)}. " +
+                                        "El historial suma ${table.kardexBalance.fmt(0)}.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandColors.Danger,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .background(BrandColors.DangerSoft, RoundedCornerShape(8.dp))
+                                        .padding(10.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Card(
+                                modifier = Modifier.fillMaxSize(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(1.dp)
+                            ) {
+                                KardexHeaderRow()
+                                HorizontalDivider(color = BrandColors.ChartTrack)
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    items(table.rows, key = { it.movement.id }) { row ->
+                                        KardexTableRow(row = row, canSeeValue = canSeeValue)
+                                        HorizontalDivider(color = BrandColors.ChartTrack)
+                                    }
+                                }
                             }
                         }
                     }
@@ -158,86 +185,81 @@ fun FinishedStockMovementListScreen(
     }
 }
 
+private val NumberColumn = 54.dp
+
 @Composable
-private fun MovementCard(movement: FinishedStockMovement, canSeeValue: Boolean) {
-    val isIngress = movement.quantity > 0
-    val (icon, color, bg) = when (movement.type) {
-        FinishedMovementType.RECEPCION     -> Triple(Icons.AutoMirrored.Filled.TrendingUp, Color(0xFF2E7D32), Color(0xFFE8F5E9))
-        FinishedMovementType.VENTA         -> Triple(Icons.AutoMirrored.Filled.TrendingDown, Color(0xFF1565C0), Color(0xFFE3F2FD))
-        FinishedMovementType.MERMA         -> Triple(Icons.AutoMirrored.Filled.TrendingDown, Color(0xFFB00020), Color(0xFFFFEBEE))
-        FinishedMovementType.AJUSTE        ->
-            if (isIngress) Triple(Icons.AutoMirrored.Filled.TrendingUp, Color(0xFF6A1B9A), Color(0xFFF3E5F5))
-            else Triple(Icons.AutoMirrored.Filled.TrendingDown, Color(0xFF6A1B9A), Color(0xFFF3E5F5))
-        FinishedMovementType.TRANSFERENCIA -> Triple(Icons.AutoMirrored.Filled.TrendingDown, Color(0xFFB45309), Color(0xFFFFF7E6))
-        FinishedMovementType.ACCIDENTE     -> Triple(Icons.AutoMirrored.Filled.TrendingDown, BrandColors.Danger, BrandColors.DangerSoft)
-        FinishedMovementType.CORTESIA, FinishedMovementType.PAN_COLABORADOR,
-        FinishedMovementType.CONSUMO_RESTAURANTE -> Triple(Icons.AutoMirrored.Filled.TrendingDown, BrandColors.Primary, BrandColors.PrimaryContainer)
-        // Mismo color en las dos puntas: es una sola acción (el entero baja, la porción sube).
-        FinishedMovementType.PORCIONADO, FinishedMovementType.TRANSFORMACION ->
-            if (isIngress) Triple(Icons.AutoMirrored.Filled.TrendingUp, BrandColors.Teal, BrandColors.TealSoft)
-            else Triple(Icons.AutoMirrored.Filled.TrendingDown, BrandColors.Teal, BrandColors.TealSoft)
-        else -> Triple(Icons.AutoMirrored.Filled.TrendingUp, Color.Gray, Color.LightGray)
-    }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(1.dp)
+private fun KardexHeaderRow() {
+    Row(
+        modifier = Modifier.fillMaxWidth().background(BrandColors.PrimaryContainer)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        FinishedMovementType.label(movement.type),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = color
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    AssistChip(
-                        onClick = {},
-                        label = {
-                            Text(
-                                "${if (isIngress) "+" else ""}${movement.quantity.fmt(0)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = color,
-                                fontWeight = FontWeight.Medium
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(containerColor = bg)
-                    )
-                }
-                Text(
-                    formatDateTime(movement.createdAt),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (movement.createdByUserName.isNotEmpty()) {
-                    Text(
-                        "Por ${movement.createdByUserName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (!movement.reason.isNullOrBlank()) {
-                    Text(
-                        movement.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (canSeeValue && movement.unitPriceAtMovement > 0) {
-                    Text(
-                        "Q${movement.unitPriceAtMovement.fmt(2)} c/u",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        HeaderCell("Movimiento", Modifier.weight(1f), TextAlign.Start)
+        HeaderCell("Había", Modifier.width(NumberColumn))
+        HeaderCell("Cambio", Modifier.width(NumberColumn))
+        HeaderCell("Quedó", Modifier.width(NumberColumn))
+    }
+}
+
+@Composable
+private fun HeaderCell(text: String, modifier: Modifier, align: TextAlign = TextAlign.End) {
+    Text(text, modifier = modifier, textAlign = align, style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold, color = BrandColors.Primary)
+}
+
+@Composable
+private fun KardexTableRow(row: KardexRow, canSeeValue: Boolean) {
+    val m = row.movement
+    val color = movementColor(m)
+    val wentNegative = row.after < 0
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .background(if (wentNegative) BrandColors.DangerSoft else Color.White)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(FinishedMovementType.label(m.type), style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold, color = color)
+            Text(formatDateTime(m.createdAt), style = MaterialTheme.typography.labelSmall,
+                color = BrandColors.MutedSlate)
+            if (m.createdByUserName.isNotEmpty()) {
+                Text(m.createdByUserName, style = MaterialTheme.typography.labelSmall,
+                    color = BrandColors.MutedSlate, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!m.reason.isNullOrBlank()) {
+                Text(m.reason, style = MaterialTheme.typography.labelSmall, color = BrandColors.TextSlate)
+            }
+            if (canSeeValue && m.unitPriceAtMovement > 0) {
+                Text("Q${m.unitPriceAtMovement.fmt(2)} c/u", style = MaterialTheme.typography.labelSmall,
+                    color = BrandColors.MutedSlate)
             }
         }
+        NumberCell(row.before.fmt(0), BrandColors.MutedSlate, FontWeight.Normal, row.before < 0)
+        NumberCell("${if (m.quantity > 0) "+" else ""}${m.quantity.fmt(0)}", color, FontWeight.SemiBold, false)
+        NumberCell(row.after.fmt(0), if (wentNegative) BrandColors.Danger else BrandColors.TextSlate,
+            FontWeight.Bold, wentNegative)
     }
+}
+
+@Composable
+private fun NumberCell(text: String, color: Color, weight: FontWeight, negative: Boolean) {
+    Text(
+        text,
+        modifier = Modifier.width(NumberColumn),
+        textAlign = TextAlign.End,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = weight,
+        color = if (negative) BrandColors.Danger else color
+    )
+}
+
+/** Un color por familia: entra (verde), venta (azul), pérdida (rojo), lo demás (teal). */
+private fun movementColor(m: FinishedStockMovement): Color = when (m.type) {
+    FinishedMovementType.RECEPCION, FinishedMovementType.DEVOLUCION -> BrandColors.Success
+    FinishedMovementType.VENTA -> BrandColors.Primary
+    FinishedMovementType.MERMA, FinishedMovementType.ACCIDENTE -> BrandColors.Danger
+    else -> if (m.quantity > 0) BrandColors.Success else BrandColors.Teal
 }
 
 @Composable

@@ -86,6 +86,7 @@ companies/{c}/
   treasuryMovements/{id}                   ← plana, monto con signo; ids fijos sueldo_dueno_{mes}, retiro_{turno}
   bankAccounts/{id}                        ← banco y número (sin saldo, lo leen todos); mismo id que su moneyAccount
   posTerminals/{id}                        ← terminal POS por sucursal, tarifas con fecha en arreglos paralelos
+  promotions/{id}                          ← oferta por producto+sucursal; soldUnits lo suma el cobro (ver pos-ventas.md)
 ```
 
 **Por qué `branchStocks` es plana**: 1 query filtrando en memoria por `branchId`, vs N queries por ingrediente.

@@ -69,6 +69,11 @@ data class TreasuryMovement(
     val countedAmount: Double = 0.0,
     /** Sueldo del dueño: el gasto del mes que lo acompaña (ver [ownerSalaryExpenseId]). */
     val expenseId: String = "",
+    /**
+     * Sueldo del dueño: lo que se descontó por producto a cuenta del administrador. [amount] ya es
+     * el neto que salió de la cuenta (sueldo − esto). Ver [adminAccountStatus].
+     */
+    val adminAccountDeducted: Double = 0.0,
     val createdByUserId: String = "",
     val createdByUserName: String = "",
     val createdAt: Long = 0L

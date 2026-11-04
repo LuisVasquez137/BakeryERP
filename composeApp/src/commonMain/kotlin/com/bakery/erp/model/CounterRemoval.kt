@@ -29,6 +29,10 @@ import kotlin.time.Instant
  *   grupo y el conteo de cierre las reparte por pan (`allocateGroupSales`). Para quién va en
  *   [CounterRemoval.responsibleEmployeeId], **sin PIN** (todas tienen derecho y no todas tienen
  *   PIN). Tope diario **por persona** ([Branch.dailyStaffBreadUnits]) que bloquea.
+ * - [CounterRemovalKind.ADMIN_ACCOUNT] — producto que la cajera le entrega a un dueño (nov 2026).
+ *   Lo registra ELLA en la tablet: así el personal ve que ni el dueño toma producto sin que se
+ *   anote. Es una sola cuenta (no se escoge cuál dueño): sale **a costo**, se descuenta del sueldo
+ *   en Tesorería ([adminAccountStatus]) y el aviso les llega a todos los dueños.
  *
  * Lo que no se registra igual aparece: en el conteo de cierre falta pan, y en el pan por grupo
  * ese faltante se le cuenta a la caja como venta — le falta efectivo.
@@ -84,6 +88,7 @@ data class CounterRemoval(
     val totalPrice: Double get() = roundMoney(lines.sumOf { it.priceValue } + groupUnits * groupUnitPrice)
     val isAccident: Boolean get() = kind == CounterRemovalKind.ACCIDENT
     val isStaffBread: Boolean get() = kind == CounterRemovalKind.STAFF_BREAD
+    val isAdminAccount: Boolean get() = kind == CounterRemovalKind.ADMIN_ACCOUNT
 }
 
 data class CounterRemovalLine(
@@ -110,6 +115,8 @@ object CounterRemovalKind {
     const val ACCIDENT = "ACCIDENT"
     const val COURTESY = "COURTESY"
     const val STAFF_BREAD = "STAFF_BREAD"
+    /** Lo que se llevan los dueños, a costo, a cuenta del sueldo (nov 2026). */
+    const val ADMIN_ACCOUNT = "ADMIN_ACCOUNT"
 
     fun label(kind: String) = when (kind) {
         DAMAGED -> "Venía mal"
@@ -117,6 +124,7 @@ object CounterRemovalKind {
         ACCIDENT -> "Accidente"
         COURTESY -> "Regalo"
         STAFF_BREAD -> "Pan de colaborador"
+        ADMIN_ACCOUNT -> "A cuenta del administrador"
         else -> kind
     }
 
@@ -131,6 +139,7 @@ object CounterRemovalKind {
         ACCIDENT -> FinishedMovementType.ACCIDENTE
         COURTESY -> FinishedMovementType.CORTESIA
         STAFF_BREAD -> FinishedMovementType.PAN_COLABORADOR
+        ADMIN_ACCOUNT -> FinishedMovementType.CUENTA_ADMINISTRADOR
         else -> FinishedMovementType.MERMA
     }
 }
@@ -208,6 +217,12 @@ fun counterRemovalError(
                 "No hay costo registrado para ${lines.first { it.unitCost <= 0.0 }.productName}. Avisa al dueño."
             else -> null
         }
+        CounterRemovalKind.ADMIN_ACCOUNT -> when {
+            // Sin costo se descontaría Q0 del sueldo: sería llevárselo regalado sin decidirlo.
+            lines.any { it.unitCost <= 0.0 } ->
+                "No hay costo registrado para ${lines.first { it.unitCost <= 0.0 }.productName}"
+            else -> null
+        }
         CounterRemovalKind.COURTESY -> {
             val value = roundMoney(lines.sumOf { it.priceValue })
             val left = roundMoney(courtesyQuota - courtesyUsedToday)
@@ -253,7 +268,7 @@ fun accidentForgiveBlocker(removal: CounterRemoval, forgiverEmployeeId: String):
 
 /** Una línea por cada caso, para el cierre de turno: "3 venía mal · 1 accidente (Ana) · …". */
 fun counterRemovalSummary(removals: List<CounterRemoval>): List<String> =
-    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD)
+    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT)
         .mapNotNull { kind ->
             val ofKind = removals.filter { it.kind == kind }
             if (ofKind.isEmpty()) return@mapNotNull null
@@ -291,7 +306,9 @@ data class CounterRemovalPersonStat(
     val courtesyValue: Double = 0.0,
     val staffBreadUnits: Double = 0.0,
     /** A precio de venta, como los regalos: "se llevó Q2 de pan". */
-    val staffBreadValue: Double = 0.0
+    val staffBreadValue: Double = 0.0,
+    /** A cuenta del administrador, a costo (un solo renglón "Administrador", no la cajera). */
+    val adminAccountCost: Double = 0.0
 )
 
 fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalPersonStat> {
@@ -311,6 +328,9 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
             CounterRemovalKind.STAFF_BREAD -> upd("e:${r.responsibleEmployeeId}", r.responsibleEmployeeName) {
                 it.copy(staffBreadUnits = it.staffBreadUnits + r.groupUnits, staffBreadValue = it.staffBreadValue + r.totalPrice)
             }
+            CounterRemovalKind.ADMIN_ACCOUNT -> upd("admin", "Administrador") {
+                it.copy(adminAccountCost = it.adminAccountCost + r.chargeAmount)
+            }
             else -> {
                 val key = r.createdByEmployeeId.takeIf { it.isNotEmpty() }?.let { "e:$it" } ?: "u:${r.createdByUserId}"
                 upd(key, r.createdByUserName) {
@@ -322,5 +342,41 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
             }
         }
     }
-    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue }
+    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue + it.adminAccountCost }
 }
+
+// ── A cuenta del administrador ───────────────────────────────────────────────
+
+/**
+ * Cuánto deben los dueños por producto que se llevaron. No se guarda el saldo: se suma cada vez
+ * (cargos − lo ya descontado en sueldos), igual que las cuentas de crédito. Si se borra un pago de
+ * sueldo, lo que descontó vuelve a quedar pendiente solo.
+ *
+ * [salaryMovements]: los movimientos de tesorería; cuentan los de sueldo con
+ * [TreasuryMovement.adminAccountDeducted].
+ */
+data class AdminAccountStatus(
+    val charges: List<CounterRemoval>,
+    val charged: Double,
+    val deducted: Double
+) {
+    val balance: Double get() = roundMoney((charged - deducted).coerceAtLeast(0.0))
+}
+
+fun adminAccountStatus(removals: List<CounterRemoval>, salaryMovements: List<TreasuryMovement>): AdminAccountStatus {
+    val charges = removals.filter { it.isAdminAccount }.sortedByDescending { it.createdAt }
+    return AdminAccountStatus(
+        charges = charges,
+        charged = roundMoney(charges.sumOf { it.chargeAmount }),
+        deducted = roundMoney(
+            salaryMovements.filter { it.type == TreasuryMovementType.OWNER_SALARY }.sumOf { it.adminAccountDeducted }
+        )
+    )
+}
+
+/**
+ * Lo que se descuenta del sueldo [salary]: todo lo pendiente, sin pasar del sueldo (el resto queda
+ * para el siguiente pago).
+ */
+fun adminDeductionFor(salary: Double, balance: Double): Double =
+    roundMoney(minOf(salary.coerceAtLeast(0.0), balance.coerceAtLeast(0.0)))

@@ -156,6 +156,13 @@ data class CloseGate(
 fun receiverMustConfirm(currentUser: User, receivedBy: com.bakery.erp.model.Employee): Boolean =
     currentUser.operatorEmployeeId.isNotEmpty() && receivedBy.id != currentUser.operatorEmployeeId
 
+/**
+ * Cuenta (equipo) del turno que sigue al entregar la gaveta: la del equipo que venía operando
+ * la caja. Quien cuadra desde otro equipo (el dueño en su celular) no se queda con el turno.
+ */
+fun nextShiftAccountId(closed: CashSession, currentUser: User): String =
+    closed.cashierId.ifEmpty { currentUser.id }
+
 class CashSessionViewModel(
     private val sessionRepository: CashSessionRepository,
     private val registerRepository: CashRegisterRepository,
@@ -774,15 +781,19 @@ class CashSessionViewModel(
                 sessionRepository.recordHandover(companyId, sessionId, withdrawal, handover, bankDeposit?.id.orEmpty())
                 if (receivedBy != null && currentUser != null) {
                     // El siguiente turno sigue con la misma gaveta: no se vuelve a teclear el fondo.
+                    // Y en el MISMO equipo que operaba la caja: si el dueño la cuadra desde su
+                    // celular y se la entrega a la cajera, el turno es de la tablet, no del celular.
+                    val nextAccount = nextShiftAccountId(closed, currentUser)
                     val next = sessionRepository.openSession(companyId, CashSession(
                         branchId = closed.branchId,
                         branchName = closed.branchName,
                         registerId = closed.registerId,
                         registerName = closed.registerName,
-                        cashierId = currentUser.id,
-                        // En un equipo compartido el turno nuevo es de quien recibe, no de
-                        // quien entrega (la cuenta es la misma para las dos).
-                        cashierName = if (currentUser.operatorEmployeeId.isNotEmpty()) receivedBy.name
+                        cashierId = nextAccount,
+                        // En un equipo compartido (o en otro equipo) el turno nuevo es de quien
+                        // recibe, no de quien entrega.
+                        cashierName = if (currentUser.operatorEmployeeId.isNotEmpty() || nextAccount != currentUser.id)
+                                          receivedBy.name
                                       else currentUser.displayName,
                         openedAt = Clock.System.now().toEpochMilliseconds(),
                         openingBalance = handover.cash,
@@ -793,7 +804,9 @@ class CashSessionViewModel(
                         carriedInCard = handover.card,
                         carriedInTransfer = handover.transfer
                     ))
-                    nextSessionId = next.id
+                    // Solo se entra a vender si el turno quedó en ESTE equipo; si no, se vuelve a
+                    // la lista de cajas (el turno sigue en la tablet de la sucursal).
+                    if (next.cashierId == currentUser.id) nextSessionId = next.id
                     runCatching {
                         auditRepository.log(companyId, auditEvent(next, currentUser, com.bakery.erp.model.CashAuditEventType.OPEN,
                             outOfSchedule = false, scheduleLabel = "", employeeName = receivedBy.name,
@@ -1125,6 +1138,7 @@ class CashSessionViewModel(
     fun clearClosed() { _uiState.update { it.copy(isClosed = false) } }
     fun clearTransferDone() { _uiState.update { it.copy(transferDone = false) } }
     fun clearMessage() { _uiState.update { it.copy(message = null) } }
+    fun showMessage(text: String) { _uiState.update { it.copy(message = text) } }
 
     fun clearError() { _uiState.update { it.copy(error = null) } }
 }

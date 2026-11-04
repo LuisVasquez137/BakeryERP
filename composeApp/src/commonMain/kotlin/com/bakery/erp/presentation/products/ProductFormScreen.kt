@@ -213,7 +213,8 @@ fun ProductFormScreen(
     }
     var barcode by rememberSaveable { mutableStateOf(existingProduct?.barcode ?: "") }
     var employeeDiscount by rememberSaveable {
-        mutableStateOf(existingProduct?.employeeDiscountPercent?.takeIf { it > 0 }?.fmtTrim(2) ?: "")
+        // 4 decimales: un precio tecleado en quetzales se guarda como % exacto (26.6667).
+        mutableStateOf(existingProduct?.employeeDiscountPercent?.takeIf { it > 0 }?.fmtTrim(4) ?: "")
     }
     // Producto que vende del inventario de un insumo (el huevo: entra a las recetas y
     // además se vende por docena). Vacío = producto normal, con su stock de terminado.
@@ -320,7 +321,7 @@ fun ProductFormScreen(
             active = active,
             imageUrl = existingProduct?.imageUrl,
             salePrice = salePrice.toDoubleOrNull() ?: 0.0,
-            employeeDiscountPercent = (employeeDiscount.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+            employeeDiscountPercent = (employeeDiscount.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
             unit = unit.trim(),
             weightPerUnit = weightPerUnit.toDoubleOrNull(),
             rawWeightGrams = if (isInHouseProduced) rawGrams else null,
@@ -625,16 +626,23 @@ fun ProductFormScreen(
                                     }
                                 )
                                 SectionDivider()
-                                OutlinedTextField(
-                                    value = employeeDiscount,
-                                    onValueChange = { employeeDiscount = it.filter { c -> c.isDigit() || c == '.' } },
-                                    label = { Text("Descuento a colaboradores (%)") },
-                                    suffix = { Text("%") },
-                                    singleLine = true,
-                                    supportingText = {
-                                        Text("Se aplica cuando un colaborador con derecho lo compra y paga en efectivo. Vacío = sin descuento.")
-                                    },
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                // Costo por unidad de venta: la reventa (huevo, embutidos) por su
+                                // presentación predeterminada, igual que el POS; lo propio por el
+                                // costo estándar congelado.
+                                val resaleCost = if (!isInHouseProduced)
+                                    (purchaseFormats.firstOrNull { it.isDefault } ?: purchaseFormats.firstOrNull())
+                                        ?.costPerUnit?.takeIf { it > 0.0 }
+                                else null
+                                val standardCost = priceState.standardCostForProduct
+                                    ?.takeIf { isInHouseProduced && priceState.standardCostProductId == existingProduct?.id }
+                                EmployeeDiscountSection(
+                                    salePrice = salePrice.toDoubleOrNull() ?: 0.0,
+                                    unitCost = resaleCost ?: standardCost?.unitPrice,
+                                    costSource = if (resaleCost != null) "presentación de compra"
+                                        else standardCost?.priceListName?.replaceFirstChar { it.lowercase() }.orEmpty(),
+                                    isInHouseProduced = isInHouseProduced,
+                                    percentText = employeeDiscount,
+                                    onPercentChange = { employeeDiscount = it }
                                 )
                             }
                             "Adornos" -> {

@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   buildFacturaNuc, buildItems, prorateDiscount, absorberRecargo, referenciaInterna, numeroALetras, idReceptorParaXml,
+  lineasFacturables,
 } = require("./nucXmlBuilder");
 
 const emisor = {
@@ -133,4 +134,35 @@ test("sin cantidades enteras queda como cargo adicional", () => {
   const ls = absorberRecargo([{ description: "Pan por libra", qty: 1.5, unitPrice: 8 }], 0.6);
   assert.equal(ls.length, 2);
   assert.equal(ls[1].description, "Cargo adicional");
+});
+
+test("oferta: la factura muestra el precio normal con su descuento y suma lo cobrado", () => {
+  const ventaLineas = [
+    { productName: "Porción", quantity: 3, unitPrice: 12, subtotal: 36, promotionId: "o1", listUnitPrice: 18 },
+    { productName: "Porción", quantity: 1, unitPrice: 18, subtotal: 18 },
+  ];
+  const ls = lineasFacturables(ventaLineas, { discount: 0 });
+  assert.equal(ls[0].unitPrice, 18);
+  assert.equal(ls[0].discount, 18);
+  assert.equal(ls[1].discount, 0);
+  const { granTotal } = buildItems(ls);
+  assert.equal(granTotal, 54);
+});
+
+test("oferta + descuento de colaborador: los dos se respetan", () => {
+  const ventaLineas = [{ productName: "Porción", quantity: 2, unitPrice: 12, subtotal: 24, promotionId: "o1", listUnitPrice: 18 }];
+  const ls = lineasFacturables(ventaLineas, { discount: 2.4 });
+  const { granTotal } = buildItems(ls);
+  assert.equal(granTotal, 21.6);
+});
+
+test("oferta + recargo de tarjeta: no se duplica el descuento al partir la línea", () => {
+  const ventaLineas = [
+    { productName: "Pan de muerto", quantity: 3, unitPrice: 3, subtotal: 9, promotionId: "o1", listUnitPrice: 5 },
+    { productName: "Recargo", quantity: 1, unitPrice: 0.5, subtotal: 0.5, cardSurcharge: true },
+  ];
+  const ls = lineasFacturables(ventaLineas, { discount: 0 });
+  const { granTotal } = buildItems(ls);
+  assert.equal(granTotal, 9.5);
+  assert.ok(!ls.some((l) => /recargo/i.test(l.description)));
 });

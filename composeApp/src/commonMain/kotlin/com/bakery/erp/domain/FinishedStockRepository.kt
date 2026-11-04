@@ -33,6 +33,15 @@ interface FinishedStockRepository {
     suspend fun applyMovement(companyId: String, movement: FinishedStockMovement)
 
     /**
+     * Igual que [applyMovement] pero con el id del movimiento fijo ([movementId]): si ese
+     * movimiento ya existe no hace nada y devuelve false. Leer el movimiento, el stock y escribir
+     * van en la misma transacción, así un reintento (se cayó el internet a medio cierre) o un
+     * doble toque no pueden descontar dos veces. Para procesos que se pueden repetir: el cierre
+     * del conteo.
+     */
+    suspend fun applyMovementOnce(companyId: String, movementId: String, movement: FinishedStockMovement): Boolean
+
+    /**
      * Corta enteros en porciones (ver `model/Portioning.kt`): lee el stock ACTUAL del entero
      * (no el de la pantalla, que puede venir atrasado), valida con `portioningError` —lanza
      * `IllegalStateException` con el mensaje— y aplica la salida del entero y la entrada de

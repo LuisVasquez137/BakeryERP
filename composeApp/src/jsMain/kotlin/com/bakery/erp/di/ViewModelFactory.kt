@@ -128,6 +128,7 @@ actual fun createAppViewModels(): AppViewModels {
     val deliveryRepo = FirebaseDeliveryRepository(firestore, dispatchRepo)
     val posCategoryRepo = FirebasePOSCategoryRepository(firestore)
     val packagingItemRepo = com.bakery.erp.data.FirebasePackagingItemRepository(firestore)
+    val promotionRepo = com.bakery.erp.data.FirebasePromotionRepository(firestore)
     val paymentRulesRepo = com.bakery.erp.data.FirebasePaymentRulesRepository(firestore)
     val cashRegisterRepo = FirebaseCashRegisterRepository(firestore)
     val bankAccountRepo = com.bakery.erp.data.FirebaseBankAccountRepository(firestore)
@@ -205,7 +206,8 @@ actual fun createAppViewModels(): AppViewModels {
             finishedStockRepo, ingredientRepo, priceListRepo, branchRepo,
             JsReceiptPrinter(), authRepo, creditRepo, felRepo,
             com.bakery.erp.data.FirebaseCustomerDepositRepository(firestore), customerOrderRepo,
-            externalCustomerRepo, packagingItemRepo, paymentRulesRepo, heldCartRepo, cashAuditRepo
+            externalCustomerRepo, packagingItemRepo, paymentRulesRepo, heldCartRepo, cashAuditRepo,
+            promotionRepo
         ),
         cashSession = CashSessionViewModel(
             cashSessionRepo, cashRegisterRepo, branchRepo, dailyCloseRepo, purchaseRepo,
@@ -215,6 +217,9 @@ actual fun createAppViewModels(): AppViewModels {
             bankAccountRepo
         ),
         saleHistory = SaleHistoryViewModel(saleRepo, cashSessionRepo, branchRepo, felRepo, JsReceiptPrinter(), authRepo, notificationRepo, cashAuditRepo),
+        promotion = com.bakery.erp.presentation.pos.PromotionViewModel(
+            promotionRepo, productRepoJs, posCategoryRepo, branchRepo, notificationRepo
+        ),
         counterRemoval = com.bakery.erp.presentation.pos.CounterRemovalViewModel(
             counterRemovalRepo,
             com.bakery.erp.data.JsCounterRemovalPhotoUploader(storage),
@@ -267,11 +272,13 @@ actual fun createAppViewModels(): AppViewModels {
             branchRepo, saleRepo, dispatchRepo, purchaseRepo, expenseRepo, employeeRepo, payrollRepo,
             com.bakery.erp.data.FirebaseStandardCostRepository(firestore),
             com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo),
-            cashSessionRepo, bankAccountRepo
+            cashSessionRepo, bankAccountRepo, fixedBudgetRepo,
+            com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo)
         ),
         treasury = com.bakery.erp.presentation.treasury.TreasuryViewModel(
             com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo), cashSessionRepo, branchRepo,
-            bankAccountRepo, bankDepositRepo, purchaseRepo, expenseRepo, authRepo, saleRepo, fixedBudgetRepo, payrollRepo
+            bankAccountRepo, bankDepositRepo, purchaseRepo, expenseRepo, authRepo, saleRepo, fixedBudgetRepo, payrollRepo,
+            counterRemovalRepo
         ),
         payrollRun = com.bakery.erp.presentation.employees.PayrollRunViewModel(employeeRepo, payrollRepo, creditRepo, bankAccountRepo),
         bankAccounts = com.bakery.erp.presentation.treasury.BankAccountsViewModel(bankAccountRepo, branchRepo, cashRegisterRepo),

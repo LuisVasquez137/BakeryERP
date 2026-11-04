@@ -159,6 +159,8 @@ private val ALL_SECTIONS = listOf(
             "arqueo auditoria revisar caja efectivo"),
         ModuleItem("Salidas del mostrador", "Merma, accidentes y regalos", Icons.Default.DeleteSweep,
             "merma accidente regalo botar se cayo quebrado"),
+        ModuleItem("Ofertas", "Productos con precio rebajado", Icons.Default.LocalOffer,
+            "oferta descuento rebaja promocion vencer liquidar precio especial"),
         ModuleItem("Créditos",            "Cuentas por cobrar y adelantos", Icons.Default.CreditScore,
             "fiado cuentas por cobrar deudas adelanto empleado cobrar"),
         ModuleItem("Cuentas del equipo",  "Lo que debe cada colaborador", Icons.Default.Groups,
@@ -329,6 +331,7 @@ private fun hasModuleAccess(title: String, user: User) = with(user) {
                                    hasPermission(Permission.FORGIVE_STAFF_ACCIDENT) ||
                                    hasPermission(Permission.MANAGE_FINISHED_STOCK)
         "Revendedores" -> hasPermission(Permission.MANAGE_EXTERNAL_CUSTOMERS)
+        "Ofertas" -> hasPermission(Permission.MANAGE_PROMOTIONS)
         "Créditos"          -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
         "Cuentas del equipo" -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
         // Cada colaborador ve solo la suya. El dueño no tiene ficha: ve todas en la de arriba.
@@ -390,6 +393,7 @@ fun HomeScreen(
     onNavigateToFelSetup: () -> Unit = {},
     onNavigateToCashAudit: () -> Unit = {},
     onNavigateToCounterRemovals: () -> Unit = {},
+    onNavigateToPromotions: () -> Unit = {},
     onNavigateToStockTransfers: () -> Unit = {},
     onNavigateToResellerApproval: () -> Unit = {},
     onNavigateToNotificationTarget: (targetScreen: String, targetId: String) -> Unit = { _, _ -> },
@@ -498,6 +502,7 @@ fun HomeScreen(
             "Facturación"             -> onNavigateToFelSetup()
             "Bitácora de cajas"       -> onNavigateToCashAudit()
             "Salidas del mostrador"   -> onNavigateToCounterRemovals()
+            "Ofertas"                 -> onNavigateToPromotions()
             "Traslados"               -> onNavigateToStockTransfers()
             "Revendedores"    -> onNavigateToResellerApproval()
             "Créditos"                -> onNavigateToCredit()

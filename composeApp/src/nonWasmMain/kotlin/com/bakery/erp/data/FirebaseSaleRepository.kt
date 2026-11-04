@@ -114,8 +114,11 @@ class FirebaseSaleRepository(
      * esperaría bastante más: esto pone el techo.
      */
     private suspend fun DocumentReference.getQuick(): DocumentSnapshot? =
-        withTimeoutOrNull(QUICK_READ_MS) { runCatching { get() }.getOrNull() }
-            ?: runCatching { get(Source.CACHE) }.getOrNull()
+        // Primero lo del equipo: la caja ya escucha en vivo las existencias de su sucursal, así
+        // que el costo está al día en la caché. Ir al servidor por cada producto era una vuelta
+        // de red entera en cada cobro ("está lento el sistema").
+        runCatching { get(Source.CACHE) }.getOrNull()?.takeIf { it.exists }
+            ?: withTimeoutOrNull(QUICK_READ_MS) { runCatching { get() }.getOrNull() }
 
     /**
      * El aporte de una venta al resumen del día como sumas en el servidor. Recibe el aporte
@@ -257,23 +260,29 @@ class FirebaseSaleRepository(
             batch.set(linesCol(companyId, saleId).document(line.id), line.toMap())
         }
 
-        // Terminado: el carrito ya agrupa por producto, así que hay una línea por producto.
+        // Terminado.
         resolvedLines
             .filter { it.stockDeducted && it.productId != null && !it.isIngredientBacked }
+            .also { stockLines ->
+                // Con oferta puede haber dos líneas del mismo producto (las de oferta y las de
+                // precio normal): una sola suma al saldo por producto, un movimiento por línea.
+                stockLines.groupBy { it.productId!! }.forEach { (productId, productLines) ->
+                    batch.set(
+                        finishedStockRef(companyId, sale.branchId, productId),
+                        firestoreSafeOf(
+                            "id" to finishedStockDocId(sale.branchId, productId),
+                            "branchId" to sale.branchId,
+                            "branchName" to sale.branchName,
+                            "productId" to productId,
+                            "productName" to productLines.first().productName,
+                            "updatedAt" to now
+                        ) + ("currentStock" to incrementBy(-productLines.sumOf { it.quantity })),
+                        merge = true
+                    )
+                }
+            }
             .forEach { line ->
                 val productId = line.productId!!
-                batch.set(
-                    finishedStockRef(companyId, sale.branchId, productId),
-                    firestoreSafeOf(
-                        "id" to finishedStockDocId(sale.branchId, productId),
-                        "branchId" to sale.branchId,
-                        "branchName" to sale.branchName,
-                        "productId" to productId,
-                        "productName" to line.productName,
-                        "updatedAt" to now
-                    ) + ("currentStock" to incrementBy(-line.quantity)),
-                    merge = true
-                )
                 val moveRef = finishedMovementsCol(companyId).document
                 batch.set(moveRef, FinishedStockMovement(
                     id = moveRef.id,
@@ -343,6 +352,18 @@ class FirebaseSaleRepository(
                 merge = true
             )
         }
+
+        // Ofertas con cantidad límite: lo vendido se SUMA en el servidor, en el mismo paquete, así
+        // el contador baja también sin internet y dos cajas no se pisan.
+        resolvedLines.filter { it.promotionId.isNotEmpty() }
+            .groupBy { it.promotionId }
+            .forEach { (promotionId, promoLines) ->
+                batch.set(
+                    firestore.collection("companies/$companyId/promotions").document(promotionId),
+                    mapOf("soldUnits" to incrementBy(promoLines.sumOf { it.quantity })),
+                    merge = true
+                )
+            }
 
         // Resumen del día, con la MISMA fórmula que la reconstrucción (SalesDaily + aporte).
         val contribution = contributionOf(finalSale, resolvedLines)
@@ -469,6 +490,14 @@ class FirebaseSaleRepository(
 
         if (voided.sessionId.isNotEmpty()) {
             cashSessionRepository.applySaleVoid(companyId, voided.sessionId, voided)
+        }
+
+        // Lo de oferta vuelve al estante: vuelve también al contador de la oferta.
+        lines.filter { it.promotionId.isNotEmpty() }.groupBy { it.promotionId }.forEach { (promotionId, promoLines) ->
+            runCatching {
+                firestore.collection("companies/$companyId/promotions").document(promotionId)
+                    .update(mapOf("soldUnits" to incrementBy(-promoLines.sumOf { it.quantity })))
+            }
         }
 
         // Igual que al cobrar: el resumen se repara con rebuildDailyRollups (que ya ignora las
@@ -997,7 +1026,9 @@ class FirebaseSaleRepository(
         "linkedIngredientName" to linkedIngredientName,
         "ingredientUnitsPerSale" to ingredientUnitsPerSale,
         "packagingItemId" to packagingItemId,
-        "cardSurcharge" to cardSurcharge
+        "cardSurcharge" to cardSurcharge,
+        "promotionId" to promotionId,
+        "listUnitPrice" to listUnitPrice
     )
 
     private fun DocumentSnapshot.toLine() = SaleLine(
@@ -1018,7 +1049,9 @@ class FirebaseSaleRepository(
         linkedIngredientName = runCatching { get<String?>("linkedIngredientName") }.getOrNull() ?: "",
         ingredientUnitsPerSale = runCatching { get<Double?>("ingredientUnitsPerSale") }.getOrNull() ?: 0.0,
         packagingItemId = runCatching { get<String?>("packagingItemId") }.getOrNull(),
-        cardSurcharge = runCatching { get<Boolean?>("cardSurcharge") }.getOrNull() ?: false
+        cardSurcharge = runCatching { get<Boolean?>("cardSurcharge") }.getOrNull() ?: false,
+        promotionId = runCatching { get<String?>("promotionId") }.getOrNull() ?: "",
+        listUnitPrice = runCatching { get<Double?>("listUnitPrice") }.getOrNull() ?: 0.0
     )
 
     private fun SalesDaily.toMap(): Map<String, Any?> = firestoreSafeOf(
