@@ -91,6 +91,13 @@ data class Sale(
     val groupIds: List<String> = emptyList(),
     val groupUnits: List<Double> = emptyList(),
     /**
+     * Cuenta del restaurante (ComandaYa): pan de grupo que llevan sus platillos ("Pan pequeño" →
+     * 1 de Q0.50), en arreglos paralelos. Lo escribe el servidor; no descuenta ningún pan, lo
+     * reparte el conteo de cierre como pan del restaurante (nov 2026).
+     */
+    val restaurantGroupIds: List<String> = emptyList(),
+    val restaurantGroupUnits: List<Double> = emptyList(),
+    /**
      * Empaques cobrados en esta venta (bolsas, cajas): cuántos y por cuánto. Es lo que contesta
      * "¿se cobró la bolsa?" en el historial sin abrir las líneas de cada ticket. El detalle de
      * cuál empaque va en las líneas ([SaleLine.packagingItemId]). 0 = no se cobró ninguno (o
@@ -228,6 +235,11 @@ val Sale.tenderedBills: List<Pair<Double, Int>>
 /** Unidades vendidas por grupo de precio en esta venta. */
 val Sale.groupUnitsById: Map<String, Double>
     get() = groupIds.zip(groupUnits).groupBy({ it.first }, { it.second })
+        .mapValues { (_, v) -> v.sum() }
+
+/** Pan de grupo de los platillos del restaurante en esta cuenta. */
+val Sale.restaurantGroupUnitsById: Map<String, Double>
+    get() = restaurantGroupIds.zip(restaurantGroupUnits).groupBy({ it.first }, { it.second })
         .mapValues { (_, v) -> v.sum() }
 
 /** De dónde vino la venta. */

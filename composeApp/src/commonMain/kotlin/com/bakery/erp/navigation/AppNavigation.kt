@@ -236,6 +236,8 @@ sealed class Screen(val route: String) {
     }
     object FixedBudgetList : Screen("fixedBudget")
     object Treasury : Screen("treasury")
+    object Pacheria : Screen("pacheria")
+    object PacheriaOrder : Screen("pacheria/order")
     object BankAccounts : Screen("bankAccounts")
     object PayrollRun : Screen("payrollRun")
     object FixedBudgetForm : Screen("fixedBudget/form?itemId={itemId}") {
@@ -263,10 +265,10 @@ sealed class Screen(val route: String) {
      * gaveta**: el proveedor que llegó a la puerta y se le pagó del cajón. Va como query param
      * y no como segmento para no chocar con `PurchaseEdit` (`purchases/form/{purchaseId}`).
      */
-    object PurchaseForm : Screen("purchases/form?sessionId={sessionId}") {
-        fun route(sessionId: String? = null) =
-            if (sessionId.isNullOrEmpty()) "purchases/form?sessionId="
-            else "purchases/form?sessionId=$sessionId"
+    object PurchaseForm : Screen("purchases/form?sessionId={sessionId}&scan={scan}") {
+        /** [scan] abre la factura en modo escaneo: el primer código deduce el proveedor. */
+        fun route(sessionId: String? = null, scan: Boolean = false) =
+            "purchases/form?sessionId=${sessionId.orEmpty()}&scan=$scan"
     }
     object QuickPurchaseEdit : Screen("purchases/quick/{purchaseId}") {
         fun route(purchaseId: String) = "purchases/quick/$purchaseId"
@@ -504,6 +506,7 @@ sealed class Screen(val route: String) {
     object DeliveryCostReport : Screen("reports/delivery-cost")
     object BranchResultReport : Screen("reports/branch-result")
     object IncomeStatementReport : Screen("reports/income-statement")
+    object CountShortageReport : Screen("reports/count-shortages")
 
     // Pedidos de clientes
     object CustomerOrderList : Screen("customerOrders")
@@ -603,6 +606,7 @@ fun AppNavigation(
     val cardRulesViewModel = vms.cardRules
     val creditViewModel = vms.credit
     val breadCountViewModel = vms.breadCount
+    val countShortageViewModel = vms.countShortage
     val dailyCashCloseViewModel = vms.dailyCashClose
     val spotCashCheckViewModel = vms.spotCashCheck
     val homeViewModel = vms.home
@@ -616,6 +620,7 @@ fun AppNavigation(
     val deliveryCostViewModel = vms.deliveryCost
     val branchResultViewModel = vms.branchResult
     val treasuryViewModel = vms.treasury
+    val pacheriaViewModel = vms.pacheria
     val bankAccountsViewModel = vms.bankAccounts
     val payrollRunViewModel = vms.payrollRun
     val customerOrderViewModel = vms.customerOrder
@@ -715,9 +720,14 @@ fun AppNavigation(
                 navController.navigate(Screen.CounterRemovals.route(targetId))
             NotificationTarget.PROMOTIONS ->
                 navController.navigate(Screen.Promotions.route(targetId))
+            NotificationTarget.BREAD_COUNT ->
+                if (targetId.isNotEmpty()) navController.navigate(Screen.BreadCountForm.route(targetId))
+                else navController.navigate(Screen.CountShortageReport.route)
             NotificationTarget.STOCK_TRANSFER_DETAIL ->
                 if (targetId.isNotEmpty()) navController.navigate(Screen.StockTransferDetail.route(targetId))
                 else navController.navigate(Screen.StockTransferList.route(null))
+            NotificationTarget.RESTAURANT_DISHES ->
+                navController.navigate(Screen.RestaurantDishBread.route)
             else -> Unit
         }
     }
@@ -764,6 +774,10 @@ fun AppNavigation(
     // Sin transiciones explícitas, NavHost cruza las dos pantallas con un fade de
     // 700 ms: al volver a Home se veían las dos encimadas, "neblinosas", casi un
     // segundo. Entrada corta y salida inmediata.
+    // Color de pita de los paches para cualquier pantalla de producción o despacho.
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.bakery.erp.ui.theme.LocalPitaColors provides rememberPitaColors(productViewModel, state.user?.orgId)
+    ) {
     NavHost(
         navController = navController,
         startDestination = Screen.Login.route,
@@ -873,6 +887,8 @@ fun AppNavigation(
                 onNavigateToPurchases = { navController.navigate(Screen.PurchaseList.route) },
                 onNavigateToProductionOrders = { navController.navigate(Screen.ProductionOrderList.route) },
                 onNavigateToProductionLots = { navController.navigate(Screen.ProductionLotList.route) },
+                onNavigateToPacheria = { navController.navigate(Screen.Pacheria.route) },
+                usesPacheria = state.usesPacheria,
                 onNavigateToProductionShifts = { navController.navigate(Screen.ProductionShiftList.route) },
                 onNavigateToEmployees = { navController.navigate(Screen.EmployeeList.route) },
                 onNavigateToShiftClockIn = { navController.navigate(Screen.ShiftClockIn.route) },
@@ -1863,6 +1879,9 @@ fun AppNavigation(
                     // distinto es de qué bolsa salió el dinero, y eso viaja en el sessionId.
                     onNavigateToSupplierPurchase = {
                         navController.navigate(Screen.PurchaseForm.route(sessionArg))
+                    },
+                    onNavigateToSupplierScan = {
+                        navController.navigate(Screen.PurchaseForm.route(sessionArg, scan = true))
                     }
                 )
             }
@@ -1933,6 +1952,7 @@ fun AppNavigation(
                 PurchaseListScreen(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToForm = { navController.navigate(Screen.PurchaseForm.route()) },
+                    onNavigateToScan = { navController.navigate(Screen.PurchaseForm.route(scan = true)) },
                     onNavigateToDetail = { id -> navController.navigate(Screen.PurchaseDetail.route(id)) },
                     onNavigateToEdit = { id, quick ->
                         navController.navigate(
@@ -1985,7 +2005,8 @@ fun AppNavigation(
         composable(
             route = Screen.PurchaseForm.route,
             arguments = listOf(
-                navArgument("sessionId") { type = NavType.StringType; defaultValue = "" }
+                navArgument("sessionId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("scan") { type = NavType.StringType; defaultValue = "false" }
             )
         ) { backStackEntry ->
             RequirePermission(state.user, Permission.RECEIVE_STOCK, onBack = { navController.popBackStack() }) {
@@ -1996,7 +2017,8 @@ fun AppNavigation(
                     viewModel = purchaseViewModel,
                     // Con caja, la factura se paga de esa gaveta y nace saldada. Sin ella es
                     // la captura de siempre, con crédito y vencimiento.
-                    sessionId = backStackEntry.stringArg("sessionId")?.ifEmpty { null }
+                    sessionId = backStackEntry.stringArg("sessionId")?.ifEmpty { null },
+                    startScanning = backStackEntry.stringArg("scan") == "true"
                 )
             }
         }
@@ -2036,6 +2058,8 @@ fun AppNavigation(
                     onNavigateToShiftSplit = { branchId, date ->
                         navController.navigate(Screen.ProductionShiftSplit.route(branchId, date))
                     },
+                    onNavigateToPacheriaOrder = if (state.usesPacheria)
+                        ({ navController.navigate(Screen.PacheriaOrder.route) }) else null,
                     authViewModel = viewModel,
                     viewModel = productionViewModel,
                     productViewModel = productViewModel
@@ -2163,7 +2187,7 @@ fun AppNavigation(
             arguments = listOf(navArgument("lotId") { type = NavType.StringType })
         ) { backStackEntry ->
             val lotId = backStackEntry.stringArg("lotId") ?: return@composable
-            RequirePermission(state.user, Permission.MANAGE_PRODUCTION_LOTS, Permission.VIEW_PRODUCTION, onBack = { navController.popBackStack() }) {
+            RequirePermission(state.user, Permission.MANAGE_PRODUCTION_LOTS, Permission.VIEW_PRODUCTION, Permission.MAKE_PACHES, onBack = { navController.popBackStack() }) {
                 ProductionLotDetailScreen(
                     lotId = lotId,
                     onNavigateBack = { navController.popBackStack() },
@@ -2200,7 +2224,7 @@ fun AppNavigation(
             arguments = listOf(navArgument("lotId") { type = NavType.StringType })
         ) { backStackEntry ->
             val lotId = backStackEntry.stringArg("lotId") ?: return@composable
-            RequirePermission(state.user, Permission.MANAGE_PRODUCTION_LOTS, onBack = { navController.popBackStack() }) {
+            RequirePermission(state.user, Permission.MANAGE_PRODUCTION_LOTS, Permission.MAKE_PACHES, onBack = { navController.popBackStack() }) {
                 ProductionLotCompleteScreen(
                     lotId = lotId,
                     onNavigateBack = { navController.popBackStack() },
@@ -2521,7 +2545,7 @@ fun AppNavigation(
                 state.user,
                 Permission.VIEW_SALES_REPORT, Permission.VIEW_PRODUCTION_REPORT,
                 Permission.VIEW_FINANCIAL_REPORT, Permission.VIEW_BRANCH_SUPPLY_REPORT,
-                Permission.MANAGE_DAILY_CASH_CLOSE,
+                Permission.MANAGE_DAILY_CASH_CLOSE, Permission.VIEW_COUNT_SHORTAGES,
                 onBack = { navController.popBackStack() }
             ) {
                 com.bakery.erp.presentation.reports.ReportsHubScreen(
@@ -2539,9 +2563,21 @@ fun AppNavigation(
                             com.bakery.erp.presentation.reports.ReportKey.STANDARD_COST -> Screen.StandardCostReport.route
                             com.bakery.erp.presentation.reports.ReportKey.DELIVERY_COST -> Screen.DeliveryCostReport.route
                             com.bakery.erp.presentation.reports.ReportKey.CASH_DAY -> Screen.CashDaySummary.route()
+                            com.bakery.erp.presentation.reports.ReportKey.COUNT_SHORTAGES -> Screen.CountShortageReport.route
                         }
                         navController.navigate(route)
                     }
+                )
+            }
+        }
+        composable(Screen.CountShortageReport.route) {
+            RequirePermission(state.user, Permission.VIEW_COUNT_SHORTAGES,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.reports.shortages.CountShortageReportScreen(
+                    companyId = state.user?.orgId.orEmpty(),
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenCount = { id -> navController.navigate(Screen.BreadCountForm.route(id)) },
+                    viewModel = countShortageViewModel
                 )
             }
         }
@@ -2620,6 +2656,31 @@ fun AppNavigation(
                     user = state.user,
                     onNavigateBack = { navController.popBackStack() },
                     viewModel = deliveryCostViewModel
+                )
+            }
+        }
+        composable(Screen.Pacheria.route) {
+            RequirePermission(state.user, Permission.MAKE_PACHES,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.pacheria.PacheriaScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenLot = { id -> navController.navigate(Screen.ProductionLotDetail.route(id)) },
+                    // La encargada de la planta puede ver o corregir la hoja de una sucursal.
+                    onOpenOrderSheet = if (state.user?.hasPermission(Permission.SEND_PRODUCTION_ORDER) == true)
+                        ({ navController.navigate(Screen.PacheriaOrder.route) }) else null,
+                    viewModel = pacheriaViewModel,
+                    productionViewModel = productionViewModel
+                )
+            }
+        }
+        composable(Screen.PacheriaOrder.route) {
+            RequirePermission(state.user, Permission.SEND_PRODUCTION_ORDER,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.pacheria.PacheriaOrderScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
+                    viewModel = pacheriaViewModel
                 )
             }
         }
@@ -2935,6 +2996,7 @@ fun AppNavigation(
             }
         }
     }
+    }
 
         // Cuenta de equipo sin persona identificada: la pantalla de PIN tapa todo.
         val deviceAccount = state.accountUser
@@ -3049,5 +3111,24 @@ private fun NoAccessView(onBack: () -> Unit) {
                 OutlinedButton(onClick = onBack) { Text("Volver") }
             }
         }
+    }
+}
+
+
+/**
+ * productId → color de pita de los paches, para las notas de despacho (quien recibe cuenta por
+ * color). Carga el catálogo si nadie lo ha cargado todavía.
+ */
+@androidx.compose.runtime.Composable
+private fun rememberPitaColors(
+    productViewModel: com.bakery.erp.presentation.products.ProductViewModel,
+    companyId: String?
+): Map<String, String> {
+    val products = productViewModel.uiState.collectAsState().value.productList
+    androidx.compose.runtime.LaunchedEffect(companyId) {
+        if (companyId != null && products.isEmpty()) productViewModel.loadProducts(companyId)
+    }
+    return androidx.compose.runtime.remember(products) {
+        products.filter { it.pitaColor.isNotEmpty() }.associate { it.id to it.pitaColor }
     }
 }

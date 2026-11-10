@@ -28,6 +28,8 @@ import com.bakery.erp.model.RestaurantDishBread
 import com.bakery.erp.model.breadSummary
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.ui.AdaptiveContainer
+import com.bakery.erp.ui.theme.BrandChip
+import com.bakery.erp.ui.theme.ChipTone
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmtTrim
@@ -99,8 +101,22 @@ fun RestaurantDishBreadScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    val pending = state.dishes.count { it.needsReview }
+                    if (pending > 0 && query.isBlank()) item {
+                        Text(
+                            "$pending por revisar: platillos que ya se vendieron y nadie ha dicho si llevan pan. " +
+                                "Revísalos hoy: el pan que se asigna el mismo día se descuenta de las cuentas de hoy.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandColors.TextSlate
+                        )
+                    }
                     items(shown, key = { it.externalItemId }) { dish ->
-                        DishCard(dish, onClick = { openedAt = state.savedAt; editing = dish })
+                        DishCard(
+                            dish,
+                            enabled = !state.isSaving,
+                            onClick = { openedAt = state.savedAt; editing = dish },
+                            onNoBread = { viewModel.markNoBread(companyId, dish) }
+                        )
                     }
                 }
             }
@@ -111,6 +127,7 @@ fun RestaurantDishBreadScreen(
         DishBreadDialog(
             dish = dish,
             products = state.products,
+            groups = state.groups,
             error = state.error,
             isSaving = state.isSaving,
             onDismiss = { editing = null; viewModel.clearError() },
@@ -143,7 +160,7 @@ private fun Intro(empty: Boolean) {
 }
 
 @Composable
-private fun DishCard(dish: RestaurantDish, onClick: () -> Unit) {
+private fun DishCard(dish: RestaurantDish, enabled: Boolean, onClick: () -> Unit, onNoBread: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
@@ -161,11 +178,17 @@ private fun DishCard(dish: RestaurantDish, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(dish.dishName.ifBlank { "(sin nombre)" }, fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (dish.hasBread) dish.breadSummary() else "Sin pan",
+                if (dish.needsReview) {
+                    Spacer(Modifier.height(4.dp))
+                    BrandChip("Por revisar", ChipTone.ATTENTION)
+                } else Text(
+                    if (dish.hasBread) dish.breadSummary() else "No lleva pan",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (dish.hasBread) BrandColors.TextSlate else BrandColors.MutedSlate
                 )
+            }
+            if (dish.needsReview) {
+                TextButton(onClick = onNoBread, enabled = enabled) { Text("No lleva pan") }
             }
         }
     }
@@ -175,14 +198,15 @@ private fun DishCard(dish: RestaurantDish, onClick: () -> Unit) {
 private fun DishBreadDialog(
     dish: RestaurantDish,
     products: List<Product>,
+    groups: List<Pair<String, String>>,
     error: String?,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (List<RestaurantDishBread>) -> Unit
 ) {
-    // productId → panes por platillo, en el orden en que se agregaron.
+    // key (productId o grp_groupId) → panes por platillo, en el orden en que se agregaron.
     var breads by remember(dish.externalItemId) {
-        mutableStateOf(dish.breads.filter { it.quantity > 0.0 }.associate { it.productId to it })
+        mutableStateOf(dish.breads.filter { it.quantity > 0.0 }.associate { it.key to it })
     }
     var query by remember { mutableStateOf("") }
     val matches = remember(products, query, breads) {
@@ -201,26 +225,54 @@ private fun DishBreadDialog(
             ) {
                 Text("¿Qué pan lleva cada uno?", style = MaterialTheme.typography.bodyMedium)
                 if (breads.isEmpty()) {
-                    Text("Sin pan: no descuenta nada.", style = MaterialTheme.typography.bodySmall,
+                    Text("Sin pan: guardar lo marca como «No lleva pan».", style = MaterialTheme.typography.bodySmall,
                         color = BrandColors.MutedSlate)
                 }
                 breads.values.forEach { b ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(b.productName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        Text(
+                            if (b.isGroup) "${b.productName} (cualquiera)" else b.productName,
+                            Modifier.weight(1f), fontWeight = FontWeight.Medium
+                        )
                         IconButton(onClick = {
-                            breads = if (b.quantity <= 1.0) breads - b.productId
-                            else breads + (b.productId to b.copy(quantity = b.quantity - 1.0))
+                            breads = if (b.quantity <= 1.0) breads - b.key
+                            else breads + (b.key to b.copy(quantity = b.quantity - 1.0))
                         }, enabled = !isSaving) { Icon(Icons.Default.Remove, "Uno menos") }
                         Text(b.quantity.fmtTrim(), fontWeight = FontWeight.Bold, modifier = Modifier.width(32.dp))
                         IconButton(onClick = {
-                            breads = breads + (b.productId to b.copy(quantity = b.quantity + 1.0))
+                            breads = breads + (b.key to b.copy(quantity = b.quantity + 1.0))
                         }, enabled = !isSaving) { Icon(Icons.Default.Add, "Uno más") }
+                    }
+                }
+                // Pan de grupo: cuando la cocina toma el que haya ("Pan pequeño" = uno de Q0.50).
+                // El conteo de cierre reparte cuál fue, igual que la venta por grupo.
+                val freeGroups = groups.filter { (gid, _) -> "grp_$gid" !in breads }
+                if (freeGroups.isNotEmpty()) {
+                    Text("Si la cocina toma el que haya:", style = MaterialTheme.typography.bodySmall,
+                        color = BrandColors.MutedSlate)
+                }
+                freeGroups.forEach { (gid, name) ->
+                    Card(
+                        onClick = {
+                            val b = RestaurantDishBread(productName = name, quantity = 1.0, groupId = gid)
+                            breads = breads + (b.key to b)
+                        },
+                        enabled = !isSaving,
+                        colors = CardDefaults.cardColors(containerColor = BrandColors.Sand),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text("Cualquier $name", color = BrandColors.TextSlate, fontWeight = FontWeight.Medium)
+                            Text("El conteo de la noche reparte cuál fue.", style = MaterialTheme.typography.labelSmall,
+                                color = BrandColors.MutedSlate)
+                        }
                     }
                 }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Agregar pan: buscar") },
+                    placeholder = { Text("Agregar un pan exacto: buscar") },
                     leadingIcon = { Icon(Icons.Default.Search, null) },
                     singleLine = true,
                     enabled = !isSaving,

@@ -8,11 +8,12 @@
   "scripts": {
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test": "node --test fel/nucXmlBuilder.test.js externalAddendum.test.js restaurantBread.test.js transferOverdue.test.js access/employeeAccess.test.js"
+    "test": "node --test fel/nucXmlBuilder.test.js externalAddendum.test.js restaurantBread.test.js transferOverdue.test.js countUnclosed.test.js access/employeeAccess.test.js"
   },
   "dependencies": {
     "firebase-admin": "^14.2.0",
-    "firebase-functions": "^7.3.2"
+    "firebase-functions": "^7.3.2",
+    "sharp": "^0.35.5"
   },
   "private": true
 }

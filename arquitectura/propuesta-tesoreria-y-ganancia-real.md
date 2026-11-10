@@ -587,3 +587,25 @@ la bonificación de Q250 ya va dentro del salario.
   cuánto vender por día el resto del mes.
 - Limitación: inventario por compras del mes (sin conteo valorizado inicio/fin).
 
+
+### Cargo del banco = gasto (nov 2026)
+"Cargo del banco" decía "Es gasto" pero solo escribía el `TreasuryMovement`: bajaba el banco y
+nada de la ganancia lo veía (estado de resultados y reportes leen `Expense`, no la tesorería).
+Ahora `addSimpleMovement` con `BANK_FEE` escribe movimiento + `Expense` (SERVICIOS, `GENERAL`,
+`paidFrom = GENERAL` **sin cuenta** para que el ledger no lo reste otra vez) con el mismo id
+`cargo_banco_{ms}_{cuenta}`, por `TreasuryRepository.addMovementWithExpense` (antes
+`payOwnerSalary`, mismo camino que el sueldo). `deleteMovement` borra el gasto de cualquier
+movimiento con `expenseId`. Los cargos anotados antes de esto no tienen gasto: se borran y se
+vuelven a anotar. "Otro egreso" sigue sin gasto a propósito; su texto ahora lo dice.
+
+### Movimientos como estado de cuenta (nov 2026)
+La lista plana no se entendía: un cobro con tarjeta eran 4 renglones (venta, comisión, IVA,
+retención), todas las cuentas mezcladas y sin saldo. `domain/TreasuryStatement.kt::treasuryStatement`
+(pura, `TreasuryStatementTest`) arma el estado de cuenta:
+- **Un renglón por cobro con tarjeta** (turno + cuenta), con el neto; el desglose va en
+  `CardChargeDialog`. El ledger ahora pone `sourceSessionId` en esos 4 automáticos para agruparlos.
+- **Filtro por cuenta** (chips; null = todas las activas, saldo = dinero del negocio).
+- **"Quedó"** por renglón: se calcula del saldo de hoy hacia atrás. Solo entra lo que cuenta
+  (≥ apertura de su cuenta), así el último "Quedó" siempre es el saldo de la tarjeta de la cuenta.
+- **Agrupado por día** con neto del día. Tabla (Hora/Movimiento/Cuenta/Entró/Salió/Quedó) con
+  ≥ 600 dp; tarjetas en teléfono (`TreasuryStatementUi.kt`). Tope 150 renglones.

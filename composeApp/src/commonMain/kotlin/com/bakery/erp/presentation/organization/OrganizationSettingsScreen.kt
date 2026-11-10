@@ -307,6 +307,7 @@ fun OrganizationSettingsScreen(
                                     val enabled = when (option) {
                                         ProductionOptionSetting.MADE_FOR_STOCK -> org.usesMadeForStock
                                         ProductionOptionSetting.BAKED_AHEAD -> org.usesBakedAhead
+                                        ProductionOptionSetting.PACHERIA -> org.usesPacheria
                                     }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

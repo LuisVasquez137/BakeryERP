@@ -77,10 +77,10 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
     val gaps = mutableListOf<TreasuryGap>()
     val transferAccounts = s.bankAccounts.filter { it.active && it.receivesTransfers }
     val knownBanks = s.bankAccounts.map { it.id }.toSet()
-    fun auto(id: String, account: String, amount: Double, date: Long, type: String, label: String, detail: String = "") =
+    fun auto(id: String, account: String, amount: Double, date: Long, type: String, label: String, detail: String = "", session: String = "") =
         TreasuryMovement(
             id = "$AUTO_MOVEMENT_PREFIX$id", accountId = account, amount = amount, date = date,
-            type = type, sourceLabel = label, description = detail
+            type = type, sourceLabel = label, description = detail, sourceSessionId = session
         )
 
     // ── Cajas: retiro del dueño, tarjeta y transferencias ────────────────────
@@ -109,15 +109,15 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
             } else {
                 val rate = terminal.rateAt(date)
                 out += auto("tarjeta_${ses.id}", terminal.bankAccountId, ses.totalCardSales, date,
-                    TreasuryMovementType.CARD_SALES, where, terminal.name)
+                    TreasuryMovementType.CARD_SALES, where, terminal.name, ses.id)
                 // Lo que dice la boleta del banco: comisión, IVA de la comisión y retención.
                 val st = posSettlement(ses.totalCardSales, rate)
                 if (st.commission > 0.0) out += auto("comision_${ses.id}", terminal.bankAccountId, -st.commission, date,
-                    TreasuryMovementType.POS_COMMISSION, where, "${terminal.name} · ${rate.percent} %")
+                    TreasuryMovementType.POS_COMMISSION, where, "${terminal.name} · ${rate.percent} %", ses.id)
                 if (st.vat > 0.0) out += auto("comision_iva_${ses.id}", terminal.bankAccountId, -st.vat, date,
-                    TreasuryMovementType.POS_COMMISSION_VAT, where, "${terminal.name} · ${rate.vatPercent} % de la comisión")
+                    TreasuryMovementType.POS_COMMISSION_VAT, where, "${terminal.name} · ${rate.vatPercent} % de la comisión", ses.id)
                 if (st.retention > 0.0) out += auto("retencion_${ses.id}", terminal.bankAccountId, -st.retention, date,
-                    TreasuryMovementType.POS_TAX_RETENTION, where, "${terminal.name} · ${rate.retentionPercent} %")
+                    TreasuryMovementType.POS_TAX_RETENTION, where, "${terminal.name} · ${rate.retentionPercent} %", ses.id)
             }
         }
 

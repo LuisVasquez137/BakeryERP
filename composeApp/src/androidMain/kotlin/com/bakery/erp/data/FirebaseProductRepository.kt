@@ -3,6 +3,7 @@ package com.bakery.erp.data
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.domain.ProductRepository
+import com.bakery.erp.model.ProductionArea
 import com.bakery.erp.model.BakingTechnicalSheet
 import com.bakery.erp.model.DoughFilling
 import com.bakery.erp.model.Product
@@ -73,9 +74,13 @@ class FirebaseProductRepository(
         )
     }
 
+    override suspend fun updateProductBarcode(companyId: String, productId: String, barcode: String) {
+        productsCol(companyId).document(productId).update("barcode" to barcode.trim())
+    }
+
     override suspend fun uploadImage(imageBytes: ByteArray, productId: String): String {
         val ref = storage.reference.child("products/$productId.jpg")
-        ref.putData(Data(imageBytes))
+        ref.putData(Data(ImageCompressor.compress(imageBytes)))
         return ref.getDownloadUrl()
     }
 
@@ -146,11 +151,17 @@ class FirebaseProductRepository(
         "linkedIngredientId" to linkedIngredientId,
         "linkedIngredientName" to linkedIngredientName,
         "ingredientUnitsPerSale" to ingredientUnitsPerSale,
+        "stockFromProductId" to stockFromProductId,
+        "stockFromProductName" to stockFromProductName,
+        "stockUnitsPerSale" to stockUnitsPerSale,
+        "soldOnlyInPacks" to soldOnlyInPacks,
         "portionOfProductId" to portionOfProductId,
         "portionOfProductName" to portionOfProductName,
         "portionsPerWhole" to portionsPerWhole,
         "isMadeForStock" to isMadeForStock,
         "plantStockMinimum" to plantStockMinimum,
+        "productionArea" to productionArea,
+        "pitaColor" to pitaColor,
         "notes" to notes,
         "createdAt" to if (createdAt == 0L) System.currentTimeMillis() else createdAt,
         "updatedAt" to System.currentTimeMillis()
@@ -249,10 +260,16 @@ class FirebaseProductRepository(
         linkedIngredientName = runCatching { get<String?>("linkedIngredientName") }.getOrNull() ?: "",
         // 0 en docs viejos; `ingredientUnitsFor` lo trata como uno a uno.
         ingredientUnitsPerSale = runCatching { get<Double?>("ingredientUnitsPerSale") }.getOrNull() ?: 1.0,
+        stockFromProductId = runCatching { get<String?>("stockFromProductId") }.getOrNull() ?: "",
+        stockFromProductName = runCatching { get<String?>("stockFromProductName") }.getOrNull() ?: "",
+        stockUnitsPerSale = runCatching { get<Double?>("stockUnitsPerSale") }.getOrNull() ?: 0.0,
+        soldOnlyInPacks = runCatching { get<Boolean?>("soldOnlyInPacks") }.getOrNull() ?: false,
         portionOfProductId = runCatching { get<String?>("portionOfProductId") }.getOrNull() ?: "",
         portionOfProductName = runCatching { get<String?>("portionOfProductName") }.getOrNull() ?: "",
         portionsPerWhole = runCatching { get<Long?>("portionsPerWhole")?.toInt() }.getOrNull() ?: 0,
         isMadeForStock = runCatching { get<Boolean?>("isMadeForStock") }.getOrNull() ?: false,
+        productionArea = ProductionArea.normalize(runCatching { get<String?>("productionArea") }.getOrNull()),
+        pitaColor = com.bakery.erp.model.PitaColor.normalize(runCatching { get<String?>("pitaColor") }.getOrNull()),
         // La web guarda 20.0 como entero; se lee de las dos formas.
         plantStockMinimum = runCatching { get<Double?>("plantStockMinimum") }.getOrNull()
             ?: runCatching { get<Long?>("plantStockMinimum")?.toDouble() }.getOrNull() ?: 0.0,

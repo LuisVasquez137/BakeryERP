@@ -37,6 +37,10 @@ data class StoreInventoryRow(
  *   un documento de terminado suyo (si quedó de antes del vínculo) se ignora: mostrar los dos
  *   números es mostrar dos inventarios para una sola caja de huevos.
  *
+ * - Un documento en 0 de un producto que ya no existe (se borró y se volvió a crear: el
+ *   "Francés" repetido) o de una presentación (bolsa x5, que vende del pan base) no sale: es
+ *   un renglón que nadie mueve. Si tuviera existencia sí sale, para que se vea y se corrija.
+ *
  * [ingredientStock] = existencias por `ingredientId` en esta sucursal.
  */
 fun buildStoreInventoryRows(
@@ -48,8 +52,14 @@ fun buildStoreInventoryRows(
     val linked = products.filter { !it.isInHouseProduced && it.active && it.isIngredientBacked }
     val linkedIds = linked.mapTo(HashSet()) { it.id }
 
+    // Sin catálogo (no se pudo leer) todo parecería borrado: entonces no se esconde nada.
+    val knowsCatalog = productsById.isNotEmpty()
     val fromDocs = stocks
         .filter { it.productId !in linkedIds }
+        .filterNot { s ->
+            val p = productsById[s.productId]
+            knowsCatalog && s.currentStock == 0.0 && (p == null || p.isPresentation)
+        }
         .map { s ->
             val p = productsById[s.productId]
             StoreInventoryRow(
@@ -63,7 +73,7 @@ fun buildStoreInventoryRows(
     val withDoc = stocks.mapTo(HashSet()) { it.productId }
 
     val emptyResale = products
-        .filter { !it.isInHouseProduced && it.active && !it.isIngredientBacked && it.id !in withDoc }
+        .filter { !it.isInHouseProduced && it.active && it.hasOwnFinishedStock && it.id !in withDoc }
         .map {
             StoreInventoryRow(
                 productId = it.id,

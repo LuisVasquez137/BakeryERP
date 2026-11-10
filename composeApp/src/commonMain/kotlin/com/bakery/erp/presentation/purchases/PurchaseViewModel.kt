@@ -56,6 +56,8 @@ import com.bakery.erp.model.effectiveBranchId
 import com.bakery.erp.model.effectiveBranchName
 import com.bakery.erp.model.PurchaseKind
 import com.bakery.erp.model.branchesTouched
+import com.bakery.erp.model.BarcodeHit
+import com.bakery.erp.model.findBarcodeHits
 import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.CostCenter
 import com.bakery.erp.model.withExpenseCostCenter
@@ -421,9 +423,35 @@ class PurchaseViewModel(
         PurchaseFilters(period = it.period, customFrom = it.customFrom, customUntil = it.customUntil)
     }
 
-    /** Compatibilidad con el filtro de sucursal único anterior. */
+    /** Selector de sucursal de la lista (uno o "todas"). null = todas. */
     fun setBranchFilter(branchId: String?) = updateFilters {
         it.copy(branchIds = if (branchId == null) emptySet() else setOf(branchId))
+    }
+
+    /** Selector de proveedor de la lista. La llave es `Purchase.supplierFilterKey`. */
+    fun setSupplierFilter(supplierKey: String?) = updateFilters {
+        it.copy(supplierIds = if (supplierKey == null) emptySet() else setOf(supplierKey))
+    }
+
+    /**
+     * "Ver las facturas con saldo": todo el histórico, solo lo que se debe. Igual que
+     * [showOverdue], no puede quedar acotado al mes — la deuda vieja es la que se busca.
+     */
+    fun showOutstanding() = updateFilters {
+        it.copy(
+            period = PurchasePeriod.ALL,
+            statuses = setOf(
+                PurchaseDisplayStatus.OVERDUE,
+                PurchaseDisplayStatus.PARTIALLY_PAID,
+                PurchaseDisplayStatus.PENDING_PAYMENT
+            )
+        )
+    }
+
+    /** Desde "¿a quién le debo?": ese proveedor, todo lo que tiene saldo. */
+    fun showSupplierDebt(supplierKey: String) {
+        setSupplierFilter(supplierKey)
+        showOutstanding()
     }
 
     // ── Formulario ───────────────────────────────────────────────────────────
@@ -1089,7 +1117,9 @@ class PurchaseViewModel(
         description: String,
         unitsPerPackage: Double,
         packageCost: Double,
-        supplierItemName: String = ""
+        supplierItemName: String = "",
+        barcode: String = "",
+        onSaved: ((Ingredient, PurchaseFormat) -> Unit)? = null
     ) {
         val supplier = _uiState.value.selectedSupplier ?: return
         viewModelScope.launch {
@@ -1122,11 +1152,13 @@ class PurchaseViewModel(
                         packageCost = packageCost,
                         // Es la primera que tiene, así que es la de costeo por definición.
                         isDefault = true,
-                        supplierItemName = supplierItemName.trim()
+                        supplierItemName = supplierItemName.trim(),
+                        barcode = barcode.trim()
                     )
                 )
                 ingredient.copy(purchaseFormats = listOf(saved))
             }.onSuccess { created ->
+                onSaved?.invoke(created, created.purchaseFormats.first())
                 _uiState.update { st ->
                     val isSupply = created.usage == IngredientUsage.SUPPLY
                     st.copy(
@@ -1167,7 +1199,11 @@ class PurchaseViewModel(
         description: String,
         unitsPerPackage: Double,
         packageCost: Double,
-        supplierItemName: String = ""
+        supplierItemName: String = "",
+        barcode: String = "",
+        /** El código escaneado es de la UNIDAD suelta (va al producto, no a una caja). */
+        barcodeIsUnit: Boolean = false,
+        onSaved: ((Product, PurchaseFormat?) -> Unit)? = null
     ) {
         val supplier = _uiState.value.selectedSupplier ?: return
         viewModelScope.launch {
@@ -1183,7 +1219,8 @@ class PurchaseViewModel(
                     unitsPerPackage = unitsPerPackage.coerceAtLeast(0.0001),
                     packageCost = packageCost,
                     isDefault = true,
-                    supplierItemName = supplierItemName.trim()
+                    supplierItemName = supplierItemName.trim(),
+                    barcode = if (barcodeIsUnit) "" else barcode.trim()
                 )
                 val product = Product(
                     id = generateId(),
@@ -1193,11 +1230,14 @@ class PurchaseViewModel(
                     salePrice = salePrice,
                     isInHouseProduced = false,
                     active = true,
+                    barcode = if (barcodeIsUnit) barcode.trim() else "",
                     purchaseFormats = listOf(format)
                 ).withDerivedPurchaseReference()
                 productRepository.addProduct(companyId, product)
                 product
             }.onSuccess { created ->
+                // Código de la unidad: la línea entra por unidad, sin presentación.
+                onSaved?.invoke(created, if (barcodeIsUnit) null else created.purchaseFormats.first())
                 _uiState.update { st ->
                     st.copy(
                         isProcessing = false,
@@ -1227,7 +1267,9 @@ class PurchaseViewModel(
         description: String,
         unitsPerPackage: Double,
         packageCost: Double,
-        supplierItemName: String = ""
+        supplierItemName: String = "",
+        barcode: String = "",
+        onSaved: ((Product, PurchaseFormat) -> Unit)? = null
     ) {
         val supplier = _uiState.value.selectedSupplier ?: return
         viewModelScope.launch {
@@ -1246,12 +1288,14 @@ class PurchaseViewModel(
                     unitsPerPackage = unitsPerPackage.coerceAtLeast(0.0001),
                     packageCost = packageCost,
                     isDefault = existing.isEmpty(),
-                    supplierItemName = supplierItemName.trim()
+                    supplierItemName = supplierItemName.trim(),
+                    barcode = barcode.trim()
                 )
                 val updated = product.copy(purchaseFormats = existing + format).withDerivedPurchaseReference()
                 productRepository.updatePurchaseFormats(companyId, updated)
-                updated
-            }.onSuccess { updated ->
+                updated to format
+            }.onSuccess { (updated, format) ->
+                onSaved?.invoke(updated, format)
                 _uiState.update { st ->
                     st.copy(
                         isProcessing = false,
@@ -1719,6 +1763,77 @@ class PurchaseViewModel(
      * catálogo del proveedor primero y en el general después: si el código no está asociado
      * a este proveedor igual sirve para encontrar el ítem, y quien captura decide.
      */
+    /** Todo lo del catálogo que lleva [code] (presentaciones primero). Ver `model/PurchaseBarcode.kt`. */
+    fun barcodeHits(code: String): List<BarcodeHit> {
+        val st = _uiState.value
+        return findBarcodeHits(
+            code,
+            st.supplierIngredients + st.supplierSupplies + st.allIngredients,
+            st.supplierResaleProducts + st.allResaleProducts
+        )
+    }
+
+    /**
+     * Le pone [code] a una presentación que ya existe —el código nuevo resultó ser algo del
+     * catálogo— y devuelve el ítem actualizado. Producto: reescribe sus arreglos de
+     * presentaciones (es la única forma de guardarlas); insumo: escritura parcial del formato.
+     * [formatId] vacío en un producto = el código es de la unidad suelta y va al producto.
+     */
+    fun assignBarcode(
+        companyId: String,
+        ingredient: Ingredient?,
+        product: Product?,
+        formatId: String,
+        code: String,
+        onSaved: (Ingredient?, Product?, PurchaseFormat?) -> Unit
+    ) {
+        val c = code.trim()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, error = null) }
+            runCatching {
+                if (ingredient != null) {
+                    ingredientRepository.updatePurchaseFormatBarcode(companyId, ingredient.id, formatId, c)
+                    val upd = ingredient.copy(purchaseFormats = ingredient.purchaseFormats.map {
+                        if (it.id == formatId) it.copy(barcode = c) else it
+                    })
+                    Triple<Ingredient?, Product?, PurchaseFormat?>(upd, null, upd.purchaseFormats.firstOrNull { it.id == formatId })
+                } else {
+                    val p = product ?: error("Nada que actualizar")
+                    if (formatId.isEmpty()) {
+                        val upd = p.copy(barcode = c)
+                        productRepository.updateProductBarcode(companyId, p.id, c)
+                        Triple<Ingredient?, Product?, PurchaseFormat?>(null, upd, null)
+                    } else {
+                        val formats = p.purchaseFormatsForEditing { generateId() }
+                            .map { if (it.id == formatId) it.copy(barcode = c) else it }
+                        val upd = p.copy(purchaseFormats = formats).withDerivedPurchaseReference()
+                        productRepository.updatePurchaseFormats(companyId, upd)
+                        Triple<Ingredient?, Product?, PurchaseFormat?>(null, upd, formats.firstOrNull { it.id == formatId })
+                    }
+                }
+            }.onSuccess { (ing, prod, fmt) ->
+                _uiState.update { st ->
+                    st.copy(
+                        isProcessing = false,
+                        allIngredients = if (ing == null) st.allIngredients
+                            else st.allIngredients.map { if (it.id == ing.id) ing else it },
+                        supplierIngredients = if (ing == null) st.supplierIngredients
+                            else st.supplierIngredients.map { if (it.id == ing.id) ing else it },
+                        supplierSupplies = if (ing == null) st.supplierSupplies
+                            else st.supplierSupplies.map { if (it.id == ing.id) ing else it },
+                        allResaleProducts = if (prod == null) st.allResaleProducts
+                            else st.allResaleProducts.map { if (it.id == prod.id) prod else it },
+                        supplierResaleProducts = if (prod == null) st.supplierResaleProducts
+                            else st.supplierResaleProducts.map { if (it.id == prod.id) prod else it }
+                    )
+                }
+                onSaved(ing, prod, fmt)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isProcessing = false, error = err.message ?: "No se pudo guardar el código") }
+            }
+        }
+    }
+
     fun findByBarcode(code: String): BarcodeMatch? {
         if (code.isBlank()) return null
         val trimmed = code.trim()
@@ -1747,7 +1862,11 @@ class PurchaseViewModel(
         description: String,
         unit: String,
         unitsPerPackage: Double,
-        packageCost: Double
+        packageCost: Double,
+        /** Código de la presentación, cuando se da de alta desde el escaneo. */
+        barcode: String = "",
+        /** Lo guardado, para que el escaneo agregue la línea en cuanto existe la presentación. */
+        onSaved: ((Ingredient, PurchaseFormat) -> Unit)? = null
     ) {
         val supplier = _uiState.value.selectedSupplier ?: return
         viewModelScope.launch {
@@ -1764,11 +1883,13 @@ class PurchaseViewModel(
                         packageCost = packageCost,
                         // Solo es el predeterminado si el insumo no tenía ninguno: no le
                         // cambiamos el formato de costeo a un insumo ya configurado.
-                        isDefault = ingredient.purchaseFormats.isEmpty()
+                        isDefault = ingredient.purchaseFormats.isEmpty(),
+                        barcode = barcode.trim()
                     )
                 )
             }.onSuccess { saved ->
                 val updated = ingredient.copy(purchaseFormats = ingredient.purchaseFormats + saved)
+                onSaved?.invoke(updated, saved)
                 _uiState.update { st ->
                     st.copy(
                         isProcessing = false,

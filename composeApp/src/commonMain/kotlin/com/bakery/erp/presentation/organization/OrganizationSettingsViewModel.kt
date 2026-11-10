@@ -48,6 +48,12 @@ enum class ProductionOptionSetting(val title: String, val on: String, val off: S
         "Bizcochos horneados por adelantado",
         "El repostero hornea masa en moldes contados y los pasteles los descuentan al decorar.",
         "Los pasteles se hacen con sus adornos, sin bizcochos guardados."
+    ),
+    PACHERIA(
+        "Pachería",
+        "Los paches tienen su área: pedido semanal de jueves y sábado, y su propia pantalla " +
+            "para las pacheras. Los panaderos no los ven.",
+        "No se hacen paches, o se manejan como cualquier pan."
     )
 }
 
@@ -132,10 +138,11 @@ class OrganizationSettingsViewModel(
         val updated = when (option) {
             ProductionOptionSetting.MADE_FOR_STOCK -> org.copy(usesMadeForStock = enabled)
             ProductionOptionSetting.BAKED_AHEAD -> org.copy(usesBakedAhead = enabled)
+            ProductionOptionSetting.PACHERIA -> org.copy(usesPacheria = enabled)
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true, error = null)
-            authRepository.setProductionOptions(orgId, updated.usesMadeForStock, updated.usesBakedAhead)
+            authRepository.setProductionOptions(orgId, updated.usesMadeForStock, updated.usesBakedAhead, updated.usesPacheria)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(organization = updated, isSaving = false)
                 }.onFailure {

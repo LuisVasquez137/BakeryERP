@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import kotlin.time.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,7 +74,10 @@ import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Antes de esta hora "Contar pan de hoy" pide confirmación (el cierre se cuenta en la noche). */
+private const val EARLY_COUNT_BEFORE_HOUR = 17
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BreadCountListScreen(
     onNavigateBack: () -> Unit,
@@ -80,6 +93,30 @@ fun BreadCountListScreen(
     // El valor de la merma sale del costo del pan.
     val canSeeValue = user?.hasPermission(com.bakery.erp.model.Permission.VIEW_DISPATCH_VALUE) == true
     val snackbar = remember { SnackbarHostState() }
+    var showEarlyWarning by remember { mutableStateOf(false) }
+
+    // El conteo guarda la existencia del momento en que se abre y en la noche se cierra contra
+    // esa foto: abierto temprano (Bombero 9 nov, 7:50 a.m.) todo lo que entra o sale en el día
+    // queda mal. Por eso, antes de la tarde, se pregunta.
+    if (showEarlyWarning) {
+        AlertDialog(
+            onDismissRequest = { showEarlyWarning = false },
+            title = { Text("¿Contar el pan ahora?") },
+            text = {
+                Text("Todavía es temprano. El conteo toma la existencia de este momento y se " +
+                    "cierra contra ella en la noche: el pan que llegue o salga después quedaría mal.\n\n" +
+                    "Ábrelo solo cuando ya vayas a contar el pan del cierre.")
+            },
+            confirmButton = {
+                TextButton(onClick = { showEarlyWarning = false; onOpenNewForBranch() }) {
+                    Text("Sí, contar ahora")
+                }
+            },
+            dismissButton = {
+                Button(onClick = { showEarlyWarning = false }) { Text("Cancelar") }
+            }
+        )
+    }
 
     LaunchedEffect(companyId) {
         if (companyId.isNotEmpty() && user != null) viewModel.loadBranches(companyId, user)
@@ -106,7 +143,15 @@ fun BreadCountListScreen(
         floatingActionButton = {
             if (state.selectedBranchId.isNotEmpty()) {
                 ExtendedFloatingActionButton(
-                    onClick = onOpenNewForBranch,
+                    onClick = {
+                        val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+                        val today = now.date.toString()
+                        val resuming = state.monthlyCounts.any {
+                            it.countDate == today && it.status == BreadCountStatus.DRAFT
+                        }
+                        if (!resuming && now.hour < EARLY_COUNT_BEFORE_HOUR) showEarlyWarning = true
+                        else onOpenNewForBranch()
+                    },
                     containerColor = BrandColors.Primary,
                     contentColor = Color.White
                 ) {
@@ -137,7 +182,12 @@ fun BreadCountListScreen(
                     Text("Sucursal", style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // FlowRow: con muchas sucursales (dueño) la fila aplastaba los últimos chips y
+                    // su nombre se partía letra por letra hacia abajo, empujando el historial.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         state.branches.forEach { b ->
                             FilterChip(
                                 selected = b.id == state.selectedBranchId,

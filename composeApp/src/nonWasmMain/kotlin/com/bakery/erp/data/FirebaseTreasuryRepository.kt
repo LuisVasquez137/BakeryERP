@@ -68,7 +68,7 @@ class FirebaseTreasuryRepository(
                 .forEach { batch.delete(it.reference) }
         }
         batch.commit()
-        if (movement.type == TreasuryMovementType.OWNER_SALARY && movement.expenseId.isNotEmpty()) {
+        if (movement.expenseId.isNotEmpty()) {
             expenseRepository.deleteExpense(companyId, movement.expenseId)
         }
     }
@@ -83,10 +83,10 @@ class FirebaseTreasuryRepository(
         settings(companyId).set(firestoreSafeOf("ownerSalary" to settings.ownerSalary, "updatedAt" to now()))
     }
 
-    override suspend fun payOwnerSalary(companyId: String, movement: TreasuryMovement, expense: Expense) {
-        // Primero el gasto: los dos tienen id fijo del mes, así que un reintento después de un
-        // corte reescribe los mismos documentos en vez de duplicar. Que la pantalla diga
-        // "pagado" depende del movimiento, que va al final.
+    override suspend fun addMovementWithExpense(companyId: String, movement: TreasuryMovement, expense: Expense) {
+        // Primero el gasto: los dos llegan con id fijo, así que un reintento después de un corte
+        // reescribe los mismos documentos en vez de duplicar. Que la pantalla muestre el
+        // movimiento depende del movimiento, que va al final.
         expenseRepository.addExpense(companyId, expense)
         addMovements(companyId, listOf(movement))
     }

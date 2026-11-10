@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.ui.LocalPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.domain.AuthRepository
@@ -15,6 +16,7 @@ import com.bakery.erp.domain.ProductRepository
 import com.bakery.erp.domain.ReceiptPrinter
 import com.bakery.erp.domain.SaleRepository
 import com.bakery.erp.model.Branch
+import com.bakery.erp.model.ingredientUnitsFor
 import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.isOperatedBy
 import com.bakery.erp.model.expectedCashNow
@@ -23,6 +25,7 @@ import com.bakery.erp.model.CheckoutRecord
 import com.bakery.erp.model.checkoutsFromSales
 import com.bakery.erp.model.FinishedProductStock
 import com.bakery.erp.model.isIngredientBacked
+import com.bakery.erp.model.isPresentation
 import com.bakery.erp.model.POSCategory
 import com.bakery.erp.model.PackagingItem
 import com.bakery.erp.model.itemsSummary
@@ -127,6 +130,8 @@ data class POSUiState(
      * observarse: el aviso de sobreventa es orientativo y no justifica un listener más.
      */
     val ingredientStockByIngredientId: Map<String, Double> = emptyMap(),
+    /** Costo por unidad del insumo (Q por huevo), de su presentación predeterminada. */
+    val ingredientUnitCostById: Map<String, Double> = emptyMap(),
     val posCategories: List<POSCategory> = emptyList(),
     /** Ofertas de la sucursal, en vivo (todas; cuál aplica lo decide [priceCartWithPromotions]). */
     val promotions: List<com.bakery.erp.model.Promotion> = emptyList(),
@@ -216,7 +221,16 @@ data class POSUiState(
     val resellerSale: ResellerSale? = null,
     /** Revendedores activos, para elegir a quién se le vende. Se cargan al abrir el selector. */
     val resellers: List<ExternalCustomer> = emptyList(),
-    val isLoadingResellers: Boolean = false
+    val isLoadingResellers: Boolean = false,
+    /**
+     * Sube cada vez que esta caja mueve una cuenta de crédito (venta fiada, abono, adelanto).
+     * La pantalla recarga las cuentas solo entonces: antes las recargaba con CADA venta —tres
+     * veces por cobro, contando el acuse y la factura—, leyendo todos los colaboradores justo
+     * cuando la cajera empezaba la venta siguiente.
+     */
+    val creditVersion: Int = 0,
+    /** Cuándo se leyeron los anticipos abiertos: el cobro no los vuelve a pedir si son recientes. */
+    val openDepositsLoadedAt: Long = 0L
 )
 
 /**
@@ -342,6 +356,9 @@ class POSViewModel(
 
                 LoadResult(session, branch, products, totalCategoriesCount)
             }.onSuccess { result ->
+                // El orden de "Todos" ANTES que los productos: si llegaban primero, la caja se
+                // dibujaba alfabética y se reacomodaba sola un rato después.
+                loadPopularity(companyId, result.session.branchId)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -361,7 +378,6 @@ class POSViewModel(
                 observeHeldCarts(companyId, result.session.id)
                 observeSession(companyId, result.session.id)
                 observePendingCollections(companyId, result.session.branchId)
-                loadPopularity(companyId, result.session.branchId)
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, error = err.message) }
             }
@@ -381,6 +397,15 @@ class POSViewModel(
             _uiState.update { it.copy(popularityByKey = cached) }
             return
         }
+        // Guardado en el equipo: sobrevive a que Android cierre la app. Se aplica al instante
+        // (aunque sea de ayer) y la lectura fresca queda para la próxima vez que se entre, así
+        // las fichas no se mueven mientras la cajera las está tocando.
+        val prefKey = "pos_popularity|$companyId|$branchId"
+        val stored = decodePopularity(LocalPreferences.getString(prefKey, ""))
+        if (stored != null) {
+            _uiState.update { it.copy(popularityByKey = stored.second) }
+            if (stored.first == today) { popularityCache[cacheKey] = stored.second; return }
+        }
         viewModelScope.launch {
             val now = Clock.System.now().toEpochMilliseconds()
             val from = now - POPULARITY_DAYS * 24L * 60 * 60 * 1000
@@ -389,9 +414,26 @@ class POSViewModel(
                     .unitsByProduct
             }.onSuccess { units ->
                 popularityCache[cacheKey] = units
-                _uiState.update { it.copy(popularityByKey = units) }
+                LocalPreferences.putString(prefKey, encodePopularity(today, units))
+                // Sin orden guardado (primera vez en este equipo) sí se aplica ya.
+                if (stored == null) _uiState.update { it.copy(popularityByKey = units) }
             }
         }
+    }
+
+    /** "fecha|id=unidades;id=unidades". Los ids de Firestore y `grp_<id>` no llevan = ni ;. */
+    private fun encodePopularity(date: String, units: Map<String, Double>): String =
+        date + "|" + units.entries.joinToString(";") { "${it.key}=${it.value}" }
+
+    private fun decodePopularity(raw: String): Pair<String, Map<String, Double>>? {
+        if (raw.isBlank()) return null
+        val date = raw.substringBefore('|')
+        val map = raw.substringAfter('|', "").split(';').mapNotNull { e ->
+            val k = e.substringBefore('=', "")
+            val v = e.substringAfter('=', "").toDoubleOrNull()
+            if (k.isEmpty() || v == null) null else k to v
+        }.toMap()
+        return if (map.isEmpty()) null else date to map
     }
 
     /** Porciones a las que la cajera ya contestó "ahora no" en la cuenta actual. */
@@ -431,6 +473,27 @@ class POSViewModel(
                     _uiState.update { it.copy(ingredientStockByIngredientId = stocks) }
                 }
         }
+        // Costo del huevo: del insumo, no del producto. Así la unidad y el medio cartón (sin
+        // costo propio) no se venden a costo Q0, y el cartón sigue al precio de la factura.
+        viewModelScope.launch {
+            val costs = products.filter { it.isIngredientBacked }.map { it.linkedIngredientId }.distinct()
+                .mapNotNull { id ->
+                    runCatching { ingredientRepository.getUnitCost(companyId, id) }.getOrNull()
+                        ?.takeIf { it > 0.0 }?.let { id to it }
+                }.toMap()
+            _uiState.update { it.copy(ingredientUnitCostById = costs) }
+        }
+    }
+
+    /**
+     * Costo de UNA pieza vendible de un producto respaldado por insumo: costo del insumo ×
+     * unidades por venta. Sin precio del insumo (sin conexión al abrir la caja), cae al costo de
+     * compra del producto o de otro producto del mismo insumo.
+     */
+    fun ingredientBackedCost(product: Product): Double {
+        val perUnit = _uiState.value.ingredientUnitCostById[product.linkedIngredientId]
+        if (perUnit != null && perUnit > 0.0) return perUnit * product.ingredientUnitsFor(1.0)
+        return com.bakery.erp.model.ingredientBackedUnitCost(product, _uiState.value.products)
     }
 
     /**
@@ -1137,8 +1200,12 @@ class POSViewModel(
                 // cuadre / cierre concurrente o abierta por otro cajero.
                 // Sin internet, contra lo último que trajo el listener de la sesión: es lo más
                 // fresco que hay, y esperar al servidor dejaría el cobro colgado.
-                val freshSession = (if (ConnectionStatus.isOnline.value) cashSessionRepository.getSession(companyId, session.id)
-                                    else _uiState.value.session)
+                // Con o sin internet vale la del listener, que escucha esa misma sesión en vivo
+                // (un cierre desde otro equipo llega por ahí). La lectura al servidor era una
+                // vuelta de red entera antes del vuelto en CADA cobro (10 nov 2026: "se congela
+                // un par de segundos") y solo achicaba la ventana de carrera de "cerrada hace un
+                // instante desde otro equipo" de ~1 s a unos ms; el listener la cubre igual.
+                val freshSession = _uiState.value.session
                     ?: throw IllegalStateException("La sesión de caja ya no existe.")
                 if (freshSession.status != com.bakery.erp.model.CashSessionStatus.OPEN) {
                     throw IllegalStateException("La caja fue cerrada. No se puede registrar la venta.")
@@ -1308,10 +1375,14 @@ class POSViewModel(
                         linkedIngredientId = product?.linkedIngredientId.orEmpty(),
                         linkedIngredientName = product?.linkedIngredientName.orEmpty(),
                         ingredientUnitsPerSale = product?.ingredientUnitsPerSale ?: 0.0,
+                        // Presentación (bolsa x5): baja unidades del pan base.
+                        stockProductId = product?.takeIf { it.isPresentation }?.stockFromProductId.orEmpty(),
+                        stockProductName = product?.takeIf { it.isPresentation }?.stockFromProductName.orEmpty(),
+                        stockUnitsPerSale = product?.takeIf { it.isPresentation }?.stockUnitsPerSale ?: 0.0,
                         // El respaldado por insumo no tiene `avgUnitCost` que consultar: su
                         // costo de referencia es el de compra del producto.
                         costAtSale = if (product?.isIngredientBacked == true) {
-                            product.purchaseCost ?: 0.0
+                            ingredientBackedCost(product)
                         } else 0.0
                     )
                 }
@@ -1392,6 +1463,9 @@ class POSViewModel(
                     it.copy(
                         isLoading = false,
                         isCheckingOut = false,
+                        creditVersion = if (isCredit) it.creditVersion + 1 else it.creditVersion,
+                        // Se usó un anticipo: el próximo cobro vuelve a leer los saldos.
+                        openDepositsLoadedAt = if (depositToApply != null) 0L else it.openDepositsLoadedAt,
                         cart = emptyList(),
                         deliveringDeposit = null,
                         // La siguiente venta es de mostrador: quedarse en modo revendedor le
@@ -1500,11 +1574,26 @@ class POSViewModel(
         }
     }
 
-    /** Anticipos con saldo de todas las sucursales: el cliente recoge donde quiera. */
-    fun loadOpenDeposits(companyId: String) {
+    /**
+     * Anticipos con saldo de todas las sucursales: el cliente recoge donde quiera.
+     *
+     * [maxAgeMs] > 0: si la lista se leyó hace menos de eso, no se vuelve a pedir. El cobro lo
+     * usa así: abrir "Cobrar" consultaba todos los anticipos de la empresa en CADA venta, y el
+     * diálogo se redibujaba al llegar la respuesta. Una lista de hace un minuto no es riesgo:
+     * aplicar un anticipo lo revalida en una transacción (si otra caja ya lo usó, el cobro se
+     * corta sin mover nada).
+     */
+    fun loadOpenDeposits(companyId: String, maxAgeMs: Long = 0L) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val loadedAt = _uiState.value.openDepositsLoadedAt
+        if (maxAgeMs > 0 && loadedAt > 0 && now - loadedAt < maxAgeMs) return
         viewModelScope.launch {
             runCatching { depositRepository.getOpen(companyId) }
-                .onSuccess { list -> _uiState.update { it.copy(openDeposits = list) } }
+                .onSuccess { list ->
+                    _uiState.update {
+                        it.copy(openDeposits = list, openDepositsLoadedAt = Clock.System.now().toEpochMilliseconds())
+                    }
+                }
                 .onFailure { e -> _uiState.update { it.copy(error = "No se pudieron cargar los anticipos: ${e.message}") } }
         }
     }
@@ -1827,6 +1916,7 @@ class POSViewModel(
                 _uiState.update {
                     it.copy(
                         isCreditBusy = false,
+                        creditVersion = it.creditVersion + 1,
                         notice = "Abono de Q ${amount.fmtMoney(2)} a ${account.name}" +
                             if (change > 0.004) " · Vuelto Q ${change.fmtMoney(2)}" else "",
                         recentCheckouts = (listOf(record) + it.recentCheckouts).take(MAX_RECENT_CHECKOUTS)
@@ -1893,6 +1983,7 @@ class POSViewModel(
             }.onSuccess {
                 _uiState.update {
                     it.copy(isCreditBusy = false,
+                        creditVersion = it.creditVersion + 1,
                         notice = "Adelanto de Q ${amount.fmtMoney(2)} a ${account.name}. Se descuenta en su planilla.")
                 }
             }.onFailure { e -> _uiState.update { it.copy(isCreditBusy = false, error = e.message) } }
@@ -2279,6 +2370,11 @@ class POSViewModel(
             val available = _uiState.value.ingredientStockByIngredientId[product.linkedIngredientId] ?: 0.0
             val perSale = product.ingredientUnitsPerSale.takeIf { it > 0.0 } ?: 1.0
             return available / perSale
+        }
+        // La presentación no tiene inventario propio: cuántas bolsas salen del pan base.
+        if (product != null && product.isPresentation) {
+            val available = _uiState.value.stocksByProductId[product.stockFromProductId]?.currentStock ?: 0.0
+            return kotlin.math.floor(available / product.stockUnitsPerSale)
         }
         return _uiState.value.stocksByProductId[productId]?.currentStock ?: 0.0
     }

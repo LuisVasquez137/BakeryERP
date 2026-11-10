@@ -167,6 +167,18 @@ sale de `Product.purchaseCost` porque no hay `avgUnitCost` que consultar. `POSVi
 convierte existencias del insumo a piezas vendibles — sin eso el aviso de sobreventa marcaría
 en rojo toda venta de huevo, y un aviso que siempre suena deja de avisar.
 
+**Huevo: un solo camino de entrada (10 nov 2026).** El huevo se compra SOLO como insumo
+"Huevos" (presentaciones "Caja 12 cartones" 360 u y "media caja" 180 u); el producto Cartón ya
+no tiene presentaciones ni proveedor — tener las dos entradas en la factura de Granja Azul
+confundía y cada una llevaba su precio. Al cartón le había quedado saldo de terminado del
+arranque del POS: el conteo de la noche lo contaba y, como la venta baja el insumo, anotaba cada
+venta como merma; los traslados del 9 nov movieron "cartones" que el insumo nunca vio. Por eso:
+`selectNightCountProducts(excludedProductIds)` deja fuera huevo y presentaciones, el traslado
+solo ofrece productos con `hasOwnFinishedStock` (el huevo va como insumo), y la caja toma el
+costo del huevo de `IngredientRepository.getUnitCost` × unidades por venta (antes
+`Product.purchaseCost`, que la unidad y el medio cartón no tenían → costo Q0). Datos
+corregidos con `functions/tools/fix-huevos-nov2026.js` (respaldo `backup_huevos_*`).
+
 **Comprar ese producto NO crea un inventario paralelo: la línea se redirige al insumo.**
 `resalePurchaseLine(..., linkedIngredient)` —el único lugar que arma una línea de reventa—
 devuelve una línea `INGREDIENT` (o `SUPPLY`, según el `usage`) cuando el producto está
@@ -431,6 +443,12 @@ La búsqueda alcanza proveedor, sucursal, número de factura, observaciones **e 
 
 Fila de KPIs (Facturas · Comprado · Por pagar · Vencido · Por recibir) calculada sobre lo ya filtrado: si filtro un proveedor, los KPIs son de ese proveedor. Tocar "Vencido" o "Por recibir" aplica ese filtro.
 
+**Sucursal y proveedor a la vista (nov 2026).** Estaban en la hoja de "Filtros" (multi-selección detrás de un ícono) y en la práctica nadie los encontraba: "Compras no filtra por sucursal". Ahora son dos selectores de selección única bajo la búsqueda (`PurchaseListScope.kt`); la hoja quedó solo para ordenar. El proveedor ocasional (sin alta) también se filtra: la llave es `Purchase.supplierFilterKey` (id, o `~nombre` normalizado).
+
+**Resumen de lo filtrado con deuda total.** Con sucursal, proveedor o búsqueda puestos, la fila de KPIs se cambia por una tarjeta: lo del período (compras · comprado · pagado) y, en grande, **"Se debe en total · todas las fechas"** con facturas con saldo, vencido y el vencimiento más viejo, más "Ver saldos" (`showOutstanding`: histórico completo, solo estados con saldo). La deuda se calcula con `filters.forDebt()` (mismos filtros sin período ni estado) + `purchaseDebt`: filtrar a un proveedor en "Este mes" no puede esconder lo que se le debe de meses anteriores — antes había que ir abriendo meses y sumando a mano. "Por recibir" no cuenta como deuda (igual que el KPI). Tocar "Por pagar" abre "¿A quién le debo?" (`debtBySupplier`, respeta la sucursal) y tocar un proveedor deja la lista en sus saldos.
+
+**Los avisos respetan pestaña y filtros.** El aviso de vencidas fuera del período y el de "hay N más fuera de este período" partían de todas las compras: mezclaban facturas con compras rápidas e ignoraban la sucursal/proveedor elegidos, así que con "Democracia" puesta avisaba de las vencidas de Bombero. Ahora parten de `debtScope` / la pestaña. Pendiente conocido: una compra rápida con líneas para otra sucursal se filtra por la sucursal del encabezado (hoy son 2 de 96).
+
 **Las facturas con foto llevan un ícono junto al estado** que abre el visor sin entrar al detalle: al cotejar una tanda de facturas el papel se consulta muchas más veces de las que se abre la compra completa. El visor es `ui/ZoomableImageDialog` — pantalla completa con pellizco y doble toque, implementado con `detectTransformGestures` + `graphicsLayer` en vez de sumar una librería. El pan se bloquea en 1x para que la imagen no se escape fuera de la pantalla sin forma de recuperarla.
 
 **El proveedor va con más peso que el resto de la fila** (bodyMedium/SemiBold contra bodySmall): es el dato por el que uno busca una factura, e iba igual que la sucursal y la fecha, sin dónde apoyar la vista al recorrer la lista.
@@ -440,6 +458,19 @@ Fila de KPIs (Facturas · Comprado · Por pagar · Vencido · Por recibir) calcu
 **Saldar vs. abonar.** El detalle ofrece los dos: "Saldar Q X" (botón lleno — el caso normal) y "Abonar" (outline — la excepción). Saldar **registra un abono por el saldo entero**, no cambia el estado a mano: `paidAmount` es una caché de la suma de los abonos y `recalculateBalance` la recomputa desde la subcolección, así que un estado PAGADA sin abono detrás volvería a "pendiente" en cuanto algo tocara la factura. El tope del abono se valida dos veces — el botón del diálogo se deshabilita, y `FirebasePurchaseRepository.addPayment` revalida contra el saldo **recién leído**, porque entre abrir el detalle y confirmar alguien pudo haber pagado desde otro dispositivo.
 
 **Alerta en HomeScreen**: `AlertTarget.OVERDUE_PURCHASE` — facturas vencidas (CRITICAL con 3 o más) y, si no hay ninguna vencida, las que vencen dentro de 3 días como INFO. La lista además lleva un banner rojo propio cuando hay deuda vencida **fuera del período mostrado**: el default es "Este mes" y una factura de mayo sin pagar es justo la que hay que cobrar en septiembre, así que ni el banner ni el KPI "Vencido" pueden quedar acotados al mes (`showOverdue()` abre el histórico completo).
+
+#### Escanear factura (nov 2026)
+
+Acceso rápido "Escanear factura" en la pestaña Facturas (botón flotante) y en la caja abierta ("Anotar gasto" → "Escanear factura de un proveedor", con su `sessionId`). Es un **modo del mismo formulario de factura** (`PurchaseFormScreen(startScanning = true)`, ruta `purchases/form?sessionId=&scan=true`), no una pantalla aparte: proveedor, IVA, crédito, vencimientos y caja siguen igual. Solo en Facturas: una compra rápida no tiene proveedor. **Solo cámara**, decisión del dueño: un lector físico teclea donde esté el foco y en caja se confundiría con el cobro.
+
+**Código por presentación** (`PurchaseFormat.barcode`): la caja de 24 trae otro código que la lata. Insumo: campo en la subcolección `purchaseFormats`; producto de reventa: arreglo paralelo `purchaseFormatBarcodes`. El código del ítem (`Ingredient.barcode`/`Product.barcode`) se sigue leyendo como respaldo (producto = unidad suelta; insumo = presentación predeterminada del proveedor). Se edita también en los diálogos de presentación de Insumos y de Productos.
+
+**Varios proveedores no es problema**: el código es del fabricante. Lógica pura en `model/PurchaseBarcode.kt` (tests en `PurchaseBarcodeTest`):
+- Factura sin proveedor → `supplierOptions()` del primer código: uno solo se pone solo; varios se preguntan **una vez** con el último precio de cada uno; ninguno (código nuevo) → se elige el proveedor a mano y el código queda pendiente hasta entonces.
+- Con proveedor → `resolveBarcodeForSupplier`: `Ready` (solo cantidad, precio de la última compra), `NeedsSupplierFormat` (conocido pero no de este proveedor: presentación nueva copiando la del otro), `Unknown` (insumo o reventa → los mismos diálogos de catálogo de siempre: elegir uno existente —le pone el código a su presentación si ya la tenía con este proveedor, sin duplicarla— o crearlo ahí mismo).
+- Escanear la misma presentación **suma** (`scannedPackagesAfter`); otra presentación del mismo ítem **reemplaza** la línea, con aviso: una línea guarda una sola presentación y mezclar caja y unidad haría mentir al precio que se actualiza con la factura.
+- Las líneas salen de las mismas fórmulas que las filas del catálogo (`ingredientFormatLine`, `resalePurchaseLine`). En modo escaneo el catálogo se esconde (sus filas guardan lo tecleado en estado propio y no verían lo agregado por el escáner); "Ver el catálogo del proveedor" vuelve y las filas se rearman desde el borrador.
+- Escrituras parciales para ligar un código: `IngredientRepository.updatePurchaseFormatBarcode`, `ProductRepository.updateProductBarcode`.
 
 #### Formulario de compra
 
@@ -512,3 +543,14 @@ reiniciar para ver lo de otro aparato.
   insumos cuyo `updatedAt|formatsVersion` cambió. Una versión vieja de la app en otro aparato no
   pone la marca: lo que agregue se ve al reabrir el formulario.
 - Las presentaciones de reventa son arreglos en el doc del producto: el listener las trae solas.
+
+### Marcas en la presentación + selector en la factura (nov 2026)
+
+**Regla de catálogo:** un insumo es lo que pide la receta. Si con otra marca el pan sale igual, es el MISMO insumo y cada marca es una presentación (`PurchaseFormat.brand`); si no sale igual (harina León para el pan de capa), es OTRO insumo con la marca en el nombre, porque eso es lo que lee el panadero en la receta. Separar por marca algo intercambiable parte el stock (la receta descuenta de una, la compra entra a otra) y la alerta de mínimo miente.
+
+- `PurchaseFormat.brand` (opcional) — distinto de `supplierItemName` (cómo lo escribe el proveedor en el papel). `label` = "Marca · Empaque".
+- Alta sin formulario aparte: en el form del insumo, cada presentación tiene "Otra marca con este empaque" (copia proveedor/empaque/precio con id vacío = alta; solo se teclean marca y precio). El diálogo ofrece como chips las marcas ya usadas (`knownBrands`).
+- **Factura:** antes `IngredientTableRow`/`IngredientPurchaseRow` tomaban UNA presentación por proveedor (la predeterminada o la primera) y las demás eran invisibles. Ahora `formatsForSupplier` + `IngredientFormatPicker` (chips con precio) cuando hay más de una; con una sola se ve igual que antes. Al reabrir manda el `formatId` de la línea; el precio del diálogo se siembra de la línea solo si es de esa presentación (`seedIngredientPrice`). `ingredientFormatLine` es la única fórmula de la línea en las dos filas.
+- `PurchaseLine.brand` es copia (no referencia) para que el historial diga qué marca se compró a cuánto aunque la presentación cambie.
+- La favorita sigue siendo global y es la que da el costo del insumo/receta (`defaultUnitCost`); el precio de cada presentación se actualiza solo al registrar la compra.
+- Unir dos insumos: `functions/tools/merge-levadura.js` (sobrevive el que tienen las recetas, el otro queda inactivo con Kardex cerrado en cero, stock real por conteo como AJUSTE). `inspect-ingredient-merge.js <texto>` lista todo lo que referencia a los insumos antes de unir.

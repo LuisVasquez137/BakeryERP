@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.SoupKitchen
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -83,6 +84,8 @@ fun ProductionOrderListScreen(
     onNavigateToLotForm: (branchId: String?, shiftId: String?, date: Long?) -> Unit,
     onNavigateToLotDetail: (lotId: String) -> Unit = {},
     onNavigateToShiftSplit: (branchId: String, date: Long) -> Unit = { _, _ -> },
+    /** Hoja semanal de paches (jueves y sábado). Null = la empresa no tiene pachería. */
+    onNavigateToPacheriaOrder: (() -> Unit)? = null,
     authViewModel: AuthViewModel,
     viewModel: ProductionViewModel,
     productViewModel: ProductViewModel
@@ -187,10 +190,23 @@ fun ProductionOrderListScreen(
         },
         floatingActionButton = {
             if (canSend && selectedTab == 0) {
-                FloatingActionButton(
-                    onClick = onNavigateToForm,
-                    containerColor = BrandColors.Primary
-                ) { Icon(Icons.Default.Add, "Nuevo pedido", tint = Color.White) }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Los paches no van en el pedido diario: su hoja es semanal (jueves y sábado).
+                    if (onNavigateToPacheriaOrder != null) {
+                        // Azul claro con ícono: se distingue del "+" sin competir con el naranja de estados.
+                        androidx.compose.material3.ExtendedFloatingActionButton(
+                            onClick = onNavigateToPacheriaOrder,
+                            containerColor = BrandColors.PrimaryContainer,
+                            contentColor = BrandColors.Primary,
+                            icon = { Icon(Icons.Default.SoupKitchen, contentDescription = null) },
+                            text = { Text("Pedido de paches", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+                        )
+                    }
+                    FloatingActionButton(
+                        onClick = onNavigateToForm,
+                        containerColor = BrandColors.Primary
+                    ) { Icon(Icons.Default.Add, "Nuevo pedido", tint = Color.White) }
+                }
             }
         },
         containerColor = BrandColors.Ivory

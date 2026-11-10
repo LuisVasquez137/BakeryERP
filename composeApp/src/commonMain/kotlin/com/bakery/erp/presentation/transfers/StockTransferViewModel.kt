@@ -20,6 +20,7 @@ import com.bakery.erp.model.StockTransfer
 import com.bakery.erp.model.User
 import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.isTransferable
+import com.bakery.erp.model.hasOwnFinishedStock
 import com.bakery.erp.model.quantityLabel
 import com.bakery.erp.model.stockTransferSendError
 import com.bakery.erp.model.stockTransferRequestError
@@ -96,7 +97,11 @@ class StockTransferViewModel(
                 // Al abrir el form (todavía sin origen) se relee el catálogo: el VM vive toda la
                 // sesión y un producto recién marcado "para existencia" no salía en el pedido.
                 if (originBranchId.isEmpty() || _uiState.value.products.isEmpty() || _uiState.value.ingredients.isEmpty()) {
-                    val products = productRepository.getProducts(companyId).filter { it.active }.sortedBy { it.name.lowercase() }
+                    // El huevo vende del insumo y la bolsa x5 del pan base: trasladarlos como
+                    // producto movía un saldo de terminado que la venta no toca (9 nov, cartones
+                    // Democracia → Calvario). El huevo se traslada como el insumo Huevos.
+                    val products = productRepository.getProducts(companyId)
+                        .filter { it.active && it.hasOwnFinishedStock }.sortedBy { it.name.lowercase() }
                     val ingredients = ingredientRepository.getIngredients(companyId).filter { it.isTransferable() }
                         .sortedBy { it.name.lowercase() }
                     _uiState.update { it.copy(products = products, ingredients = ingredients) }

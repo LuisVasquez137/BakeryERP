@@ -29,7 +29,7 @@ import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.theme.BrandColors
 
 /** Cada reporte formal de la app. La navegación traduce la llave a su ruta. */
-enum class ReportKey { INCOME_STATEMENT, SALES, PRODUCTION, BRANCH_SUPPLY, FINANCIAL, BRANCH_RESULT, PRODUCT_COST, STANDARD_COST, DELIVERY_COST, CASH_DAY }
+enum class ReportKey { INCOME_STATEMENT, SALES, PRODUCTION, BRANCH_SUPPLY, FINANCIAL, BRANCH_RESULT, PRODUCT_COST, STANDARD_COST, DELIVERY_COST, CASH_DAY, COUNT_SHORTAGES }
 
 private data class ReportLink(
     val key: ReportKey,
@@ -52,6 +52,8 @@ private val ALL_REPORTS = listOf(
         Icons.Default.Factory, GROUP_OPERATION, Permission.VIEW_PRODUCTION_REPORT),
     ReportLink(ReportKey.BRANCH_SUPPLY, "Pedido vs. recibido", "Lo que pidió cada sucursal y lo que le llegó",
         Icons.Default.LocalShipping, GROUP_OPERATION, Permission.VIEW_BRANCH_SUPPLY_REPORT),
+    ReportLink(ReportKey.COUNT_SHORTAGES, "Faltantes del conteo", "Qué faltó cada noche, con razón, nota y quién contó",
+        Icons.Default.FactCheck, GROUP_OPERATION, Permission.VIEW_COUNT_SHORTAGES),
     ReportLink(ReportKey.INCOME_STATEMENT, "Estado de resultados", "Ganancia del mes y punto de equilibrio",
         Icons.Default.Calculate, GROUP_COSTS, Permission.VIEW_FINANCIAL_REPORT),
     ReportLink(ReportKey.FINANCIAL, "Financiero", "Estado del mes: ingresos, costos y gastos",

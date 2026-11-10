@@ -241,6 +241,12 @@ data class PurchaseLine(
     val unitCost: Double = 0.0,
     val packageCost: Double = 0.0,        // Costo total del paquete al momento de la compra (ej: Q200/saco)
     val formatId: String = "",            // ID del PurchaseFormat — para actualizar precio si cambia
+    /**
+     * Marca de la presentación al momento de comprar (copia, no referencia): la presentación se
+     * puede editar o borrar después, y el historial tiene que seguir diciendo qué marca se
+     * compró y a cuánto — es como se comparan precios entre marcas. Vacío = sin marca.
+     */
+    val brand: String = "",
     // Reventa: si lineKind == RESALE_PRODUCT, la línea es un producto terminado de reventa
     // (no un insumo). Ingresa a FinishedProductStock en vez de BranchStock. Reutiliza
     // quantityReceived (unidades) y unitCost (costo por unidad).

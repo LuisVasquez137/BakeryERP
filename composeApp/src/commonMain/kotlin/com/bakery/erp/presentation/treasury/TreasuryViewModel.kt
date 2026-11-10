@@ -316,17 +316,41 @@ class TreasuryViewModel(
             require(amount > 0) { "Escribe un monto mayor que cero." }
             requireAfterOpening(accountId, date)
             val sign = if (type in INCOMING_TYPES) 1 else -1
-            treasuryRepository.addMovements(companyId, listOf(
-                TreasuryMovement(
-                    accountId = accountId,
-                    amount = sign * amount,
-                    date = date,
-                    type = type,
-                    description = description.trim(),
+            val by = user.displayName.ifEmpty { user.email }
+            val movement = TreasuryMovement(
+                accountId = accountId,
+                amount = sign * amount,
+                date = date,
+                type = type,
+                description = description.trim(),
+                createdByUserId = user.id,
+                createdByUserName = by
+            )
+            if (type == TreasuryMovementType.BANK_FEE) {
+                // El cargo del banco es gasto general del mes: sin su Expense bajaba el saldo del
+                // banco pero no la ganancia. Ids fijos y compartidos: un reintento reescribe los
+                // mismos dos documentos, y borrar el movimiento borra el gasto.
+                val nowMs = Clock.System.now().toEpochMilliseconds()
+                val id = "cargo_banco_${nowMs}_${accountId.take(6)}"
+                val expense = Expense(
+                    id = id,
+                    orgId = companyId,
+                    name = "Cargo del banco" + description.trim().takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
+                    category = ExpenseCategory.SERVICIOS,
+                    amount = amount,
+                    period = periodOf(date, TimeZone.currentSystemDefault()),
+                    notes = "Cobrado en ${_uiState.value.accountName(accountId)}",
+                    paidFrom = ExpensePaidFrom.GENERAL,
+                    costCenter = CostCenter.GENERAL,
                     createdByUserId = user.id,
-                    createdByUserName = user.displayName.ifEmpty { user.email }
+                    createdByUserName = by,
+                    createdAt = date,
+                    updatedAt = nowMs
                 )
-            ))
+                treasuryRepository.addMovementWithExpense(companyId, movement.copy(id = id, expenseId = id), expense)
+            } else {
+                treasuryRepository.addMovements(companyId, listOf(movement))
+            }
         }
 
     fun transfer(user: User, fromId: String, toId: String, amount: Double, date: Long, description: String) =
@@ -431,7 +455,7 @@ class TreasuryViewModel(
             createdAt = nowMs,
             updatedAt = nowMs
         )
-        treasuryRepository.payOwnerSalary(
+        treasuryRepository.addMovementWithExpense(
             companyId,
             TreasuryMovement(
                 id = ownerSalaryMovementId(period),

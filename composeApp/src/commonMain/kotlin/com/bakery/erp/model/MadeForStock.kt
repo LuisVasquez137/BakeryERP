@@ -80,6 +80,7 @@ fun StockReplenishment.suggestedQuantity(): Double = ceil(missing)
  */
 fun Product.isOrderableIn(sellingBranchId: String, producingBranchId: String): Boolean = when {
     isOrderedFromPlant -> true
+    isPresentation -> false
     !isMadeForStock || isTransformed -> false
     else -> sellingBranchId.isNotEmpty() && sellingBranchId == producingBranchId
 }

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.delivery
 
+import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.clickable
@@ -342,10 +343,13 @@ private fun StopCard(
                 Icon(Icons.Default.Storefront, null, tint = DeepSeaBlue, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(note.destinationBranchName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DeepSeaBlue)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(note.destinationBranchName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DeepSeaBlue)
+                        if (note.isPacheria) com.bakery.erp.ui.theme.PachesChip()
+                    }
                     val priceTag = if (canSeeValue && note.totalValueWholesale > 0)
                         " · Q${note.totalValueWholesale.fmt(2)}" else ""
                     Text(

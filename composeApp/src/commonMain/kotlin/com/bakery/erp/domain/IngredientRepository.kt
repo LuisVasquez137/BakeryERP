@@ -1,5 +1,7 @@
 package com.bakery.erp.domain
 
+import com.bakery.erp.model.costPerStockUnit
+
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.model.BranchStock
@@ -39,6 +41,14 @@ interface IngredientRepository {
     suspend fun addIngredient(companyId: String, ingredient: Ingredient)
     suspend fun updateIngredient(companyId: String, ingredient: Ingredient)
     suspend fun deleteIngredient(companyId: String, ingredientId: String)
+
+    /**
+     * Costo de UNA unidad de stock del insumo según su presentación predeterminada (0 si no
+     * tiene precio). Lee solo ese insumo: la caja lo usa como costo del huevo vendido, que así
+     * sigue solo al precio de la última factura.
+     */
+    suspend fun getUnitCost(companyId: String, ingredientId: String): Double =
+        getIngredients(companyId).firstOrNull { it.id == ingredientId }?.costPerStockUnit() ?: 0.0
 
     // Stock por sucursal
     suspend fun getBranchStocksForBranch(companyId: String, branchId: String): Map<String, Double>
@@ -125,4 +135,12 @@ interface IngredientRepository {
      * edición del insumo hecha en paralelo. Devuelve el formato ya con su id.
      */
     suspend fun addPurchaseFormat(companyId: String, ingredientId: String, format: PurchaseFormat): PurchaseFormat
+
+    /**
+     * Le pone código de barras a UNA presentación ya existente (escritura parcial). Es lo que
+     * hace el escaneo de factura cuando un código nuevo resulta ser un insumo que ya estaba en
+     * el catálogo: reescribir la presentación con `set()` arriesgaría pisar un precio recién
+     * actualizado por otra factura.
+     */
+    suspend fun updatePurchaseFormatBarcode(companyId: String, ingredientId: String, formatId: String, barcode: String)
 }

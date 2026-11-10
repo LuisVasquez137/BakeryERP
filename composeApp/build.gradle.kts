@@ -85,6 +85,8 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.koin.android)
             implementation(libs.coil.compose)
+            // Girar la foto según la cámara antes de achicarla para subir (ver ImageCompressor).
+            implementation("androidx.exifinterface:exifinterface:1.3.7")
             implementation(libs.androidx.credentials)
             implementation(libs.androidx.credentials.play.services)
             implementation(libs.googleid)
@@ -145,8 +147,8 @@ android {
         applicationId = "com.bakery.erp"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 35
-        versionName = "35"
+        versionCode = 39
+        versionName = "39"
     }
     packaging {
         resources {

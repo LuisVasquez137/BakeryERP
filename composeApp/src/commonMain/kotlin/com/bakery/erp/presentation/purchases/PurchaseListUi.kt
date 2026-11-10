@@ -105,6 +105,7 @@ internal fun PurchaseKpiRow(
     canSeeAmounts: Boolean,
     onOverdueClick: () -> Unit,
     onPendingReceiptClick: () -> Unit,
+    onOutstandingClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -128,7 +129,8 @@ internal fun PurchaseKpiRow(
             KpiTile(
                 label = "Por pagar",
                 value = "Q${kpis.outstanding.fmtMoney()}",
-                accent = BrandColors.AccentDeep
+                accent = BrandColors.AccentDeep,
+                onClick = onOutstandingClick
             )
             KpiTile(
                 label = if (kpis.overdueCount > 0) "Vencido · ${kpis.overdueCount}" else "Vencido",
@@ -336,10 +338,6 @@ private fun PurchaseDateRangeDialog(
 @Composable
 internal fun PurchaseFilterSheet(
     filters: PurchaseFilters,
-    branches: List<Pair<String, String>>,
-    suppliers: List<Pair<String, String>>,
-    onToggleBranch: (String) -> Unit,
-    onToggleSupplier: (String) -> Unit,
     onSortSelected: (PurchaseSort) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit
@@ -363,33 +361,9 @@ internal fun PurchaseFilterSheet(
                 TextButton(onClick = onClear, enabled = filters.activeCount > 0) { Text("Limpiar") }
             }
 
-            if (branches.size > 1) {
-                FilterSectionTitle("Sucursal")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    branches.forEach { (id, name) ->
-                        FilterChip(
-                            selected = id in filters.branchIds,
-                            onClick = { onToggleBranch(id) },
-                            label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        )
-                    }
-                }
-                HorizontalDivider()
-            }
-
-            if (suppliers.isNotEmpty()) {
-                FilterSectionTitle("Proveedor")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    suppliers.forEach { (id, name) ->
-                        FilterChip(
-                            selected = id in filters.supplierIds,
-                            onClick = { onToggleSupplier(id) },
-                            label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        )
-                    }
-                }
-                HorizontalDivider()
-            }
+            // Sucursal y proveedor ya no viven acá: escondidos detrás de este ícono nadie los
+            // encontraba y la lista "no filtraba por sucursal". Están a la vista en la lista
+            // (`PurchaseScopeSelectors`).
 
             FilterSectionTitle("Ordenar por")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

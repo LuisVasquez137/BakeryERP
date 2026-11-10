@@ -1,5 +1,6 @@
 package com.bakery.erp.domain
 
+import com.bakery.erp.model.ProductionArea
 import com.bakery.erp.domain.report.ProductionSummary
 import com.bakery.erp.model.OrderPattern
 import com.bakery.erp.model.ProductionLot
@@ -72,7 +73,9 @@ interface ProductionRepository {
     /** Todos los pedidos PENDING en cualquier fecha para una planta productora. */
     suspend fun getPendingOrdersForProducingBranch(
         companyId: String,
-        producingBranchId: String
+        producingBranchId: String,
+        /** Solo los de esta área ([ProductionArea]); por defecto panadería, lo de siempre. */
+        area: String = ProductionArea.BAKERY
     ): List<ProductionOrder>
     /**
      * Pedido PENDING (si existe) que coincida con la cuádrupla `(sellingBranch,
@@ -84,7 +87,8 @@ interface ProductionRepository {
         sellingBranchId: String,
         producingBranchId: String,
         requestedDate: Long,
-        shiftId: String
+        shiftId: String,
+        area: String = ProductionArea.BAKERY
     ): ProductionOrder?
     suspend fun getOrder(companyId: String, orderId: String): ProductionOrder?
     suspend fun getOrderLines(companyId: String, orderId: String): List<ProductionOrderLine>
@@ -247,7 +251,8 @@ interface ProductionRepository {
         companyId: String,
         producingBranchId: String,
         productionDate: Long,
-        shiftId: String
+        shiftId: String,
+        area: String = ProductionArea.BAKERY
     ): ProductionLot?
     /**
      * Todos los lotes activos (no CANCELLED) que coincidan con `(producingBranchId,
@@ -261,7 +266,9 @@ interface ProductionRepository {
     suspend fun getActiveLotsForBranchDate(
         companyId: String,
         producingBranchId: String,
-        productionDate: Long
+        productionDate: Long,
+        /** Panadería por defecto; null = todas las áreas. */
+        area: String? = ProductionArea.BAKERY
     ): List<ProductionLot>
     suspend fun getLot(companyId: String, lotId: String): ProductionLot?
     suspend fun getLotLines(companyId: String, lotId: String): List<ProductionLotLine>

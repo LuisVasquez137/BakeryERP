@@ -20,12 +20,15 @@ interface TreasuryRepository {
      */
     suspend fun addMovements(companyId: String, movements: List<TreasuryMovement>)
 
-    /** Borra el movimiento y, si es un traslado, su otra mitad; si es el sueldo, también su gasto. */
+    /** Borra el movimiento y, si es un traslado, su otra mitad; si trae gasto (sueldo, cargo del banco), también el gasto. */
     suspend fun deleteMovement(companyId: String, movement: TreasuryMovement)
 
     suspend fun getSettings(companyId: String): TreasurySettings
     suspend fun saveSettings(companyId: String, settings: TreasurySettings)
 
-    /** Paga el sueldo del mes: movimiento y gasto en una sola escritura. */
-    suspend fun payOwnerSalary(companyId: String, movement: TreasuryMovement, expense: Expense)
+    /**
+     * Movimiento que además es gasto del mes (sueldo del dueño, cargo del banco). El gasto va con
+     * `paidFrom = GENERAL` y sin cuenta: el movimiento ya saca el dinero, con cuenta se restaría dos veces.
+     */
+    suspend fun addMovementWithExpense(companyId: String, movement: TreasuryMovement, expense: Expense)
 }

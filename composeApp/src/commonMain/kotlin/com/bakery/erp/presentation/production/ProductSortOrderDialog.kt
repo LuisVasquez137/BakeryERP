@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.Product
+import com.bakery.erp.model.ProductionArea
+import com.bakery.erp.model.area
 import com.bakery.erp.ui.theme.BrandColors
 
 /**
@@ -58,6 +60,8 @@ import com.bakery.erp.ui.theme.BrandColors
  * La lista base son los productos asignados a la planta (o el catálogo activo
  * completo si no tiene asignación), no solo los del día: así el orden queda
  * definido de una vez y no cambia según lo que se pidió o se hornea hoy.
+ * Solo pan: los paches están asignados a Bombero (así se sabe qué planta los hace) pero
+ * los hacen las pacheras en su propio lote; los panaderos no los ven ni los ordenan.
  *
  * **Orden por receta**: si [recipeIdOf] devuelve una masa para al menos un
  * producto, el diálogo agrupa por receta — mover una masa mueve con ella todos
@@ -81,7 +85,10 @@ internal fun ProductSortOrderDialog(
     val initial = remember(products, assignedProductIds, currentOrder) {
         val index = currentOrder.withIndex().associate { (i, id) -> id to i }
         products
-            .filter { it.active && (assignedProductIds.isEmpty() || it.id in assignedProductIds) }
+            .filter {
+                it.active && it.area == ProductionArea.BAKERY &&
+                    (assignedProductIds.isEmpty() || it.id in assignedProductIds)
+            }
             .sortedWith(compareBy({ index[it.id] ?: Int.MAX_VALUE }, { it.name }))
             .map { it.id to it.name }
     }

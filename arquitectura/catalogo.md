@@ -151,3 +151,46 @@ a la primera. Ahora ambos van en `firestore.runTransaction`:
   el aviso de caducidad — mismo criterio que antes.
 - Las transacciones requieren conexión. No se pierde nada: el cobro ya esperaba la confirmación
   del servidor en cada escritura, así que sin internet ya se quedaba esperando.
+
+## Presentaciones de venta: bolsa x5, cajita x15 (7 nov 2026)
+
+**Problema que resolvió:** la planta manda pan suelto (unidades) y la tienda vende la bolsa de 5.
+El producto era uno solo con unidad "bolsa", así que llegaban 100 panes y el sistema creía que
+eran 100 bolsas, y una bolsa vendida bajaba 1. El conteo lo "corregía" con ajustes enormes:
+torito pequeño RECEPCION 481 vs AJUSTE −424, hamburguesa grande 327 vs −222. Además, el
+despacho valuaba cada pan suelto como bolsa (Q8.80) y las cajitas eran productos aparte que
+solo se llenaban a mano.
+
+**Modelo:** igual que el huevo (`linkedIngredientId`), pero contra un terminado.
+- El pan base queda en **unidades**: se pide, se despacha, se cuenta y se cuesta por unidad, y
+  se vende suelto a su precio.
+- La presentación es un `Product` con `stockFromProductId` + `stockUnitsPerSale`
+  (`isPresentation`). No tiene inventario propio (`hasOwnFinishedStock = false`), no se pide a
+  planta (`isOrderedFromPlant`/`isOrderableIn`) y no entra al conteo ni a salidas del mostrador.
+- `SaleLine` toma un snapshot de `stockProductId`/`stockUnitsPerSale`. `createSale` agrupa por
+  `stockProductKey` y baja `stockUnitsConsumed`. El Kardex del base dice
+  "2 Pan de hamburguesa grande (bolsa x5)" en `reason`, con precio por unidad. `costAtSale` es
+  el costo de la presentación (avg del base × N). `voidSale` devuelve las unidades al base.
+- Un descuento por bolsa (piedras 4 por Q4.50) es solo otra presentación con su precio. La
+  caja no lo aplica sola: la cajera toca el botón.
+- Conteo: si el pan tiene presentaciones, el renglón ofrece "Contar en bolsa / cajita"
+  (`PackCountDialog`): bolsas × N + sueltas = unidades.
+- Inventario de tienda esconde renglones en 0 de productos borrados (el "Francés" repetido
+  era el stock de un producto que se borró y se volvió a crear) y de presentaciones. Con
+  existencia ≠ 0 sí salen, para corregirlos.
+- Form del producto: "Es bolsa o cajita de otro pan", solo para producción propia. Apaga
+  porción, transformar, "para existencia" y área.
+
+**Migración:** `functions/tools/migrate-sale-presentations.js` (vista previa por defecto,
+`--apply` respalda). El costo pasa a costo por unidad (÷N). La existencia NO se toca, porque
+venía mezclada (Calvario en unidades, otras contaban bolsas), y la corrige un conteo en
+unidades con "Ajustar" en Inventario de tienda. Primero se instala la versión nueva en
+TODAS las cajas: una caja vieja que vende la bolsa le baja inventario a la bolsa, no al pan.
+
+**Aplicado el 9 nov 2026**: migración (`migrate-sale-presentations.js --apply`) y arranque en
+unidades con las listas de bolsas/cajitas del 7 nov (`load-presentation-start-nov2026.js`,
+AJUSTE de id fijo `arranque_pres_{branchId}_{productId}`). Piedras 4 por Q5; chiquiadores,
+galletas y espumillas con `soldOnlyInPacks` (no salen sueltos en caja). Quedaron sin cargar
+(dudas): toritos y faltantes de Democracia, torito grande/piedras de Bombero, 2 hamburguesas
+sueltas de Calvario. Ojo: el conteo de Calvario del 7 nov registró 489 chiquiadores de merma
+falsa (contó bolsas contra unidades, Q1,173).

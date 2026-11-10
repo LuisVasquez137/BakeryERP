@@ -75,4 +75,14 @@ interface BreadCountRepository {
         branchId: String,
         yearMonth: String
     ): MermaSummary
+
+    /**
+     * Conteos CLOSED (no anulados) con countDate entre [fromDate] y [toDate] (yyyy-MM-dd,
+     * inclusive), cada uno con sus líneas. Para el reporte de faltantes.
+     */
+    suspend fun getClosedCountsWithLines(
+        companyId: String,
+        fromDate: String,
+        toDate: String
+    ): List<Pair<BreadCount, List<BreadCountLine>>>
 }

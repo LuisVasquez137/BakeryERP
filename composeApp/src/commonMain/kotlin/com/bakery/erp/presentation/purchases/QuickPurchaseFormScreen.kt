@@ -158,7 +158,9 @@ fun QuickPurchaseFormScreen(
      * el dinero. Una versión propia acá sería una segunda implementación de esa pantalla, que
      * se quedaría atrás en cuanto Compras cambie.
      */
-    onNavigateToSupplierPurchase: () -> Unit = {}
+    onNavigateToSupplierPurchase: () -> Unit = {},
+    /** La misma factura, pero escaneando: el primer código dice de qué proveedor es. */
+    onNavigateToSupplierScan: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val authState by authViewModel.uiState.collectAsState()
@@ -416,7 +418,8 @@ fun QuickPurchaseFormScreen(
                 resaleEnabled = state.usesResale,
                 flowsLoaded = state.purchaseFlowsLoaded,
                 onExpense = { chose = true },
-                onSupplierPurchase = onNavigateToSupplierPurchase
+                onSupplierPurchase = onNavigateToSupplierPurchase,
+                onSupplierScan = onNavigateToSupplierScan
             ) else Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -616,7 +619,8 @@ private fun CaptureKindStep(
     resaleEnabled: Boolean,
     flowsLoaded: Boolean,
     onExpense: () -> Unit,
-    onSupplierPurchase: () -> Unit
+    onSupplierPurchase: () -> Unit,
+    onSupplierScan: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -655,6 +659,16 @@ private fun CaptureKindStep(
             }
         }
         if (canBuyStock && flowsLoaded) {
+            // El atajo para la factura que trae el repartidor: escanear cada producto en vez
+            // de elegir proveedor y buscar en su catálogo. Solo con cámara.
+            if (com.bakery.erp.ui.isBarcodeScanSupported()) {
+                CaptureKindCard(
+                    title = "Escanear factura de un proveedor",
+                    detail = "Escaneás cada producto y anotás cuántos vinieron. El proveedor se " +
+                        "toma del primer código; lo que no exista se da de alta ahí mismo.",
+                    onClick = onSupplierScan
+                )
+            }
             CaptureKindCard(
                 title = "Insumos de un proveedor",
                 detail = "Azúcar, harina, fruta. Se elige el proveedor y se captura de su " +

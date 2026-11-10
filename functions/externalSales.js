@@ -21,7 +21,7 @@ const { defineSecret } = require("firebase-functions/params");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 
 const { buildAddendum, accountedItemsFrom } = require("./externalAddendum");
-const { breadNeedFor, breadDelta, dishIdsOf } = require("./restaurantBread");
+const { breadNeedFor, groupNeedFor, breadDelta, dishIdsOf } = require("./restaurantBread");
 
 const INGEST_KEY = defineSecret("COMANDAYA_INGEST_KEY");
 
@@ -364,6 +364,8 @@ exports.ingestExternalSale = onRequest(
     const dishes = {};
     dishSnaps.forEach((s) => { if (s.exists) dishes[s.id] = s.data(); });
     const fullNeed = breadNeedFor(lines, dishes);
+    // Pan de grupo ("Pan pequeño" → 1 de Q0.50): va en el encabezado y lo reparte el conteo.
+    const fullGroupNeed = groupNeedFor(lines, dishes);
     const breadIds = Object.keys(fullNeed);
     const stockSnaps = breadIds.length
       ? await db.getAll(...breadIds.map((pid) => db.doc(`companies/${companyId}/finishedStocks/${branchId}_${pid}`)))
@@ -450,8 +452,12 @@ exports.ingestExternalSale = onRequest(
               };
               // El pan de lo que se agregó después de recibirse: solo el de las líneas nuevas.
               const adBread = withCosts(breadNeedFor(adLines, dishes), breadCosts, null);
+              const adGroup = groupNeedFor(adLines, dishes);
               tx.set(dailyRef, rollupUpdate(adContribution, +1, meta), { merge: true });
-              tx.set(adRef, { ...adSale, appliedRollup: adContribution, appliedBread: adBread });
+              tx.set(adRef, {
+                ...adSale, appliedRollup: adContribution, appliedBread: adBread,
+                restaurantGroupIds: adGroup.groupIds, restaurantGroupUnits: adGroup.groupUnits
+              });
               applyBreadDelta(tx, db, companyId, deltaWithCosts({}, adBread),
                 { branchId, branchName, saleId: adId, label: `${orderLabelForBread} (adicional)` });
               for (const l of adLines) tx.set(adRef.collection("lines").doc(l.id), l);
@@ -489,7 +495,10 @@ exports.ingestExternalSale = onRequest(
         tx.set(saleRef, {
           ...sale,
           appliedRollup: isCancelled ? null : contribution,
-          appliedBread: nextBread
+          appliedBread: nextBread,
+          // Se reescribe entero en cada envío: una corrección o cancelación queda al día sola.
+          restaurantGroupIds: isCancelled ? [] : fullGroupNeed.groupIds,
+          restaurantGroupUnits: isCancelled ? [] : fullGroupNeed.groupUnits
         });
       });
     } catch (e) {
@@ -503,9 +512,11 @@ exports.ingestExternalSale = onRequest(
     try {
       const seen = db.batch();
       let pending = 0;
+      const brandNew = [];
       for (const l of lines) {
         if (!l.productId) continue;
         const known = dishes[l.productId];
+        if (!known) brandNew.push({ id: l.productId, name: l.productName });
         if (known && known.dishName === l.productName) continue;
         dishes[l.productId] = { ...(known || {}), dishName: l.productName };
         seen.set(db.doc(`companies/${companyId}/restaurantDishes/${l.productId}`), {
@@ -516,6 +527,14 @@ exports.ingestExternalSale = onRequest(
         pending++;
       }
       if (pending) await seen.commit();
+      // Platillo nuevo: aviso para decir hoy si lleva pan. Asignado el mismo día, el servidor
+      // pone al día las cuentas de hoy (applyDishBreadToToday); días después ya no (el conteo de
+      // esa noche lo anotó como faltante). Id fijo: dos cuentas a la vez no avisan dos veces.
+      for (const d of brandNew) {
+        await db.doc(`companies/${companyId}/notifications/restaurant_dish_${d.id}`)
+          .create(newDishNotification(d, branchName, Date.now()))
+          .catch((e) => { if (e.code !== 6) throw e; }); // 6 = ALREADY_EXISTS
+      }
     } catch (e) {
       console.warn("ingestExternalSale: no se pudo anotar el catálogo de platillos", e);
     }
@@ -546,3 +565,22 @@ exports.ingestExternalSale = onRequest(
 exports.businessDayOf = businessDayOf;
 exports.applyBreadDelta = applyBreadDelta;
 exports.loadConfig = loadConfig;
+/** Aviso de un platillo que llegó por primera vez: decir si lleva pan del mostrador. */
+function newDishNotification(dish, branchName, now) {
+  return {
+    id: `restaurant_dish_${dish.id}`,
+    type: "RESTAURANT_DISH_NEW",
+    title: `Platillo nuevo: ${dish.name || "sin nombre"}`,
+    body: `Se vendió por primera vez${branchName ? ` en ${branchName}` : ""}. ` +
+      "Entra a Pan en platillos y dile si lleva pan; hoy mismo, para que se descuente de las cuentas de hoy.",
+    targetBranchIds: [],
+    requiredPermission: "MANAGE_POS_CONFIG",
+    targetScreen: "RESTAURANT_DISHES",
+    targetId: dish.id,
+    createdByUserId: "",
+    createdByUserName: "ComandaYa",
+    readByUserIds: [],
+    createdAt: now,
+  };
+}
+

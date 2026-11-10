@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.isCompleteReason
@@ -168,7 +169,7 @@ fun DispatchNotePackScreen(
                 state.isDetailLoading || note == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> AdaptiveContainer {
                     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Header(note.destinationBranchName, note.shiftName, formatDay(note.productionDate))
+                        Header(note.destinationBranchName, note.shiftName, formatDay(note.productionDate), note.isPacheria)
 
                         if (note.hasPriceMissing || note.lines.any { it.priceSource == PriceSourceTag.NONE }) {
                             Spacer(Modifier.height(8.dp))
@@ -314,19 +315,22 @@ fun DispatchNotePackScreen(
 }
 
 @Composable
-private fun Header(destination: String, shift: String, day: String) {
+private fun Header(destination: String, shift: String, day: String, isPacheria: Boolean = false) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = DeepSeaBlue)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                "Hacia $destination",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Hacia $destination",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                if (isPacheria) com.bakery.erp.ui.theme.PachesChip()
+            }
             Text(
                 "Turno: ${shift.ifEmpty { "—" }} · Producción del $day",
                 style = MaterialTheme.typography.bodySmall,
@@ -374,7 +378,9 @@ private fun PackLineCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Inventory, null, tint = DeepSeaBlue, modifier = Modifier.size(18.dp))
+                val pita = com.bakery.erp.ui.theme.LocalPitaColors.current[state.original.productId]
+                if (pita != null) com.bakery.erp.ui.theme.PitaDot(pita, size = 18.dp)
+                else Icon(Icons.Default.Inventory, null, tint = DeepSeaBlue, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(dispatchLineLabel(

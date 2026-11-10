@@ -64,7 +64,7 @@ class BatchRecipeTest {
 
     @Test
     fun consumoDeDosBandejas() {
-        val usage = torta.batchUsage(batches = 2, unitWeightById = mapOf("huevo" to 50.0))
+        val usage = torta.batchUsage(batches = 2.0, unitWeightById = mapOf("huevo" to 50.0))
         // 2 bandejas = 12 panes molde, que salen del terminado (no de insumos).
         assertEquals(12.0, usage.productUnits["molde"])
         assertEquals(8 * 28.3495, usage.ingredientGrams["aceite"]!!, 0.01)
@@ -75,7 +75,7 @@ class BatchRecipeTest {
 
     @Test
     fun huevoSinPesoNoSeInventa() {
-        val usage = torta.batchUsage(batches = 1, unitWeightById = emptyMap())
+        val usage = torta.batchUsage(batches = 1.0, unitWeightById = emptyMap())
         assertEquals(listOf("Huevo"), usage.unconvertible)
         assertTrue("huevo" !in usage.ingredientGrams)
     }
@@ -129,5 +129,48 @@ class BatchRecipeTest {
         val batch = 6 * 500.0 * 0.01 + 4 * 28.3495 * 0.02 + 1000.0 * 0.005 + 200.0 * 0.03
         assertEquals(batch / 35.0, cost.total!!, 0.0001)
         assertTrue(cost.problems.isEmpty())
+    }
+
+    // ── Proporcional: paches (receta para 100, se escala a lo pedido) ─────────
+
+    private val olla = BatchSpec(fullYield = 100.0, unitName = "receta", proportional = true)
+
+    @Test
+    fun proporcionalEscalaExactoSinRedondear() {
+        assertEquals(1.6, olla.factorFor(160.0), 1e-9)
+        assertEquals(0.45, olla.factorFor(45.0), 1e-9)
+        assertEquals(0.0, olla.factorFor(0.0), 1e-9)
+        assertEquals(160.0, olla.piecesFor(1.6), 1e-9)
+    }
+
+    @Test
+    fun proporcionalNoPideCompletarNiDejaSobrante() {
+        assertEquals(160.0, olla.roundUp(160.0), 1e-9)
+        val masa = torta.copy(id = "papa", batchYield = 100.0, batchProportional = true)
+        val check = checkRecipeBatchMinimums(listOf(line("p1", 160.0).copy(recipeId = "papa")), mapOf("papa" to masa)) { null }
+        assertTrue(check.isEmpty())
+    }
+
+    @Test
+    fun enteraSigueRedondeando() {
+        assertEquals(2.0, bandeja.factorFor(70.0), 1e-9)
+        assertEquals(1.0, bandeja.factorFor(50.0), 1e-9)
+        assertEquals(70.0, bandeja.roundUp(50.0), 1e-9)
+    }
+
+    @Test
+    fun etiquetaConDecimales() {
+        assertEquals("1.6 recetas", olla.label(1.6))
+        assertEquals("2 recetas", olla.label(2.0))
+        assertEquals("1 receta", olla.label(1.0))
+    }
+
+    @Test
+    fun consumoProporcional() {
+        val masa = torta.copy(batchYield = 100.0, batchProportional = true)
+        val usage = masa.batchUsage(batches = 1.5, unitWeightById = mapOf("huevo" to 50.0))
+        assertEquals(1500.0, usage.ingredientGrams["leche"]!!, 0.01)
+        assertEquals(300.0, usage.ingredientGrams["huevo"]!!, 0.01)
+        assertEquals(9.0, usage.productUnits["molde"]!!, 1e-9)
     }
 }

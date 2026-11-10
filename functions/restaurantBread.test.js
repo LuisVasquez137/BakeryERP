@@ -75,3 +75,23 @@ test("solo cuenta como cambio el pan, no el nombre ni la última vez visto", () 
     true
   );
 });
+
+const { groupNeedFor, sameGroupNeed } = require("./restaurantBread");
+
+test("pan de grupo: 'Pan pequeño' pide 1 de Q0.50 por platillo, sin descontar ningún pan", () => {
+  const d = {
+    pequeno: { breadGroupIds: ["q050"], breadGroupNames: ["Pan Q0.50"], breadGroupQuantities: [1] },
+    chicken: dishes.chicken,
+  };
+  const ls = [line("pequeno", 3), line("chicken", 1), line("coca", 2)];
+  assert.deepEqual(groupNeedFor(ls, d), { groupIds: ["q050"], groupUnits: [3] });
+  assert.deepEqual(Object.keys(breadNeedFor(ls, d)), ["pirujo"]);
+  assert.deepEqual(groupNeedFor([line("coca", 1)], d), { groupIds: [], groupUnits: [] });
+});
+
+test("cambiar el pan de grupo de un platillo cuenta como cambio de configuración", () => {
+  const { breadConfigChanged } = require("./restaurantBread");
+  assert.equal(breadConfigChanged({}, { breadGroupIds: ["q050"], breadGroupQuantities: [1] }), true);
+  assert.equal(sameGroupNeed({ groupIds: ["q050"], groupUnits: [2] }, { groupIds: ["q050"], groupUnits: [2] }), true);
+  assert.equal(sameGroupNeed({}, { groupIds: [], groupUnits: [] }), true);
+});

@@ -46,7 +46,7 @@ private object JsImageCache {
         val deferred = CompletableDeferred<ImageBitmap?>()
         inFlight[url] = deferred
         val bitmap = withTimeoutOrNull(10_000L) { fetchImageBytes(url) }?.let { bytes ->
-            runCatching { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }
+            runCatching { downscaled(SkiaImage.makeFromEncoded(bytes)).toComposeImageBitmap() }
                 .onFailure { console.error("ProductImage: error decodificando imagen — ${it.message}") }
                 .getOrNull()
         }
@@ -57,6 +57,32 @@ private object JsImageCache {
         inFlight.remove(url)
         deferred.complete(bitmap)
         return bitmap
+    }
+
+    /**
+     * Lado mayor con que se guarda cada foto. Se guardaba a tamaño original: una foto de cámara
+     * son ~48 MB decodificada y el caché admite 300 → el navegador se quedaba sin memoria y el
+     * lienzo de la app salía en blanco (10 nov 2026). A 512 px son ~1 MB y sobra para una ficha.
+     */
+    private const val MAX_SIDE_PX = 512
+
+    private fun downscaled(image: SkiaImage): SkiaImage {
+        val side = maxOf(image.width, image.height)
+        if (side <= MAX_SIDE_PX) return image
+        val scale = MAX_SIDE_PX.toFloat() / side
+        val w = (image.width * scale).toInt().coerceAtLeast(1)
+        val h = (image.height * scale).toInt().coerceAtLeast(1)
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(w, h)
+        surface.canvas.drawImageRect(
+            image,
+            org.jetbrains.skia.Rect.makeWH(image.width.toFloat(), image.height.toFloat()),
+            org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()),
+            org.jetbrains.skia.SamplingMode.LINEAR, null, true
+        )
+        val small = surface.makeImageSnapshot()
+        surface.close()
+        image.close()
+        return small
     }
 }
 

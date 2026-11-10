@@ -19,7 +19,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,9 +54,15 @@ import kotlin.time.Clock
  * suave, sin rebotes) porque es una herramienta de trabajo que se usa cientos de veces al día.
  */
 class CartFlightState {
-    /** Dónde está cada ficha en pantalla, por clave (productId, "grp_<id>", "grpq_<n>"). */
-    val sources = mutableStateMapOf<String, Rect>()
-    var target by mutableStateOf<Rect?>(null)
+    /**
+     * Dónde está cada ficha en pantalla, por clave (productId, "grp_<id>", "grpq_<n>").
+     *
+     * Mapa común y no de estado a propósito: cada ficha visible lo escribe en CADA cuadro
+     * mientras se desplaza la cuadrícula, y nadie lo dibuja —solo se consulta al tocar—. Como
+     * estado observable, cada una de esas escrituras pasaba por el sistema de instantáneas.
+     */
+    val sources = HashMap<String, Rect>()
+    var target: Rect? = null
     internal val flights = mutableStateListOf<CartFlight>()
     private var nextId = 0
 

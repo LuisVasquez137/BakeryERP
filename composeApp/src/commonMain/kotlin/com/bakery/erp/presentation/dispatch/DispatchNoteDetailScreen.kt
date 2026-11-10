@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -374,6 +375,10 @@ private fun HeaderCard(note: com.bakery.erp.model.DispatchNote, canSeeValue: Boo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.LocalShipping, null, tint = Color.White, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
+                if (note.isPacheria) {
+                    com.bakery.erp.ui.theme.PachesChip()
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     "${note.originBranchName} → ${note.destinationBranchName}",
                     style = MaterialTheme.typography.titleMedium,
@@ -494,6 +499,10 @@ private fun LinesSection(
                 )
                 group.items.forEach { line ->
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        com.bakery.erp.ui.theme.PitaDot(
+                            com.bakery.erp.ui.theme.LocalPitaColors.current[line.productId], size = 14.dp,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
                         Column(modifier = Modifier.weight(1.6f)) {
                             Text(
                                 dispatchLineLabel(line.productName, line.isSpecial, line.specialRawWeightGrams),

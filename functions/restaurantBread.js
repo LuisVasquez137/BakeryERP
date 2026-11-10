@@ -43,6 +43,35 @@ function breadNeedFor(lines, dishes) {
 }
 
 /**
+ * Pan de grupo que piden estas líneas (nov 2026): { groupIds: [...], groupUnits: [...] }, en
+ * arreglos paralelos como `Sale.groupIds`. "Pan pequeño" lleva 1 de Pan Q0.50, cualquiera: no se
+ * descuenta ningún pan aquí; se anota en la cuenta (`restaurantGroupIds/Units`) y el conteo de
+ * cierre de la sucursal lo reparte entre los panes del grupo que faltan, como la venta por grupo.
+ */
+function groupNeedFor(lines, dishes) {
+  const units = {};
+  for (const l of lines) {
+    const dish = l.productId ? dishes[l.productId] : null;
+    if (!dish) continue;
+    const ids = dish.breadGroupIds || [];
+    const qtys = dish.breadGroupQuantities || [];
+    ids.forEach((gid, i) => {
+      const q = (Number(qtys[i]) || 0) * (Number(l.quantity) || 0);
+      if (!gid || q <= EPS) return;
+      units[gid] = (units[gid] || 0) + q;
+    });
+  }
+  const groupIds = Object.keys(units).sort();
+  return { groupIds, groupUnits: groupIds.map((g) => units[g]) };
+}
+
+/** ¿Es el mismo pan de grupo? (para no reescribir la cuenta si no cambió). */
+function sameGroupNeed(a, b) {
+  return JSON.stringify([a.groupIds || [], (a.groupUnits || []).map(Number)]) ===
+    JSON.stringify([b.groupIds || [], (b.groupUnits || []).map(Number)]);
+}
+
+/**
  * Lo que hay que descontar ahora: { productId: { qty, name } } con qty > 0 = sale más pan,
  * qty < 0 = vuelve pan (la cuenta se corrigió o se canceló antes de recibirse en caja).
  */
@@ -86,9 +115,11 @@ function breadFromMovements(movements) {
 function breadConfigChanged(before, after) {
   const key = (d) => JSON.stringify([
     (d && d.breadProductIds) || [],
-    ((d && d.breadQuantities) || []).map(Number)
+    ((d && d.breadQuantities) || []).map(Number),
+    (d && d.breadGroupIds) || [],
+    ((d && d.breadGroupQuantities) || []).map(Number)
   ]);
   return key(before) !== key(after);
 }
 
-module.exports = { breadNeedFor, breadDelta, dishIdsOf, breadFromMovements, breadConfigChanged };
+module.exports = { breadNeedFor, groupNeedFor, sameGroupNeed, breadDelta, dishIdsOf, breadFromMovements, breadConfigChanged };

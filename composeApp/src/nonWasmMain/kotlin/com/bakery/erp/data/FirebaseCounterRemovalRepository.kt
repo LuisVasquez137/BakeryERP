@@ -3,6 +3,10 @@ package com.bakery.erp.data
 import com.bakery.erp.domain.CounterRemovalRepository
 import com.bakery.erp.domain.CreditRepository
 import com.bakery.erp.domain.FinishedStockRepository
+import com.bakery.erp.domain.IngredientRepository
+import com.bakery.erp.model.StockMovement
+import com.bakery.erp.presentation.plantissues.COUNTER_REMOVAL_MOVEMENT_TYPE
+import com.bakery.erp.presentation.plantissues.RESTAURANT_MOVEMENT_TYPE
 import com.bakery.erp.model.CounterRemoval
 import com.bakery.erp.model.CounterRemovalKind
 import com.bakery.erp.model.CounterRemovalLine
@@ -24,7 +28,8 @@ import kotlin.time.Clock
 class FirebaseCounterRemovalRepository(
     private val firestore: FirebaseFirestore,
     private val finishedStockRepository: FinishedStockRepository,
-    private val creditRepository: CreditRepository
+    private val creditRepository: CreditRepository,
+    private val ingredientRepository: IngredientRepository
 ) : CounterRemovalRepository {
 
     private fun col(companyId: String) = firestore.collection("companies/$companyId/counterRemovals")
@@ -55,7 +60,7 @@ class FirebaseCounterRemovalRepository(
             if (accident) append(" — ${saved.responsibleEmployeeName}")
             saved.note.trim().takeIf { it.isNotEmpty() }?.let { append(": $it") }
         }
-        lines.groupBy { it.productId }.forEach { (productId, group) ->
+        lines.filter { !it.isIngredientBacked }.groupBy { it.productId }.forEach { (productId, group) ->
             finishedStockRepository.applyMovement(companyId, FinishedStockMovement(
                 productId = productId,
                 productName = group.first().productName,
@@ -71,6 +76,30 @@ class FirebaseCounterRemovalRepository(
                 createdByUserId = saved.createdByUserId,
                 createdByUserName = saved.createdByUserName,
                 createdAt = saved.createdAt
+            ))
+        }
+
+        // 2b. Respaldado por un insumo (el huevo): baja el insumo de la sucursal, por el único
+        //     camino del inventario (mantiene FEFO), con su renglón en el Kardex del insumo.
+        lines.filter { it.isIngredientBacked }.groupBy { it.linkedIngredientId }.forEach { (ingredientId, group) ->
+            val consumed = group.sumOf { it.ingredientUnitsConsumed }
+            val before = ingredientRepository.updateBranchStock(
+                companyId, ingredientId, group.first().linkedIngredientName,
+                saved.branchId, saved.branchName, -consumed
+            )
+            ingredientRepository.addStockMovement(companyId, ingredientId, StockMovement(
+                type = if (saved.kind == CounterRemovalKind.RESTAURANT) RESTAURANT_MOVEMENT_TYPE
+                       else COUNTER_REMOVAL_MOVEMENT_TYPE,
+                quantity = -consumed,
+                balanceBefore = before,
+                balanceAfter = before - consumed,
+                branchId = saved.branchId,
+                branchName = saved.branchName,
+                reference = saved.id,
+                date = saved.createdAt,
+                notes = reason + " · " + group.joinToString { "${it.quantity.fmtTrim()} ${it.productName}" },
+                createdByUserName = saved.createdByUserName,
+                createdByUserId = saved.createdByUserId
             ))
         }
 
@@ -181,6 +210,9 @@ class FirebaseCounterRemovalRepository(
         "lineQuantities" to lines.map { it.quantity },
         "lineUnitCosts" to lines.map { it.unitCost },
         "lineUnitPrices" to lines.map { it.unitPrice },
+        "lineIngredientIds" to lines.map { it.linkedIngredientId },
+        "lineIngredientNames" to lines.map { it.linkedIngredientName },
+        "lineIngredientUnits" to lines.map { it.ingredientUnitsPerSale },
         "totalCost" to totalCost,
         "totalPrice" to totalPrice,
         "note" to note,
@@ -234,6 +266,9 @@ class FirebaseCounterRemovalRepository(
         val qty = numbers("lineQuantities")
         val costs = numbers("lineUnitCosts")
         val prices = numbers("lineUnitPrices")
+        val ingIds = strings("lineIngredientIds")
+        val ingNames = strings("lineIngredientNames")
+        val ingUnits = numbers("lineIngredientUnits")
         return CounterRemoval(
             id = id,
             branchId = str("branchId"),
@@ -248,7 +283,10 @@ class FirebaseCounterRemovalRepository(
                     productName = names.getOrElse(i) { "" },
                     quantity = qty.getOrElse(i) { 0.0 },
                     unitCost = costs.getOrElse(i) { 0.0 },
-                    unitPrice = prices.getOrElse(i) { 0.0 }
+                    unitPrice = prices.getOrElse(i) { 0.0 },
+                    linkedIngredientId = ingIds.getOrElse(i) { "" },
+                    linkedIngredientName = ingNames.getOrElse(i) { "" },
+                    ingredientUnitsPerSale = ingUnits.getOrElse(i) { 0.0 }
                 )
             },
             note = str("note"),

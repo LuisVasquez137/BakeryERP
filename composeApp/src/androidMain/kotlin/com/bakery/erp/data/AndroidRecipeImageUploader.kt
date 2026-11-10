@@ -14,7 +14,7 @@ class AndroidRecipeImageUploader(
         stepId: String
     ): String {
         val ref = storage.reference.child("recipes/$recipeId/steps/$stepId.jpg")
-        ref.putData(Data(bytes))
+        ref.putData(Data(ImageCompressor.compress(bytes)))
         return ref.getDownloadUrl()
     }
 }

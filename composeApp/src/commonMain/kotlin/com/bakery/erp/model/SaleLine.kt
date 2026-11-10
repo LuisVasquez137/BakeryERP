@@ -41,6 +41,14 @@ data class SaleLine(
     val linkedIngredientName: String = "",
     /** Unidades base del insumo que consumió UNA pieza vendida. 0 = uno a uno. */
     val ingredientUnitsPerSale: Double = 0.0,
+    /**
+     * Presentación de venta ("Bolsa x5 hamburguesa", ver `Product.stockFromProductId`): el
+     * inventario que baja es el del pan base, [stockUnitsPerSale] unidades por cada una
+     * vendida. Snapshot por la misma razón que [linkedIngredientId]. Vacío = el propio producto.
+     */
+    val stockProductId: String = "",
+    val stockProductName: String = "",
+    val stockUnitsPerSale: Double = 0.0,
     /** Empaque cobrado (bolsa, caja). Sin producto y sin inventario. Ver [PackagingItem]. */
     val packagingItemId: String? = null,
     /**
@@ -72,6 +80,18 @@ val SaleLine.isIngredientBacked: Boolean
 /** Unidades del insumo que consume esta línea. Nunca cero si hay insumo detrás. */
 val SaleLine.ingredientUnitsConsumed: Double
     get() = quantity * (ingredientUnitsPerSale.takeIf { it > 0.0 } ?: 1.0)
+
+/** `true` si la línea vende una presentación que descuenta de otro producto. */
+val SaleLine.isPresentation: Boolean
+    get() = stockProductId.isNotEmpty() && stockUnitsPerSale > 0.0
+
+/** Producto cuyo inventario de terminado baja con esta línea. */
+val SaleLine.stockProductKey: String?
+    get() = if (isPresentation) stockProductId else productId
+
+/** Unidades de terminado que baja esta línea (la bolsa de 5 vendida 2 veces = 10). */
+val SaleLine.stockUnitsConsumed: Double
+    get() = if (isPresentation) quantity * stockUnitsPerSale else quantity
 
 object SaleLinePriceSource {
     /** Override explícito en `ProductPrice` para la lista RETAIL. */

@@ -267,6 +267,32 @@ Diagnóstico con datos (`functions/tools/inspect-stock-integrity.js`, `inspect-m
 - Pendiente conocido: `expectedStock` es la foto al ABRIR el conteo; ventas sueltas o
   recepciones mientras está abierto se vuelven merma/sobrante falso (medido: Q48 en una semana).
 
+### Faltantes del conteo vigilados (7 nov 2026)
+
+El dueño no tenía cómo ver qué faltó cada noche ni quién contó (solo el total por razón en el
+Financiero), y si la encargada cree que nadie lo lee pone cualquier razón.
+
+- **Nota del faltante**: guardaba en Firestore a cada letra y el listener devolvía textos viejos
+  mientras se tecleaba (letras "que se escriben solas"). Ahora vive en la fila
+  (`rememberSaveable(line.id)`), se guarda 500 ms después de dejar de escribir y al salir de la
+  lista; todo guardado de la fila lleva la nota visible (`emit`), para que el número o la razón
+  no la pisen con la del listener. Mismo patrón para cualquier campo de texto que escriba en
+  cada cambio contra un documento escuchado.
+- **«Desconocido» y «Otro» exigen nota** (`BreadCountReason.needsNote`): la pantalla no deja
+  cerrar y `closeCount` también lo valida (otras versiones de la app).
+- **Aviso al cerrar** si `totalShortageValue` (a costo, incluye pan de grupo sin cobrar) pasa de
+  `COUNT_SHORTAGE_ALERT_THRESHOLD` = Q50: `NotificationType.COUNT_SHORTAGE` con los 3 productos
+  que más pesaron, razón y nota; lleva al conteo (`NotificationTarget.BREAD_COUNT`). Sale del
+  `BreadCountViewModel` y no frena el cierre si falla.
+- **Que se sepa**: tarjeta "El dueño revisa cada faltante" en el paso de revisión (y arriba en
+  conteos viejos), y el diálogo de cierre dice si esa noche le va a llegar el aviso.
+- **Reporte "Faltantes del conteo"** (Reportes → Ventas y operación, permiso sensible nuevo
+  `VIEW_COUNT_SHORTAGES`, también filtra el aviso): por mes y sucursal, noches con faltante,
+  totales por quien contó y por sucursal con % sin explicar, y señales (persona con ≥40% sin
+  explicar y ≥Q20; mismo producto faltando ≥3 noches en la sucursal). Lógica pura en
+  `domain/report/CountShortageReport.kt` (`CountShortageReportTest`); lee con
+  `BreadCountRepository.getClosedCountsWithLines`. Solo merma real (`effectiveWaste`).
+
 **La lista no sale solo de los documentos de stock** (`model/StoreInventory.kt::buildStoreInventoryRows`,
 tests en `StoreInventoryTest`). Un `FinishedProductStock` nace con el primer movimiento, así que
 un producto de reventa recién dado de alta no aparecía en ninguna sucursal —ni en 0— y no había
@@ -448,3 +474,31 @@ origen ve cuándo lo recibieron sin salir de la lista. La versión en vivo no ti
 final (la lista vieja cortaba en "ahora + 1 min" y un envío nuevo quedaba fuera); los que siguen
 en camino se muestran siempre. La llave del efecto incluye sucursales y permisos por los equipos
 con PIN. El detalle sigue siendo lectura al abrirlo.
+
+### Conteos sin cerrar del 3 al 6 nov (7 nov 2026)
+
+Pacajá terminó de contar cuatro noches (3-6 nov) sin cerrar: el botón Cerrar pide la razón de
+cada faltante que no es de grupo. Bombero dos veces (4 y 6 nov) se quedó con el cierre a medias.
+Cerrar es lo único que corrige el inventario, y cada cierre aplica "contado − esperado" de SU
+noche: un conteo viejo sin cerrar ya está adentro del siguiente, así que **nunca se cierra
+tarde, se anula** (CLOSED + `voidReason`, sin tocar stock). `functions/tools/void-stale-counts-nov2026.js`
+anuló 19 borradores el 7 nov (respaldo en `functions/tools/backup_void_counts_*.json`).
+
+Arreglos:
+- **Se arregla solo al abrir el conteo de la noche** (`settleStaleCounts` en `openOrResume`):
+  borradores de días anteriores de la sucursal con más de 6 h. El más nuevo, si su cierre ya
+  arrancó (ventana congelada), se TERMINA (`closeInternal(requireNotes = false)`; los
+  movimientos tienen id fijo). Los demás se anulan.
+- **Cierre en paralelo**: 8 panes a la vez (`CLOSE_PARALLELISM`), en serie dentro de un pan.
+  Antes eran ~50 transacciones en fila.
+- **Un conteo por sucursal y día**: id fijo `{branchId}_{countDate}`; encabezado y TODOS los
+  renglones en una sola transacción (o queda completo o no queda nada). Los conteos viejos con
+  id al azar se siguen leyendo por la consulta de sucursal + fecha.
+  - Error del 7 nov (corregido 9 nov): la primera versión escribía los renglones uno por uno y
+    "rearmaba" un conteo sin encabezado completo a los 2 min. Con internet lento Bombero quedó
+    con 416 renglones (8 armadas encima). Se anuló sin tocar stock (`void-stale-counts-nov2026.js
+    --before=2026-11-08`).
+- **Aviso al Supervisor** (`functions/countReminders.js`, cada 15 min): conteo terminado o con
+  cierre a medias que lleva 30 min sin cerrarse → notificación `COUNT_SHORTAGE` con permiso
+  `VIEW_COUNT_SHORTAGES`, una vez por conteo (`unclosedNotifiedAt`). Los de más de 18 h no
+  avisan (los anula el conteo siguiente). Lógica pura en `countUnclosed.js` con pruebas.

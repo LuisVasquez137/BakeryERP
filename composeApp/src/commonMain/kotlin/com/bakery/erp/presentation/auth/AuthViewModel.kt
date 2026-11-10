@@ -41,6 +41,7 @@ data class AuthUiState(
     /** Opciones de producción de la empresa (ver `Organization`); apagadas hasta que cargue. */
     val usesMadeForStock: Boolean = false,
     val usesBakedAhead: Boolean = false,
+    val usesPacheria: Boolean = false,
     /**
      * La cuenta tal como está en Firestore. En un equipo de sucursal, [user] es la mezcla
      * de esta cuenta con la persona identificada ([operator]); la pantalla de PIN y la
@@ -105,6 +106,7 @@ class AuthViewModel(
                             orgName = null,
                             usesMadeForStock = false,
                             usesBakedAhead = false,
+                            usesPacheria = false,
                             error = null
                         )
                     }
@@ -412,7 +414,12 @@ class AuthViewModel(
     /** Ajustes lo llama al cambiar una opción, para que las demás pantallas la vean ya. */
     fun applyOrganization(org: Organization) {
         _uiState.update {
-            it.copy(orgName = org.name, usesMadeForStock = org.usesMadeForStock, usesBakedAhead = org.usesBakedAhead)
+            it.copy(
+                orgName = org.name,
+                usesMadeForStock = org.usesMadeForStock,
+                usesBakedAhead = org.usesBakedAhead,
+                usesPacheria = org.usesPacheria
+            )
         }
     }
 }

@@ -37,6 +37,9 @@ data class CountPick(val stock: FinishedProductStock, val reason: String)
  * sucursal. [random] se inyecta para las pruebas. Productos en 0 no entran (no hay qué contar);
  * un pan de grupo en negativo entra como GROUP. Cada producto entra una sola vez, con el primer
  * motivo que aplique en el orden de [CountPickReason].
+ *
+ * [excludedProductIds]: productos sin pan propio (el huevo vende del insumo, la bolsa x5 del pan
+ * base). Si les quedó un saldo de terminado viejo, contarlo anotaba como merma cada venta.
  */
 fun selectNightCountProducts(
     stocks: List<FinishedProductStock>,
@@ -44,9 +47,12 @@ fun selectNightCountProducts(
     salePriceById: Map<String, Double>,
     lastDifferenceValue: Map<String, Double>,
     rules: NightCountRules = NightCountRules(),
-    random: Random = Random.Default
+    random: Random = Random.Default,
+    excludedProductIds: Set<String> = emptySet()
 ): List<CountPick> {
-    val candidates = stocks.filter { it.currentStock != 0.0 }.distinctBy { it.productId }
+    val candidates = stocks
+        .filter { it.currentStock != 0.0 && it.productId !in excludedProductIds }
+        .distinctBy { it.productId }
     val picked = mutableListOf<CountPick>()
     val taken = mutableSetOf<String>()
     fun take(list: List<FinishedProductStock>, reason: String) =

@@ -1,5 +1,8 @@
 package com.bakery.erp.presentation.dispatch
 
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Surface
 import com.bakery.erp.model.PackingReason
 import com.bakery.erp.model.isCompleteReason
 
@@ -369,13 +372,6 @@ fun PackingMatrixContent(
         }
 
         state.lastPullSummary?.let { PullSummaryBanner(it, onDismiss = { viewModel.clearPullSummary() }) }
-        // Sacar a tienda: solo si la planta tiene su propio listado en este turno.
-        if (selfNote != null) {
-            PullToCounterButton(enabled = !state.isPulling, onClick = {
-                viewModel.refreshPlantCountSources(companyId)
-                showPullDialog = true
-            })
-        }
         if (showPullDialog && selfNote != null) {
             PullToCounterDialog(
                 note = selfNote,
@@ -394,6 +390,12 @@ fun PackingMatrixContent(
             CloseTurnFooter(
                 notes = state.notes,
                 isClosing = state.isClosing,
+                // Sacar a tienda va en la misma barra: solo si la planta tiene su propio listado.
+                onPullToCounter = if (selfNote != null) ({
+                    viewModel.refreshPlantCountSources(companyId)
+                    showPullDialog = true
+                }) else null,
+                pullEnabled = !state.isPulling,
                 onClose = { baskets -> viewModel.closePackingTurn(companyId, user, baskets) }
             )
         }
@@ -701,6 +703,14 @@ private fun PackingMatrixTable(
                         ) {
                             // Producto
                             Column(modifier = Modifier.width(productColWidth).padding(horizontal = 8.dp)) {
+                                com.bakery.erp.ui.theme.LocalPitaColors.current[row.productId]?.let { pita ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        com.bakery.erp.ui.theme.PitaDot(pita, size = 12.dp)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pita ${com.bakery.erp.model.PitaColor.label(pita).lowercase()}",
+                                            style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                    }
+                                }
                                 Text(
                                     dispatchLineLabel(row.productName, row.isSpecial, row.specialRawWeightGrams),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -1049,6 +1059,9 @@ private fun MobileLineRow(
                     tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(26.dp))
             }
             Spacer(Modifier.width(8.dp))
+            com.bakery.erp.ui.theme.LocalPitaColors.current[line.productId]?.let { pita ->
+                com.bakery.erp.ui.theme.PitaDot(pita, size = 16.dp, modifier = Modifier.padding(end = 8.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     dispatchLineLabel(line.productName, line.isSpecial, line.specialRawWeightGrams),
@@ -1383,6 +1396,8 @@ private fun UnmarkConfirmDialog(
 private fun CloseTurnFooter(
     notes: List<DispatchNote>,
     isClosing: Boolean,
+    onPullToCounter: (() -> Unit)? = null,
+    pullEnabled: Boolean = true,
     onClose: (baskets: Map<String, Int>) -> Unit
 ) {
     val readyNotes = notes.filter { n ->
@@ -1400,42 +1415,63 @@ private fun CloseTurnFooter(
     }
     val basketsOk = travelling.all { (basketInputs[it.id]?.toIntOrNull() ?: 0) > 0 }
 
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+    // Barra compacta: en teléfono una línea de estado y los dos botones lado a lado; en tablet
+    // todo en una fila. Antes el botón largo se partía en dos líneas y la tarjeta, junto con el
+    // botón de sacar a tienda aparte, se comía casi un cuarto de la pantalla.
+    val status = "$ready / $total sucursales listas"
+    val pullButton: @Composable (Modifier) -> Unit = { m ->
+        Button(
+            onClick = { onPullToCounter?.invoke() },
+            enabled = pullEnabled,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Accent, contentColor = BrandColors.OnAccent),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = m.height(44.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "$ready / $total sucursales listas",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DeepSeaBlue
-                )
-                Text(
-                    if (ready < total) "Las que aún no estén completas quedarán aquí."
-                    else "Todas las sucursales listas para enviar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Icon(Icons.Default.Storefront, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Sacar a tienda", fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+    val closeButton: @Composable (Modifier) -> Unit = { m ->
+        Button(
+            onClick = { showConfirm = true },
+            enabled = ready > 0 && !isClosing,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = m.height(44.dp)
+        ) {
+            if (isClosing) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Default.LocalShipping, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Cerrar turno", fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
-            Spacer(Modifier.width(12.dp))
-            Button(
-                onClick = { showConfirm = true },
-                enabled = ready > 0 && !isClosing
-            ) {
-                if (isClosing) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp),
-                        color = Color.White, strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Default.LocalShipping, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Cerrar empaque del turno", fontWeight = FontWeight.SemiBold)
+        }
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        shadowElevation = 2.dp
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            if (maxWidth >= 600.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(status, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, color = DeepSeaBlue)
+                    if (onPullToCounter != null) pullButton(Modifier)
+                    closeButton(Modifier)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(status, style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold, color = DeepSeaBlue)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (onPullToCounter != null) pullButton(Modifier.weight(1f))
+                        closeButton(Modifier.weight(1f))
+                    }
                 }
             }
         }

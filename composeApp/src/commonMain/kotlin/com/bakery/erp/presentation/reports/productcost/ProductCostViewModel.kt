@@ -15,6 +15,7 @@ import com.bakery.erp.domain.productMaterialCost
 import com.bakery.erp.model.Ingredient
 import com.bakery.erp.model.IngredientUsage
 import com.bakery.erp.model.isIngredientBacked
+import com.bakery.erp.model.hasOwnFinishedStock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -76,7 +77,7 @@ class MaterialCostLoader(
         // Solo lo que hace la planta: la reventa ya tiene su costo de compra, y lo que vende
         // un insumo (el huevo por docena) cuesta lo que cuesta el insumo.
         val products = productsD.await()
-            .filter { it.active && it.isInHouseProduced && !it.isIngredientBacked }
+            .filter { it.active && it.isInHouseProduced && it.hasOwnFinishedStock }
         val ingredients = ingredientsD.await().filter { it.usage == IngredientUsage.PRODUCTION }
         val ingredientIds = ingredients.map { it.id }.toSet()
 

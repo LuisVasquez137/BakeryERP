@@ -23,6 +23,12 @@ data class GroupSalesWindow(
     val unitsByGroup: Map<String, Double> = emptyMap(),
     /** groupId → pan de colaborador anotado en caja en la ventana (`CounterRemovalKind.STAFF_BREAD`). */
     val staffUnitsByGroup: Map<String, Double> = emptyMap(),
+    /**
+     * groupId → pan de grupo que llevaron los platillos del restaurante en la ventana (nov 2026):
+     * "Pan pequeño" lleva 1 de Q0.50, cualquiera. La cuenta de ComandaYa no descuenta ningún pan;
+     * lo reparte este conteo, como la venta. Sale de `Sale.restaurantGroupIds`.
+     */
+    val restaurantUnitsByGroup: Map<String, Double> = emptyMap(),
     val groupNames: Map<String, String> = emptyMap(),
     /** groupId → precio unitario del grupo, para valorar el movimiento de VENTA. */
     val groupUnitPrices: Map<String, Double> = emptyMap(),
@@ -30,7 +36,8 @@ data class GroupSalesWindow(
     val groupProductIds: Map<String, Set<String>> = emptyMap()
 ) {
     val hasGroupSales: Boolean
-        get() = unitsByGroup.values.any { it > 0.0 } || staffUnitsByGroup.values.any { it > 0.0 }
+        get() = unitsByGroup.values.any { it > 0.0 } || staffUnitsByGroup.values.any { it > 0.0 } ||
+            restaurantUnitsByGroup.values.any { it > 0.0 }
 
     /** productId → groupId, para las filas del conteo. */
     val groupOfProduct: Map<String, String>
@@ -56,10 +63,15 @@ data class GroupAllocation(
     /** productId → pan de colaborador que se le asigna (después de la venta). */
     val staffByProduct: Map<String, Double> = emptyMap(),
     /** groupId → pan de colaborador anotado en la ventana. */
-    val staffByGroup: Map<String, Double> = emptyMap()
+    val staffByGroup: Map<String, Double> = emptyMap(),
+    /** productId → pan de grupo de los platillos del restaurante que se le asigna. */
+    val restaurantByProduct: Map<String, Double> = emptyMap(),
+    /** groupId → pan de grupo de los platillos del restaurante en la ventana. */
+    val restaurantByGroup: Map<String, Double> = emptyMap()
 ) {
     fun soldOf(productId: String): Double = soldByProduct[productId] ?: 0.0
     fun staffOf(productId: String): Double = staffByProduct[productId] ?: 0.0
+    fun restaurantOf(productId: String): Double = restaurantByProduct[productId] ?: 0.0
     val totalUnexplained: Double get() = unexplainedByGroup.values.sum()
     val totalAllocated: Double get() = soldByProduct.values.sum()
     val totalStaff: Double get() = staffByProduct.values.sum()
@@ -80,25 +92,37 @@ val BreadCountLine.shortage: Double
  * con el mismo criterio, sobre el faltante que la venta no explicó: la venta es dinero que ya
  * está en la gaveta y va primero. Lo que de las dos no cabe en el faltante sale en
  * [GroupAllocation.unexplainedByGroup].
+ *
+ * [restaurantUnitsByGroup] (pan de grupo de los platillos del restaurante) va entre las dos: es
+ * una cuenta cobrada como la venta, pero del restaurante; el pan de colaborador, que no es dinero,
+ * queda al último.
  */
 fun allocateGroupSales(
     unitsSoldByGroup: Map<String, Double>,
     groupProductIds: Map<String, Set<String>>,
     lines: List<BreadCountLine>,
-    staffUnitsByGroup: Map<String, Double> = emptyMap()
+    staffUnitsByGroup: Map<String, Double> = emptyMap(),
+    restaurantUnitsByGroup: Map<String, Double> = emptyMap()
 ): GroupAllocation {
     val sales = allocateDemand(unitsSoldByGroup, groupProductIds, lines)
-    if (staffUnitsByGroup.values.none { it > EPS }) return sales
-    // Lo que la venta ya explicó deja de faltar.
+    val hasRestaurant = restaurantUnitsByGroup.values.any { it > EPS }
+    val hasStaff = staffUnitsByGroup.values.any { it > EPS }
+    if (!hasRestaurant && !hasStaff) return sales
+    // Lo que ya explicó cada paso deja de faltar para el siguiente.
     val afterSales = lines.map { it.copy(countedStock = it.countedStock + sales.soldOf(it.productId)) }
-    val staff = allocateDemand(staffUnitsByGroup, groupProductIds, afterSales)
-    val unexplained = (sales.unexplainedByGroup.keys + staff.unexplainedByGroup.keys).associateWith {
-        (sales.unexplainedByGroup[it] ?: 0.0) + (staff.unexplainedByGroup[it] ?: 0.0)
+    val restaurant = if (hasRestaurant) allocateDemand(restaurantUnitsByGroup, groupProductIds, afterSales) else GroupAllocation()
+    val afterRestaurant = afterSales.map { it.copy(countedStock = it.countedStock + restaurant.soldOf(it.productId)) }
+    val staff = if (hasStaff) allocateDemand(staffUnitsByGroup, groupProductIds, afterRestaurant) else GroupAllocation()
+    val parts = listOf(sales, restaurant, staff)
+    val unexplained = parts.flatMap { it.unexplainedByGroup.keys }.toSet().associateWith { g ->
+        parts.sumOf { it.unexplainedByGroup[g] ?: 0.0 }
     }
     return sales.copy(
         unexplainedByGroup = unexplained,
         staffByProduct = staff.soldByProduct,
-        staffByGroup = staff.soldByGroup
+        staffByGroup = staff.soldByGroup,
+        restaurantByProduct = restaurant.soldByProduct,
+        restaurantByGroup = restaurant.soldByGroup
     )
 }
 

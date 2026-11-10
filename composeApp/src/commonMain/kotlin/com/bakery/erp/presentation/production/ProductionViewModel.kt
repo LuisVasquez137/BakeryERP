@@ -1,5 +1,6 @@
 ﻿package com.bakery.erp.presentation.production
 
+import com.bakery.erp.model.ProductionArea
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.util.fmtTrim
@@ -135,6 +136,9 @@ data class ProductionUiState(
 
     // ── Lista de lotes ────────────────────────────────────────────────────────
     val lots: List<ProductionLot> = emptyList(),
+    /** Lote de un área aparte (pachería) recién armado: la pantalla navega a su detalle. */
+    val createdAreaLotId: String? = null,
+    val isCreatingAreaLot: Boolean = false,
     val lotDateFilter: Long? = null,
     /**
      * Sucursales con CAN_PRODUCE accesibles para el usuario actual. Alimenta el
@@ -466,6 +470,8 @@ class ProductionViewModel(
                     .catch { _uiState.update { s -> s.copy(error = it.message) } }
             ) { orders, lots ->
                 val filtered = orders
+                    // Los pedidos de paches viven en su propia pantalla (pedido semanal).
+                    .filter { it.productionArea == ProductionArea.BAKERY }
                     .filter { it.requestedDate in fromMillis until untilMillis }
                     .filter {
                         it.sellingBranchId in userBranchIds ||
@@ -556,6 +562,7 @@ class ProductionViewModel(
                     orders.filter {
                         it.status == ProductionOrderStatus.PENDING &&
                             it.producingBranchId == lot.producingBranchId &&
+                            it.productionArea == lot.productionArea &&
                             // Un pedido sin turno ("") es de una planta de 2 turnos que
                             // reparte automático — coincide con CUALQUIER lote de esa
                             // planta/día, para que el pedido tardío aparezca en ambos
@@ -686,7 +693,7 @@ class ProductionViewModel(
             _uiState.update { it.copy(isLoading = true, error = null) }
             val orders = runCatching {
                 productionRepository.getOrdersForProducingBranch(companyId, producingBranchId, date)
-            }.getOrElse { emptyList() }
+            }.getOrElse { emptyList() }.filter { it.productionArea == ProductionArea.BAKERY }
             _uiState.update { it.copy(orders = orders, isLoading = false) }
         }
     }
@@ -704,6 +711,8 @@ class ProductionViewModel(
                 lots += runCatching {
                     productionRepository.getLotsForBranch(companyId, branch.id)
                 }.getOrElse { emptyList() }
+                    // Los panaderos no ven los lotes de pachería (tienen su pantalla).
+                    .filter { l -> l.productionArea == ProductionArea.BAKERY }
             }
             _uiState.update {
                 it.copy(
@@ -2514,7 +2523,7 @@ class ProductionViewModel(
      */
     fun batchLabelForGroup(lines: List<ProductionLotLine>): String? {
         val spec = lines.firstOrNull()?.let { _uiState.value.recipesById[it.recipeId]?.batchSpec } ?: return null
-        return spec.label(spec.batchesFor(lines.sumOf { effectiveQuantity(it) }))
+        return spec.label(spec.factorFor(lines.sumOf { effectiveQuantity(it) }))
     }
 
     /**
@@ -2526,8 +2535,8 @@ class ProductionViewModel(
     private fun buildBatchRecipeView(recipe: Recipe, lines: List<ProductionLotLine>): ScaledRecipeView? {
         val spec = recipe.batchSpec ?: return null
         val pieces = lines.sumOf { effectiveQuantity(it) }
-        val batches = spec.batchesFor(pieces)
-        if (batches <= 0) return null
+        val batches = spec.factorFor(pieces)
+        if (batches <= 0.0) return null
         val rows = recipe.allComponents.sortedBy { it.order }.map { c ->
             ScaledRecipeRow(
                 ingredientId = c.ingredientId.ifEmpty { c.productId },
@@ -3380,6 +3389,85 @@ class ProductionViewModel(
         }
     }
 
+    /**
+     * Arma el lote de un área aparte (pachería) para [delivery]: junta TODOS los pedidos
+     * pendientes de esa área y ese día —sin turno: la pachería no tiene turnos— igual que el
+     * form de lote del pan ([loadLotFormData] + [saveLot]), en un solo paso porque las pacheras
+     * no eligen nada: es lo que pidieron las sucursales.
+     *
+     * Id fijo [lotId]: dos tablets que toquen "Armar" a la vez escriben el mismo lote. Si ya
+     * existe no se rearma (se abre el que hay): sus líneas pueden tener conteo o esponja.
+     */
+    fun createAreaLot(
+        companyId: String,
+        currentUser: User,
+        plant: Branch,
+        delivery: Long,
+        area: String,
+        lotId: String,
+        products: List<Product>
+    ) {
+        if (_uiState.value.isCreatingAreaLot) return
+        _uiState.update { it.copy(isCreatingAreaLot = true, error = null, createdAreaLotId = null) }
+        viewModelScope.launch {
+            runCatching {
+                // Solo quien trabaja en la planta arma su lote (no una sucursal que solo pide).
+                require(currentUser.canAccessBranch(plant.id)) { "Solo la planta ${plant.name} puede armar este lote." }
+                val existing = productionRepository.getLot(companyId, lotId)
+                if (existing != null && existing.status != ProductionLotStatus.CANCELLED) return@runCatching existing.id
+
+                val tz = TimeZone.currentSystemDefault()
+                val day = Instant.fromEpochMilliseconds(delivery).toLocalDateTime(tz).date
+                val orders = productionRepository.getPendingOrdersForProducingBranch(companyId, plant.id, area)
+                    .filter { Instant.fromEpochMilliseconds(it.requestedDate).toLocalDateTime(tz).date == day }
+                require(orders.isNotEmpty()) { "Ninguna sucursal ha pedido para ese día." }
+                val linesMap = coroutineScope {
+                    orders.map { o -> async { o.id to productionRepository.getOrderLines(companyId, o.id) } }
+                        .awaitAll().toMap()
+                }
+                val (recipesWithYields, activeBatches, preparations) = coroutineScope {
+                    val r = async { runCatching { recipeRepository.getRecipesWithYields(companyId) }.getOrElse { emptyList() } }
+                    val b = async {
+                        runCatching { preparationBatchRepository.listActiveBatches(companyId, plant.id) }.getOrElse { emptyList() }
+                    }
+                    val p = async { runCatching { preparationRepository.getPreparations(companyId) }.getOrElse { emptyList() } }
+                    Triple(r.await(), b.await(), p.await())
+                }
+                val usageById = preparations.associate { it.id to it.usage }
+                val decorationBatches = activeBatches
+                    .filter { usageById[it.preparationId] == PreparationUsage.DECORATION }
+                    .groupBy { it.preparationId }
+                val lines = consolidateOrderLines(linesMap.values.flatten(), recipesWithYields, products, decorationBatches)
+                require(lines.isNotEmpty()) { "Los pedidos de ese día no tienen paches." }
+                productionRepository.saveLot(
+                    companyId,
+                    ProductionLot(
+                        id = lotId,
+                        producingBranchId = plant.id,
+                        producingBranchName = plant.name,
+                        productionDate = delivery,
+                        productionArea = area,
+                        // Despacho empaca por turno: los paches van en su propio "turno".
+                        shiftId = if (area == ProductionArea.PACHERIA) com.bakery.erp.model.PACHERIA_SHIFT_ID else "",
+                        shiftName = if (area == ProductionArea.PACHERIA) com.bakery.erp.model.PACHERIA_SHIFT_NAME else "",
+                        status = ProductionLotStatus.OPEN,
+                        createdByUserId = currentUser.id,
+                        createdByUserName = currentUser.displayName.ifEmpty { currentUser.email },
+                        sourceOrderIds = orders.map { it.id }
+                    ),
+                    lines
+                )
+                lotId
+            }.onSuccess { id ->
+                _uiState.update { it.copy(isCreatingAreaLot = false, createdAreaLotId = id) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isCreatingAreaLot = false, error = err.message ?: "No se pudo armar el lote") }
+            }
+        }
+    }
+
+    fun clearCreatedAreaLot() = _uiState.update { it.copy(createdAreaLotId = null) }
+
     // ── Reparto de turnos (plantas con exactamente 2 turnos activos) ───────────
 
     /**
@@ -4005,7 +4093,7 @@ class ProductionViewModel(
                 val lotDay = Instant.fromEpochMilliseconds(lot.productionDate)
                     .toLocalDateTime(tz).date
                 runCatching {
-                    productionRepository.getPendingOrdersForProducingBranch(companyId, lot.producingBranchId)
+                    productionRepository.getPendingOrdersForProducingBranch(companyId, lot.producingBranchId, lot.productionArea)
                 }.getOrElse { emptyList() }
                     .filter {
                         Instant.fromEpochMilliseconds(it.requestedDate).toLocalDateTime(tz).date == lotDay &&
@@ -4748,7 +4836,7 @@ class ProductionViewModel(
                 //    no está realmente terminado hasta que ambos turnos completaron.
                 val siblingLots = runCatching {
                     productionRepository.getActiveLotsForBranchDate(
-                        companyId, lot.producingBranchId, lot.productionDate
+                        companyId, lot.producingBranchId, lot.productionDate, lot.productionArea
                     )
                 }.getOrElse { emptyList() }.filter { it.id != lot.id }
                 lot.sourceOrderIds.forEach { orderId ->
@@ -4905,7 +4993,7 @@ class ProductionViewModel(
                             warnings.add("${recipe.name}: la receta no dice cuántos salen de una tanda — stock no descontado")
                             return@forEach
                         }
-                        val batches = spec.batchesFor(groupLines.sumOf { it.kneadedQuantity(fallbackToPlanned = false) })
+                        val batches = spec.factorFor(groupLines.sumOf { it.kneadedQuantity(fallbackToPlanned = false) })
                         val usage = recipe.batchUsage(batches, ingredientMap.mapValues { it.value.unitWeightGrams })
                         usage.unconvertible.forEach {
                             warnings.add("${recipe.name} · $it: falta el peso de una unidad en Insumos — no se descontó")

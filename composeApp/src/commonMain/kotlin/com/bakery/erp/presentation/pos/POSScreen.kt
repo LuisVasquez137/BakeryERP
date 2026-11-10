@@ -80,6 +80,7 @@ import com.bakery.erp.model.isPortion
 import com.bakery.erp.presentation.finishedStock.PortioningDialog
 import androidx.compose.material.icons.filled.DeleteSweep
 import com.bakery.erp.model.isIngredientBacked
+import com.bakery.erp.model.isPresentation
 
 private const val FILTER_ALL = "__all__"
 
@@ -138,13 +139,19 @@ fun POSScreen(
     // Fiar, adelanto, descuento y cobro: de colaboradores solo los de esta sucursal (el dueño y
     // quien ve todas las sucursales, a todos). Lo que debe cada colaborador lo ve él y quien
     // administra créditos.
-    val branchCreditAccounts = com.bakery.erp.model.creditAccountsForBranch(
-        creditState?.accounts.orEmpty(),
-        creditState?.employeeBranchByAccountId.orEmpty(),
-        state.session?.branchId.orEmpty(),
-        seesAll = user?.role == com.bakery.erp.model.UserRole.OWNER ||
-            user?.hasPermission(com.bakery.erp.model.Permission.VIEW_ALL_BRANCHES) == true
-    )
+    // Se recuerda: la pantalla se redibuja con cada venta de la sucursal (existencias, sesión) y
+    // filtrar todas las cuentas en cada redibujo era trabajo tirado.
+    val seesAllCredit = user?.role == com.bakery.erp.model.UserRole.OWNER ||
+        user?.hasPermission(com.bakery.erp.model.Permission.VIEW_ALL_BRANCHES) == true
+    val creditBranchId = state.session?.branchId.orEmpty()
+    val branchCreditAccounts = remember(creditState?.accounts, creditState?.employeeBranchByAccountId, creditBranchId, seesAllCredit) {
+        com.bakery.erp.model.creditAccountsForBranch(
+            creditState?.accounts.orEmpty(),
+            creditState?.employeeBranchByAccountId.orEmpty(),
+            creditBranchId,
+            seesAll = seesAllCredit
+        )
+    }
     val showCreditBalance: (com.bakery.erp.model.CreditAccount) -> Boolean = { acc ->
         com.bakery.erp.model.showsCreditBalance(
             acc, user?.operatorEmployeeId.orEmpty(),
@@ -183,7 +190,10 @@ fun POSScreen(
     // es lo que la cajera le dice al cliente.
     // Se cargan aunque la cajera no maneje créditos: el descuento de colaborador por pagar en
     // efectivo sale de esas mismas cuentas.
-    LaunchedEffect(companyId, state.notice, state.lastReceiptData) {
+    // Solo al entrar y cuando ESTA caja movió una cuenta (venta fiada, abono, adelanto): antes se
+    // recargaban con cada venta y cada aviso, leyendo todos los colaboradores de la empresa justo
+    // cuando la cajera empezaba a marcar la venta siguiente.
+    LaunchedEffect(companyId, state.creditVersion) {
         if (creditViewModel != null && companyId.isNotEmpty()) creditViewModel.load(companyId)
     }
     var paymentDiscountAccount by remember { mutableStateOf<com.bakery.erp.model.CreditAccount?>(null) }
@@ -229,8 +239,16 @@ fun POSScreen(
     var paymentDeposit by remember { mutableStateOf<com.bakery.erp.model.CustomerDeposit?>(null) }
     var paymentTransferAccountId by remember { mutableStateOf("") }
     // Al abrir el cobro o la lista se traen los anticipos al día: otra caja pudo aplicar uno.
-    LaunchedEffect(paymentOpen, depositsListOpen) {
-        if (paymentOpen || depositsListOpen) viewModel.loadOpenDeposits(companyId)
+    // La lista de anticipos sí se pide fresca (ahí se devuelven); el cobro reusa la de hace
+    // menos de 2 minutos y la lee en segundo plano apenas abre la caja, así "Cobrar" abre sin
+    // esperar ninguna consulta.
+    LaunchedEffect(depositsListOpen) {
+        if (depositsListOpen) viewModel.loadOpenDeposits(companyId)
+    }
+    LaunchedEffect(paymentOpen, companyId, state.session?.id) {
+        if (companyId.isNotEmpty() && state.session != null) {
+            viewModel.loadOpenDeposits(companyId, maxAgeMs = if (paymentOpen) 2 * 60_000L else 10 * 60_000L)
+        }
     }
     // "Entregar": el cobro abre con el anticipo del encargo ya aplicado (el diálogo lo marca igual).
     LaunchedEffect(paymentOpen) {
@@ -350,7 +368,9 @@ fun POSScreen(
         state.cart.filter { it.hasProductStock }.groupBy { it.productId }
             .mapValues { (_, lines) -> lines.first().copy(quantity = lines.sumOf { it.quantity }) }
     }
-    val cartItemCount = state.cart.sumOf { it.quantity }.toInt()
+    val cartItemCount = remember(state.cart) { state.cart.sumOf { it.quantity }.toInt() }
+    // El total se pedía al ViewModel en cada redibujo (barra, panel, botón y cobro): una vez por carrito.
+    val cartTotal = remember(state.cart) { state.cart.sumOf { it.subtotal } }
 
     // Animación de "pulso" en el ícono del carrito cuando aumenta el contador
     val cartIconScale = remember { Animatable(1f) }
@@ -374,14 +394,17 @@ fun POSScreen(
     val selectedGroup = state.posCategories.firstOrNull { it.id == selectedFilter && it.sellAsGroup }
 
     // Productos filtrados por categoría seleccionada
-    val productsToShow = remember(state.products, state.posCategories, selectedFilter) {
+    // El orden de ventas es clave: sin él, si llegaba después de los productos la lista se
+    // quedaba alfabética hasta que otra cosa la obligara a recalcular.
+    val productsToShow = remember(state.products, state.posCategories, selectedFilter, state.popularityByKey) {
         if (selectedFilter == FILTER_ALL) {
             // Los panes de un grupo de precio no salen sueltos en "Todos": se cobran por su
             // botón de grupo. Vendidos uno por uno funcionarían, pero invitan a la cajera a
             // buscar el tipo de pan, que es justo lo que el grupo viene a evitar.
             val grouped = state.posCategories.filter { it.sellAsGroup }
                 .flatMap { it.productIds }.toSet()
-            state.products.filterNot { it.id in grouped }
+            // El pan que solo se vende en bolsa/cajita no tiene botón suelto.
+            state.products.filterNot { it.id in grouped || it.soldOnlyInPacks }
                 .sortedWith(
                     compareByDescending<Product> { state.popularityByKey[it.id] ?: 0.0 }
                         .thenBy { it.name }
@@ -389,16 +412,20 @@ fun POSScreen(
         } else {
             val cat = state.posCategories.find { it.id == selectedFilter }
             if (cat == null) state.products
-            else state.products.filter { it.id in cat.productIds }
+            else state.products.filter { it.id in cat.productIds && !it.soldOnlyInPacks }
         }
     }
 
     // En "Todos" cada grupo de precio es una ficha más, ordenada junto a los productos por lo
     // que más se pide. Tocarla pregunta cuántos panes.
-    val groupTilesInAll = if (selectedFilter == FILTER_ALL)
-        state.posCategories.filter { it.sellAsGroup } else emptyList()
-    val groupQtyInCart = state.cart.filter { it.isGroup }
-        .associate { it.quickGroupId to it.quantity }
+    // Recordados: con una lista nueva en cada redibujo, la cuadrícula rearmaba sus fichas cada
+    // vez que llegaba una venta de otra caja (existencias) o un tic de los recordatorios.
+    val groupTilesInAll = remember(state.posCategories, selectedFilter) {
+        if (selectedFilter == FILTER_ALL) state.posCategories.filter { it.sellAsGroup } else emptyList()
+    }
+    val groupQtyInCart = remember(state.cart) {
+        state.cart.filter { it.isGroup }.associate { it.quickGroupId to it.quantity }
+    }
 
     fun handleProductTap(product: Product) {
         val existing = cartByProductId[product.id]
@@ -694,7 +721,7 @@ fun POSScreen(
                     HorizontalDivider(modifier = Modifier.fillMaxHeight().width(1.dp))
                     CartPanel(
                         cart = state.cart,
-                        total = viewModel.cartTotal(),
+                        total = cartTotal,
                         stockOf = { viewModel.stockOf(it) },
                         onIncrement = { line -> viewModel.updateLineQuantity(line.key, line.quantity + 1) },
                         onDecrement = { line -> viewModel.updateLineQuantity(line.key, line.quantity - 1) },
@@ -788,7 +815,7 @@ fun POSScreen(
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                     Text(
-                                        "Q ${viewModel.cartTotal().fmtMoney(2)}",
+                                        "Q ${cartTotal.fmtMoney(2)}",
                                         color = Color.White,
                                         fontWeight = FontWeight.ExtraBold,
                                         style = MaterialTheme.typography.titleLarge
@@ -864,13 +891,15 @@ fun POSScreen(
     if (removalOpen && user != null && counterRemovalViewModel != null && removalState != null) {
         state.session?.let { sess ->
             CounterRemovalDialog(
-                // Lo que se vende del mostrador con inventario propio (el huevo vive en el insumo).
-                products = state.products.filter { !it.isIngredientBacked },
+                // Todo lo vendible, también el huevo: su salida baja el insumo de la sucursal. La
+                // presentación (bolsa x5) no: se saca el pan base, en unidades.
+                products = state.products.filter { !it.isPresentation },
                 groups = state.posCategories.filter { it.sellAsGroup },
                 stockOf = viewModel::stockOf,
                 unitCostOf = { id ->
-                    state.stocksByProductId[id]?.avgUnitCost?.takeIf { it > 0.0 }
-                        ?: state.productsById[id]?.purchaseCost ?: 0.0
+                    val p = state.productsById[id]
+                    if (p != null && p.isIngredientBacked) viewModel.ingredientBackedCost(p)
+                    else state.stocksByProductId[id]?.avgUnitCost?.takeIf { it > 0.0 } ?: p?.purchaseCost ?: 0.0
                 },
                 state = removalState,
                 selfEmployeeId = counterRemovalViewModel.selfEmployeeId(user),
@@ -985,17 +1014,42 @@ fun POSScreen(
     }
 
     if (paymentOpen) {
-        PaymentDialog(
-            onDismiss = { paymentOpen = false; paymentDiscountAccount = null },
-            total = viewModel.cartTotal(),
+        // Todo lo que el cobro recibe se arma una vez por carrito: armado en línea, cada venta de
+        // otra caja (existencias, sesión) entregaba objetos nuevos y el diálogo entero se redibujaba
+        // mientras la cajera contaba billetes.
+        val invoiceOptions = remember(state.cart, state.pendingCollections, state.branch) {
+            if (viewModel.canInvoice()) {
+                val billable = viewModel.invoiceableRestaurantIds()
+                val restaurant = state.cart.filter { l -> l.isRestaurant }
+                InvoiceOptions(
+                    defaultOn = viewModel.invoiceByDefault(),
+                    invoiceableTotal = state.cart.filter { l -> l.isBakery }.sumOf { l -> l.subtotal } +
+                        restaurant.filter { l -> l.pendingSaleId in billable }.sumOf { l -> l.subtotal },
+                    excludesBilledRestaurant = restaurant.any { l -> l.pendingSaleId !in billable },
+                    lookupNit = { nit -> viewModel.lookupNit(companyId, nit) }
+                )
+            } else null
+        }
+        val paymentDiscountAccounts = remember(branchCreditAccounts, resale) {
+            // Al revendedor: su precio ya es el rebajado y se le vende de contado.
+            if (resale != null) emptyList()
+            else branchCreditAccounts.filter { it.isEmployee && it.active && it.cashDiscountEligible }
+        }
+        val employeeDiscount = remember(state.cart, state.productsById) { viewModel.employeeDiscountAmount() }
+        val initialPaymentMethod = remember(state.cart, state.pendingCollections) {
             // Solo cuentas del restaurante en el carrito: abre con el método que marcó ComandaYa
             // (si es uno solo y todas coinciden) y la cajera confirma o corrige. Con pan, efectivo.
-            initialMethod = state.cart.takeIf { c -> c.all { it.isRestaurant } }.orEmpty()
+            state.cart.takeIf { c -> c.all { it.isRestaurant } }.orEmpty()
                 .mapNotNull { line -> state.pendingCollections.firstOrNull { it.id == line.pendingSaleId } }
                 .map { s -> s.effectivePaymentBreakdown.keys.singleOrNull() }
                 .distinct().singleOrNull()
                 ?.takeIf { it in com.bakery.erp.model.SalePaymentMethod.checkout }
-                ?: com.bakery.erp.model.SalePaymentMethod.CASH,
+                ?: com.bakery.erp.model.SalePaymentMethod.CASH
+        }
+        PaymentDialog(
+            onDismiss = { paymentOpen = false; paymentDiscountAccount = null },
+            total = cartTotal,
+            initialMethod = initialPaymentMethod,
             onConfirm = { method, tendered, bills, invoice, split ->
                 paymentOpen = false
                 cartSheetOpen = false
@@ -1018,22 +1072,10 @@ fun POSScreen(
             onDepositChange = { paymentDeposit = it },
             initialDeposit = state.deliveringDeposit,
             cardRules = state.cardRules,
-            invoiceOptions = if (viewModel.canInvoice()) {
-                val billable = viewModel.invoiceableRestaurantIds()
-                val restaurant = state.cart.filter { l -> l.isRestaurant }
-                InvoiceOptions(
-                    defaultOn = viewModel.invoiceByDefault(),
-                    invoiceableTotal = state.cart.filter { l -> l.isBakery }.sumOf { l -> l.subtotal } +
-                        restaurant.filter { l -> l.pendingSaleId in billable }.sumOf { l -> l.subtotal },
-                    excludesBilledRestaurant = restaurant.any { l -> l.pendingSaleId !in billable },
-                    lookupNit = { nit -> viewModel.lookupNit(companyId, nit) }
-                )
-            } else null,
-            // Al revendedor: su precio ya es el rebajado y se le vende de contado.
-            discountAccounts = if (resale != null) emptyList() else branchCreditAccounts
-                .filter { it.isEmployee && it.active && it.cashDiscountEligible },
+            invoiceOptions = invoiceOptions,
+            discountAccounts = paymentDiscountAccounts,
             showCreditBalance = showCreditBalance,
-            employeeDiscount = viewModel.employeeDiscountAmount(),
+            employeeDiscount = employeeDiscount,
             onDiscountChange = { paymentDiscountAccount = it },
             // Una cuenta del restaurante en el carrito ya es venta cobrada: no se fía.
             creditAccounts = branchCreditAccounts.takeIf { creditState != null }
@@ -1159,7 +1201,7 @@ fun POSScreen(
         ) {
             CartPanel(
                 cart = state.cart,
-                total = viewModel.cartTotal(),
+                total = cartTotal,
                 stockOf = { viewModel.stockOf(it) },
                 onIncrement = { line -> viewModel.updateLineQuantity(line.key, line.quantity + 1) },
                 onDecrement = { line -> viewModel.updateLineQuantity(line.key, line.quantity - 1) },

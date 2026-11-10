@@ -7,6 +7,11 @@ data class ProductionLot(
     val shiftId: String = "",
     val shiftName: String = "",
     val productionDate: Long = 0L,
+    /**
+     * Panadería (vacío) o Pachería. Un lote junta pedidos de UNA sola área: los panaderos no
+     * ven los de pachería ni al revés. Ver [ProductionArea].
+     */
+    val productionArea: String = ProductionArea.BAKERY,
     val status: String = ProductionLotStatus.OPEN,
     val notes: String? = null,
     val createdByUserId: String = "",

@@ -54,6 +54,7 @@ import com.bakery.erp.model.Supplier
 import com.bakery.erp.model.SupplierItemHistory
 import com.bakery.erp.model.SupplierPurchaseTotals
 import com.bakery.erp.model.balanceDue
+import com.bakery.erp.model.hasPermission
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmt
@@ -162,6 +163,9 @@ fun SupplierDetailScreen(
                     supplier = supplier,
                     purchases = state.supplierPurchases,
                     totals = state.supplierTotals,
+                    canSeeTotals = authState.user?.hasPermission(
+                        com.bakery.erp.model.Permission.VIEW_PURCHASE_TOTALS
+                    ) == true,
                     isLoadingHistory = state.isLoadingHistory,
                     items = state.itemHistory,
                     isLoadingItems = state.isLoadingItems,
@@ -179,6 +183,8 @@ private fun SupplierDetailContent(
     supplier: Supplier,
     purchases: List<Purchase>,
     totals: SupplierPurchaseTotals,
+    /** Ver `Permission.VIEW_PURCHASE_TOTALS`: la suma de lo comprado y lo que se debe es del dueño. */
+    canSeeTotals: Boolean,
     isLoadingHistory: Boolean,
     items: List<SupplierItemHistory>,
     isLoadingItems: Boolean,
@@ -237,8 +243,10 @@ private fun SupplierDetailContent(
             )
             else -> {
                 DetailRow("Facturas", "${totals.purchaseCount}")
-                DetailRow("Total comprado", "Q ${totals.totalAmount.fmtMoney()}")
-                if (totals.balanceDue > 0.01) {
+                if (canSeeTotals) {
+                    DetailRow("Total comprado", "Q ${totals.totalAmount.fmtMoney()}")
+                }
+                if (canSeeTotals && totals.balanceDue > 0.01) {
                     DetailRow("Le debo", "Q ${totals.balanceDue.fmtMoney()}")
                 }
                 if (totals.lastPurchaseDate > 0L) {

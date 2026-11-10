@@ -21,7 +21,7 @@ val Recipe.isBatch: Boolean get() = inputMode == RECIPE_MODE_BATCH
 
 /** Lo que define una tanda; null si la receta no es por tanda o no dice cuánto rinde. */
 val Recipe.batchSpec: BatchSpec?
-    get() = if (isBatch && batchYield > 0.0) BatchSpec(batchYield, batchUnitName) else null
+    get() = if (isBatch && batchYield > 0.0) BatchSpec(batchYield, batchUnitName, batchProportional) else null
 
 /** Componente que es un producto del inventario (pan molde), no un insumo. */
 val RecipeComponent.isProduct: Boolean get() = productId.isNotEmpty()
@@ -30,11 +30,27 @@ data class BatchSpec(
     /** Piezas de una tanda (35 pedazos). */
     val fullYield: Double,
     /** "bandeja". Vacío = "tanda". */
-    val unitName: String = ""
+    val unitName: String = "",
+    /**
+     * Se escala a lo pedido (paches: 160 de una receta de 100 = 1.6 veces) en vez de hacerse
+     * siempre entera. Nunca hay sobrante que repartir.
+     */
+    val proportional: Boolean = false
 ) {
     private val unit: String get() = unitName.trim().ifEmpty { "tanda" }
 
     fun piecesFor(batches: Int): Double = batches.coerceAtLeast(0) * fullYield
+    fun piecesFor(factor: Double): Double = factor.coerceAtLeast(0.0) * fullYield
+
+    /**
+     * Veces la receta que corresponden a [quantity] piezas: exacto si es proporcional, si no la
+     * tanda entera más cercana ([batchesFor]). Es el único número que escala la receta y
+     * descuenta insumos, así el panel y el descuento nunca dicen distinto.
+     */
+    fun factorFor(quantity: Double): Double =
+        if (!proportional) batchesFor(quantity).toDouble()
+        else if (quantity <= 0.0 || fullYield <= 0.0) 0.0
+        else quantity / fullYield
 
     /**
      * Tandas que corresponden a [quantity] piezas: la más cercana (empate hacia arriba), y al
@@ -51,10 +67,19 @@ data class BatchSpec(
 
     /** Piezas de las tandas enteras que hacen falta para cubrir [quantity] (50 → 70). */
     fun roundUp(quantity: Double): Double =
-        if (quantity <= 0.0 || fullYield <= 0.0) 0.0 else ceil(quantity / fullYield - 1e-9) * fullYield
+        if (quantity <= 0.0 || fullYield <= 0.0) 0.0
+        else if (proportional) quantity
+        else ceil(quantity / fullYield - 1e-9) * fullYield
 
     /** "1 bandeja", "2 bandejas". */
     fun label(batches: Int): String = "$batches ${if (batches == 1) unit else plural(unit)}"
+
+    /** "1.6 recetas", "2 bandejas": [factor] de [factorFor]. */
+    fun label(factor: Double): String {
+        val whole = kotlin.math.abs(factor - kotlin.math.round(factor)) < 1e-9
+        return if (whole) label(kotlin.math.round(factor).toInt())
+        else "${factor.fmtTrim(2)} ${plural(unit)}"
+    }
 
     private fun plural(word: String): String =
         if (word.last().lowercaseChar() in "aeiou") "${word}s" else "${word}es"
@@ -73,11 +98,11 @@ data class BatchUsage(
  * Consumo de [batches] tandas: cada componente × tandas. [unitWeightById] es el peso de una
  * unidad de cada insumo (el huevo).
  */
-fun Recipe.batchUsage(batches: Int, unitWeightById: Map<String, Double>): BatchUsage {
+fun Recipe.batchUsage(batches: Double, unitWeightById: Map<String, Double>): BatchUsage {
     val grams = HashMap<String, Double>()
     val units = HashMap<String, Double>()
     val unconvertible = mutableListOf<String>()
-    if (batches <= 0) return BatchUsage(grams, units, unconvertible)
+    if (batches <= 0.0) return BatchUsage(grams, units, unconvertible)
     for (c in allComponents) {
         val qty = c.inputQuantity * batches
         if (qty <= 0.0) continue
@@ -94,5 +119,5 @@ fun Recipe.batchUsage(batches: Int, unitWeightById: Map<String, Double>): BatchU
 }
 
 /** "12 unidad", "2 lt" — la cantidad escalada de un componente, en la unidad en que se escribió. */
-fun RecipeComponent.scaledBatchText(batches: Int): String =
+fun RecipeComponent.scaledBatchText(batches: Double): String =
     "${(inputQuantity * batches).fmtTrim(2)} ${ingredientUnit.ifEmpty { "u." }}"

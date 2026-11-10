@@ -9,6 +9,7 @@ import com.bakery.erp.domain.DispatchRepository
 import com.bakery.erp.domain.FixedAssetRepository
 import com.bakery.erp.domain.ProductionRepository
 import com.bakery.erp.domain.StockTransferRepository
+import com.bakery.erp.model.DISPATCH_TRIP_FIRST
 import com.bakery.erp.model.StockTransfer
 import com.bakery.erp.model.transfersForTrip
 import com.bakery.erp.model.AssetStatus
@@ -232,6 +233,11 @@ class DeliveryViewModel(
             }.awaitAll()
         }.forEach { (plantId, shifts, stats) ->
             shifts.forEach { trips[it.id] = it.dispatchOrder }
+            // Los paches salen siempre en el primer viaje de su planta (están listos de madrugada).
+            // Si la planta no separa viajes, van en el viaje del día como todo lo demás.
+            if (shifts.any { it.dispatchOrder == DISPATCH_TRIP_FIRST }) {
+                trips[com.bakery.erp.model.PACHERIA_SHIFT_ID] = DISPATCH_TRIP_FIRST
+            }
             legs[plantId] = stats
         }
         _uiState.update {

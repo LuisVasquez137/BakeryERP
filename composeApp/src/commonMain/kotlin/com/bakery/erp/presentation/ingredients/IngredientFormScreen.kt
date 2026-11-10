@@ -6,7 +6,10 @@ import com.bakery.erp.util.fmt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -73,6 +77,7 @@ import com.bakery.erp.model.SUPPLY_CATEGORIES
 import com.bakery.erp.ui.BarcodeField
 import com.bakery.erp.model.Ingredient
 import com.bakery.erp.model.PurchaseFormat
+import com.bakery.erp.model.knownBrands
 import com.bakery.erp.model.Supplier
 import com.bakery.erp.model.countUnitsPer
 import com.bakery.erp.model.largestUnit
@@ -192,6 +197,8 @@ fun IngredientFormScreen(
                 format = editingFormat,
                 allowedUnits = allowedUnits,
                 suppliers = supplierState.supplierList,
+                // Todas menos la que se edita: contra ésas se ofrecen marcas y se evita duplicar.
+                otherFormats = purchaseFormats.filter { it.id != editingFormat?.id },
                 onNavigateToSuppliers = {
                     showFormatDialog = false
                     editingFormat = null
@@ -543,6 +550,14 @@ fun IngredientFormScreen(
                             format = format,
                             isOnlyOne = purchaseFormats.size == 1,
                             onEdit = { editingFormat = format; showFormatDialog = true },
+                            // Otra marca del mismo empaque y proveedor: se copia todo menos la
+                            // marca, y solo se teclean la marca y el precio. El id vacío le dice
+                            // al diálogo que es alta. Solo materia prima: el diálogo del
+                            // suministro es el de reventa y no pide marca.
+                            onAddBrand = if (usage == IngredientUsage.SUPPLY) null else ({
+                                editingFormat = format.copy(id = "", brand = "", isDefault = false)
+                                showFormatDialog = true
+                            }),
                             onDelete = {
                                 val remaining = purchaseFormats.filter { it.id != format.id }
                                 // Si se eliminó el default y quedan otros, el primero pasa a ser default
@@ -700,6 +715,7 @@ private fun PurchaseFormatItem(
     format: PurchaseFormat,
     isOnlyOne: Boolean,
     onEdit: () -> Unit,
+    onAddBrand: (() -> Unit)?,
     onDelete: () -> Unit,
     onSetDefault: () -> Unit
 ) {
@@ -718,9 +734,10 @@ private fun PurchaseFormatItem(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = format.description.ifEmpty { "Sin descripción" },
+                            text = format.label,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (format.isDefault) {
                             Spacer(Modifier.width(4.dp))
@@ -809,24 +826,46 @@ private fun PurchaseFormatItem(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+
+            // Con texto y no como un ícono más: es la forma de cargar marcas sin formulario
+            // aparte, y si no se lee, nadie la encuentra.
+            if (onAddBrand != null) {
+                TextButton(
+                    onClick = onAddBrand,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Otra marca con este empaque", style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }
 
 // ── Diálogo para agregar/editar una presentación de compra ────────────────────
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PurchaseFormatDialog(
+    /** null = alta en blanco; con id vacío = alta copiada de otra presentación ("Otra marca"). */
     format: PurchaseFormat?,
     allowedUnits: List<String>,
     suppliers: List<Supplier>,
+    /**
+     * Las demás presentaciones del insumo. De ahí salen las marcas para escoger de un toque y
+     * el aviso de duplicado: misma marca + mismo proveedor + mismo empaque sería la misma
+     * presentación dos veces, y en la factura saldrían dos chips iguales con precios distintos.
+     */
+    otherFormats: List<PurchaseFormat>,
     onNavigateToSuppliers: () -> Unit,
     onConfirm: (PurchaseFormat) -> Unit,
     onDismiss: () -> Unit
 ) {
     var description by remember { mutableStateOf(format?.description ?: "") }
+    var brand by remember { mutableStateOf(format?.brand.orEmpty()) }
     var supplierItemName by remember { mutableStateOf(format?.supplierItemName.orEmpty()) }
+    var formatBarcode by remember { mutableStateOf(format?.barcode.orEmpty()) }
     var selectedSupplierId by remember { mutableStateOf(format?.supplierId ?: "") }
     var selectedSupplierName by remember { mutableStateOf(format?.supplierName ?: "") }
     var supplierExpanded by remember { mutableStateOf(false) }
@@ -841,12 +880,28 @@ private fun PurchaseFormatDialog(
 
     // Si es el primer formato (nuevo sin ID), marcar como default automáticamente
     val isFirstFormat = format == null
+    val isNew = format == null || format.id.isEmpty()
+
+    // Marcas que ya ocupan este mismo proveedor + empaque. Vacío cuenta como "sin marca": dos
+    // presentaciones iguales sin marca también son un duplicado.
+    val takenBrands = otherFormats
+        .filter {
+            it.supplierId == selectedSupplierId &&
+                it.description.trim().equals(description.trim(), ignoreCase = true)
+        }
+        .map { it.brand.trim().lowercase() }
+        .toSet()
+    val isDuplicate = description.isNotBlank() && brand.trim().lowercase() in takenBrands
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (format == null) "Agregar presentación de compra" else "Editar presentación") },
+        title = { Text(if (isNew) "Agregar presentación de compra" else "Editar presentación") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Con la marca ya no cabe en un teléfono chico sin desplazar.
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
 
                 // Explicación
                 Text(
@@ -854,6 +909,43 @@ private fun PurchaseFormatDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                // La marca va primero: con "Otra marca" es lo único que hay que teclear (el
+                // resto viene copiado), y en la factura es lo que distingue una presentación
+                // de otra del mismo proveedor.
+                OutlinedTextField(
+                    value = brand,
+                    onValueChange = { brand = it },
+                    label = { Text("Marca (opcional)") },
+                    placeholder = { Text("Ej: Fleischmann") },
+                    isError = isDuplicate,
+                    supportingText = {
+                        Text(
+                            if (isDuplicate) "Ya existe esta marca con este proveedor y este empaque"
+                            else "Si comprás varias marcas, una presentación por marca"
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                val brandChoices = otherFormats.knownBrands().filter { b ->
+                    !b.equals(brand.trim(), ignoreCase = true) && b.lowercase() !in takenBrands
+                }
+                if (brandChoices.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        brandChoices.forEach { b ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { brand = b },
+                                label = { Text(b, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
 
                 // Cómo lo factura el proveedor, aparte del empaque. Se pide con la MISMA
                 // etiqueta y en el mismo orden que `ResaleFormatFields` —el diálogo que usan
@@ -877,6 +969,14 @@ private fun PurchaseFormatDialog(
                     placeholder = { Text("Ej: Saco 50 lb, Caja 12 unid.") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
+                )
+
+                // El código de ESTA presentación: el saco o la caja traen otro que la unidad.
+                BarcodeField(
+                    value = formatBarcode,
+                    onValueChange = { formatBarcode = it },
+                    label = "Código de barras de esta presentación",
+                    supportingText = "Para escanearla al registrar una factura"
                 )
 
                 // Unidad de medida de esta presentación
@@ -1038,7 +1138,7 @@ private fun PurchaseFormatDialog(
                 onClick = {
                     onConfirm(
                         PurchaseFormat(
-                            id = format?.id ?: generateFormatId(),
+                            id = format?.id?.takeIf { it.isNotEmpty() } ?: generateFormatId(),
                             description = description.trim(),
                             unit = selectedUnit,
                             supplierId = selectedSupplierId,
@@ -1046,11 +1146,13 @@ private fun PurchaseFormatDialog(
                             unitsPerPackage = unitsPerPackage.toDoubleOrNull() ?: 1.0,
                             packageCost = packageCost.toDoubleOrNull() ?: 0.0,
                             isDefault = format?.isDefault ?: isFirstFormat,
-                            supplierItemName = supplierItemName.trim()
+                            supplierItemName = supplierItemName.trim(),
+                            brand = brand.trim(),
+                            barcode = formatBarcode.trim()
                         )
                     )
                 },
-                enabled = description.isNotBlank()
+                enabled = description.isNotBlank() && !isDuplicate
             ) {
                 Text("Confirmar")
             }

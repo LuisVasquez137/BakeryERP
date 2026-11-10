@@ -95,7 +95,12 @@ fun CounterRemovalDialog(
     val isStaff = kind == CounterRemovalKind.STAFF_BREAD
     val lines = if (isStaff) emptyList() else quantities.mapNotNull { (id, q) ->
         val p = byId[id] ?: return@mapNotNull null
-        CounterRemovalLine(p.id, p.name, q.toDouble(), unitCostOf(p.id), p.salePrice)
+        CounterRemovalLine(
+            p.id, p.name, q.toDouble(), unitCostOf(p.id), p.salePrice,
+            linkedIngredientId = p.linkedIngredientId,
+            linkedIngredientName = p.linkedIngredientName,
+            ingredientUnitsPerSale = p.ingredientUnitsPerSale
+        )
     }
     val responsible = state.employees.firstOrNull { it.id == responsibleId }
     val group = groups.firstOrNull { it.id == groupId }
@@ -187,12 +192,13 @@ fun CounterRemovalDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                // Sin buscar: todo lo que hay en tienda. Buscando: cualquier producto, aunque el
+                // sistema diga cero (el conteo puede ir atrasado).
                 val matches = remember(products, query, quantities) {
                     products
                         .filter { it.id !in quantities }
                         .filter { if (query.isBlank()) stockOf(it.id) > 0.0 else it.name.contains(query.trim(), ignoreCase = true) }
                         .sortedBy { it.name.lowercase() }
-                        .take(8)
                 }
                 matches.forEach { p ->
                     Card(
@@ -255,6 +261,14 @@ fun CounterRemovalDialog(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
+                    CounterRemovalKind.RESTAURANT -> {
+                        Text(
+                            (if (draft.totalCost > 0.0) "Q ${draft.totalCost.fmtMoney(2)} a costo. " else "Sale a costo. ") +
+                                "El pan que ya está en \"Pan en platillos\" no se anota aquí: se descuenta solo al llegar la cuenta.",
+                            color = BrandColors.TextSlate,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     CounterRemovalKind.COURTESY -> {
                         val left = (state.courtesyQuota - state.courtesyUsedToday).coerceAtLeast(0.0)
                         val value = draft.totalPrice
@@ -280,6 +294,7 @@ fun CounterRemovalDialog(
                             CounterRemovalKind.ACCIDENT -> "Ej: se cayó la bandeja al reponer"
                             CounterRemovalKind.STAFF_BREAD -> "Ej: para el almuerzo"
                             CounterRemovalKind.SPOILED -> "Ej: pan de ayer, ya estaba duro"
+                            CounterRemovalKind.RESTAURANT -> "Ej: para los desayunos"
                             else -> "Ej: venían aplastados en la canasta"
                         })
                     },
@@ -318,6 +333,7 @@ private fun kindTitle(kind: String) = when (kind) {
     CounterRemovalKind.ACCIDENT -> "Se cayó o se arruinó aquí"
     CounterRemovalKind.STAFF_BREAD -> "Pan de colaborador"
     CounterRemovalKind.ADMIN_ACCOUNT -> "A cuenta del administrador"
+    CounterRemovalKind.RESTAURANT -> "Sacar para restaurante"
     else -> "Lo regalé"
 }
 
@@ -374,6 +390,11 @@ private fun KindChoice(
         title = "A cuenta del administrador",
         body = "Producto que le entregas al dueño. Sale a costo, se descuenta de su sueldo y los dueños reciben aviso.",
         onClick = { onPick(CounterRemovalKind.ADMIN_ACCOUNT) }
+    )
+    KindOption(
+        title = "Para restaurante",
+        body = "Lo que la cocina se lleva del mostrador, como el cartón de huevos. Sale a costo.",
+        onClick = { onPick(CounterRemovalKind.RESTAURANT) }
     )
 }
 

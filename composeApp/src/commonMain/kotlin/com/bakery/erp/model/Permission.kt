@@ -18,6 +18,7 @@ enum class Permission {
     MANAGE_PURCHASE_PAYMENTS,
     EDIT_PURCHASES,
     DELETE_PURCHASES,
+    VIEW_PURCHASE_TOTALS,
 
     // Administración
     VIEW_ALL_BRANCHES,
@@ -37,6 +38,8 @@ enum class Permission {
      * además editar el catálogo ni ajustar el stock a mano.
      */
     ISSUE_PLANT_MATERIAL,
+    /** Pantalla Pachería: ver los pedidos de paches, armar el lote del día, contarlo y terminarlo. */
+    MAKE_PACHES,
 
     // Preparaciones
     VIEW_PREPARATIONS,
@@ -111,6 +114,11 @@ enum class Permission {
     MANAGE_TREASURY,
     VIEW_INVENTORY_REPORT,
     VIEW_BRANCH_SUPPLY_REPORT,
+    /**
+     * Faltantes del conteo de pan con razón, nota y quién contó (nov 2026). Recibe el aviso
+     * cuando una noche falta más de Q50. Es para el dueño: deja ver a quién señalar.
+     */
+    VIEW_COUNT_SHORTAGES,
 
     // Pedidos de Clientes
     VIEW_CUSTOMER_ORDERS,
@@ -144,6 +152,7 @@ enum class Permission {
         MANAGE_PURCHASE_PAYMENTS -> "Registrar pagos a proveedores"
         EDIT_PURCHASES -> "Editar compras registradas"
         DELETE_PURCHASES -> "Eliminar compras"
+        VIEW_PURCHASE_TOTALS -> "Ver totales y deudas de compras"
         VIEW_ALL_BRANCHES -> "Ver todas las sucursales"
         MANAGE_BRANCHES -> "Gestionar sucursales"
         MANAGE_USERS -> "Gestionar usuarios"
@@ -152,6 +161,7 @@ enum class Permission {
         MANAGE_PRODUCTION_LOTS -> "Gestionar lotes de producción"
         MANAGE_PRODUCTION_SHIFTS -> "Configurar turnos de producción"
         ISSUE_PLANT_MATERIAL -> "Anotar material de planta"
+        MAKE_PACHES -> "Hacer paches (Pachería)"
         VIEW_PREPARATIONS -> "Ver preparaciones"
         EDIT_PREPARATIONS -> "Editar preparaciones"
         MANAGE_PREPARATION_BATCHES -> "Producir lotes de preparación"
@@ -195,6 +205,7 @@ enum class Permission {
         MANAGE_TREASURY -> "Tesorería (caja general y bancos)"
         VIEW_INVENTORY_REPORT -> "Ver reporte de inventario"
         VIEW_BRANCH_SUPPLY_REPORT -> "Ver pedido vs. recibido"
+        VIEW_COUNT_SHORTAGES -> "Ver faltantes del conteo"
         VIEW_CUSTOMER_ORDERS -> "Ver pedidos de clientes"
         CREATE_RESELLER_ORDER -> "Crear pedido de revendedor"
         CREATE_RETAIL_SPECIAL_ORDER -> "Crear encargo de cliente"
@@ -225,6 +236,7 @@ enum class Permission {
         MANAGE_PURCHASE_PAYMENTS -> "Puede abonar y saldar facturas de proveedor"
         EDIT_PURCHASES -> "Puede corregir una compra ya registrada; el inventario se ajusta por diferencia"
         DELETE_PURCHASES -> "Puede eliminar una compra y revertir su ingreso al inventario"
+        VIEW_PURCHASE_TOTALS -> "Puede ver en la lista de compras cuánto se compró, cuánto se debe y cuánto está vencido, en total y por proveedor"
         VIEW_ALL_BRANCHES -> "Puede ver todas las sucursales de la empresa"
         MANAGE_BRANCHES -> "Puede crear, editar y eliminar sucursales"
         MANAGE_USERS -> "Puede gestionar usuarios y asignar permisos"
@@ -232,6 +244,7 @@ enum class Permission {
         SEND_PRODUCTION_ORDER -> "Puede crear pedidos de producción para las plantas"
         MANAGE_PRODUCTION_LOTS -> "Puede crear, ejecutar y completar lotes de producción"
         MANAGE_PRODUCTION_SHIFTS -> "Puede configurar los turnos de producción por planta"
+        MAKE_PACHES -> "Puede abrir la Pachería: ver lo que pidieron las sucursales, armar el lote de paches, contarlo y terminarlo. No ve los lotes del pan"
         ISSUE_PLANT_MATERIAL -> "Puede anotar el material que se usa en planta fuera de las recetas (harina para enharinar, manteca para engrasar) y descontarlo del inventario con un motivo"
         VIEW_PREPARATIONS -> "Puede ver las preparaciones (concha, rellenos, etc.)"
         EDIT_PREPARATIONS -> "Puede crear y editar preparaciones"
@@ -275,6 +288,7 @@ enum class Permission {
         MANAGE_TREASURY -> "Puede ver cuánto dinero hay en la caja general y en cada banco, recibir los retiros de las cajas, anotar retiros y aportes del dueño y pagar su sueldo"
         VIEW_FINANCIAL_REPORT -> "Puede consultar el estado financiero del mes, el costo de cada producto, el costo estándar, el costo de reparto y lo que gana cada sucursal"
         VIEW_INVENTORY_REPORT -> "Puede consultar el reporte de inventario: rotación, mermas valoradas y movimientos por sucursal"
+        VIEW_COUNT_SHORTAGES -> "Puede ver cada faltante del conteo de pan con su razón, nota y quién contó, y recibe el aviso cuando una noche falta más de Q50"
         VIEW_BRANCH_SUPPLY_REPORT -> "Puede ver, para sus sucursales, cuánto pidieron, cuánto les mandó la planta en cada turno, cuánto recibieron y cuánto vendieron"
         VIEW_CUSTOMER_ORDERS -> "Puede ver el listado y detalle de pedidos de clientes (revendedores, encargos especiales, pasteles)"
         CREATE_RESELLER_ORDER -> "Puede crear pedidos para tiendas revendedoras con lista mayorista"
@@ -300,11 +314,12 @@ enum class Permission {
         MANAGE_PURCHASE_PAYMENTS -> "Compras"
         EDIT_PURCHASES -> "Compras"
         DELETE_PURCHASES -> "Compras"
+        VIEW_PURCHASE_TOTALS -> "Compras"
         VIEW_ALL_BRANCHES, MANAGE_BRANCHES,
         MANAGE_USERS -> "Administración"
         VIEW_PRODUCTION, SEND_PRODUCTION_ORDER,
         MANAGE_PRODUCTION_LOTS, MANAGE_PRODUCTION_SHIFTS,
-        ISSUE_PLANT_MATERIAL -> "Producción"
+        ISSUE_PLANT_MATERIAL, MAKE_PACHES -> "Producción"
         VIEW_PREPARATIONS, EDIT_PREPARATIONS,
         MANAGE_PREPARATION_BATCHES -> "Preparaciones"
         MANAGE_EMPLOYEES, VIEW_EMPLOYEE_SALARY, VIEW_EMPLOYEE_ATTENDANCE, VIEW_EMPLOYEE_DOCUMENTS,
@@ -322,7 +337,7 @@ enum class Permission {
         COUNT_FINISHED_STOCK, VIEW_BREAD_COUNTS -> "Distribución"
         VIEW_OPERATIONS_REPORT, VIEW_SALES_REPORT,
         VIEW_PRODUCTION_REPORT, VIEW_FINANCIAL_REPORT,
-        VIEW_INVENTORY_REPORT, VIEW_BRANCH_SUPPLY_REPORT, MANAGE_TREASURY -> "Reportes"
+        VIEW_INVENTORY_REPORT, VIEW_BRANCH_SUPPLY_REPORT, MANAGE_TREASURY, VIEW_COUNT_SHORTAGES -> "Reportes"
         VIEW_CUSTOMER_ORDERS, CREATE_RESELLER_ORDER,
         CREATE_RETAIL_SPECIAL_ORDER, CREATE_CAKE_ORDER,
         MANAGE_CUSTOMER_ORDERS, MANAGE_EXTERNAL_CUSTOMERS,
@@ -348,5 +363,9 @@ enum class Permission {
             // Perdonar es dar dinero de la empresa: se marca a propósito, no con el atajo del grupo.
             this == FORGIVE_STAFF_ACCIDENT ||
             // Bajar precios también es dar dinero de la empresa.
-            this == MANAGE_PROMOTIONS
+            this == MANAGE_PROMOTIONS ||
+            // Muestra quién contó cada faltante: es para el dueño, no para el grupo Reportes entero.
+            this == VIEW_COUNT_SHORTAGES ||
+            // Cuánto se compra y cuánto se debe a proveedores es información del dueño.
+            this == VIEW_PURCHASE_TOTALS
 }

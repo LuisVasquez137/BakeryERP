@@ -17,7 +17,9 @@ class FirebaseRestaurantDishRepository(
         col(companyId).get().documents.map { it.toDish() }
 
     override suspend fun setBreads(companyId: String, externalItemId: String, breads: List<RestaurantDishBread>) {
-        val kept = breads.filter { it.productId.isNotEmpty() && it.quantity > 0.0 }
+        val kept = breads.filter { !it.isGroup && it.productId.isNotEmpty() && it.quantity > 0.0 }
+        val groups = breads.filter { it.isGroup && it.quantity > 0.0 }
+        val now = Clock.System.now().toEpochMilliseconds()
         // update: el servidor ya creó el documento al llegar el platillo y es dueño de
         // dishName/lastSeenAt; aquí solo el pan.
         col(companyId).document(externalItemId).update(
@@ -25,7 +27,12 @@ class FirebaseRestaurantDishRepository(
                 "breadProductIds" to kept.map { it.productId },
                 "breadProductNames" to kept.map { it.productName },
                 "breadQuantities" to kept.map { it.quantity },
-                "updatedAt" to Clock.System.now().toEpochMilliseconds()
+                // Pan de grupo: lo lee el servidor al llegar la cuenta (restaurantBread.js).
+                "breadGroupIds" to groups.map { it.groupId },
+                "breadGroupNames" to groups.map { it.productName },
+                "breadGroupQuantities" to groups.map { it.quantity },
+                "reviewedAt" to now,
+                "updatedAt" to now
             )
         )
     }
@@ -50,13 +57,19 @@ class FirebaseRestaurantDishRepository(
         val ids = strings("breadProductIds")
         val names = strings("breadProductNames")
         val qty = numbers("breadQuantities")
+        val gIds = strings("breadGroupIds")
+        val gNames = strings("breadGroupNames")
+        val gQty = numbers("breadGroupQuantities")
         return RestaurantDish(
             externalItemId = id,
             dishName = str("dishName"),
             breads = ids.indices.map { i ->
                 RestaurantDishBread(ids[i], names.getOrElse(i) { "" }, qty.getOrElse(i) { 0.0 })
+            } + gIds.indices.map { i ->
+                RestaurantDishBread("", gNames.getOrElse(i) { "" }, gQty.getOrElse(i) { 0.0 }, groupId = gIds[i])
             },
-            lastSeenAt = millis("lastSeenAt")
+            lastSeenAt = millis("lastSeenAt"),
+            reviewedAt = millis("reviewedAt")
         )
     }
 }

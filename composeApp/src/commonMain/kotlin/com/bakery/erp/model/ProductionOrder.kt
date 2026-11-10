@@ -12,6 +12,8 @@ data class ProductionOrder(
     val shiftId: String = "",
     val shiftName: String = "",
     val requestedDate: Long = 0L,
+    /** Panadería (vacío) o Pachería: un pedido es de una sola área. Ver [ProductionArea]. */
+    val productionArea: String = ProductionArea.BAKERY,
     val status: String = ProductionOrderStatus.PENDING,
     /**
      * `true` cuando el pedido se envió aún sabiendo que ya existía otro pedido para la

@@ -113,6 +113,8 @@ private val ALL_SECTIONS = listOf(
             "orden de produccion pedir pan sucursal encargar planta"),
         ModuleItem("Producción",      "Lotes por turno",       Icons.Default.Factory,
             "lote hornear panadero amasar turno planta fabricar"),
+        ModuleItem("Pachería",        "Paches de jueves y sábado", Icons.Default.SoupKitchen,
+            "paches tamales pacheras pollo cerdo espinazo papa arroz jueves sabado"),
         ModuleItem("Preparaciones",   "Adornos y rellenos",    Icons.Default.Blender,
             "relleno adorno crema betun glaseado esponja"),
         ModuleItem("Lotes de preparación", "Preparar lotes",   Icons.Default.SoupKitchen,
@@ -283,6 +285,9 @@ private fun hasModuleAccess(title: String, user: User) = with(user) {
         "Usuarios"       -> hasPermission(Permission.MANAGE_USERS)
         "Pedidos"        -> hasPermission(Permission.SEND_PRODUCTION_ORDER) || hasPermission(Permission.VIEW_PRODUCTION)
         "Producción"     -> hasPermission(Permission.MANAGE_PRODUCTION_LOTS) || hasPermission(Permission.VIEW_PRODUCTION)
+        // Solo su permiso: MANAGE_PRODUCTION_LOTS lo tienen también las sucursales que hornean
+        // pan (Calvario, Pacajá) y con eso una encargada armó el lote de paches de Bombero.
+        "Pachería"       -> hasPermission(Permission.MAKE_PACHES)
         "Turnos"         -> hasPermission(Permission.MANAGE_PRODUCTION_SHIFTS)
         "Preparaciones"        -> hasPermission(Permission.VIEW_PREPARATIONS)
         "Lotes de preparación" -> hasPermission(Permission.MANAGE_PREPARATION_BATCHES)
@@ -360,6 +365,9 @@ fun HomeScreen(
     onNavigateToPurchases: () -> Unit,
     onNavigateToProductionOrders: () -> Unit = {},
     onNavigateToProductionLots: () -> Unit = {},
+    onNavigateToPacheria: () -> Unit = {},
+    /** La empresa tiene pachería (Ajustes → Producción): sin eso el módulo no aparece. */
+    usesPacheria: Boolean = false,
     onNavigateToProductionShifts: () -> Unit = {},
     onNavigateToEmployees: () -> Unit = {},
     onNavigateToShiftClockIn: () -> Unit = {},
@@ -476,6 +484,7 @@ fun HomeScreen(
             "Usuarios"       -> onNavigateToUsers()
             "Pedidos"        -> onNavigateToProductionOrders()
             "Producción"     -> onNavigateToProductionLots()
+            "Pachería"       -> onNavigateToPacheria()
             "Turnos"          -> onNavigateToProductionShifts()
             "Preparaciones"        -> onNavigateToPreparations()
             "Lotes de preparación" -> onNavigateToPreparationBatches()
@@ -513,10 +522,12 @@ fun HomeScreen(
         }
     }
 
-    val visibleSections = remember(user) {
+    val visibleSections = remember(user, usesPacheria) {
         if (user == null) emptyList()
         else ALL_SECTIONS.mapNotNull { section ->
-            val visible = section.modules.filter { hasModuleAccess(it.title, user) }
+            val visible = section.modules.filter {
+                hasModuleAccess(it.title, user) && (it.title != "Pachería" || usesPacheria)
+            }
             if (visible.isNotEmpty()) section.copy(modules = visible) else null
         }
     }

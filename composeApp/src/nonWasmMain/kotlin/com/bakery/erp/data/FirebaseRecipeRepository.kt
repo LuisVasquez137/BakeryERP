@@ -212,6 +212,7 @@ class FirebaseRecipeRepository(
         // pedido los lee con `getRecipesWithYields`, que no baja componentes.
         "batchYield" to batchYield,
         "batchUnitName" to batchUnitName,
+        "batchProportional" to batchProportional,
         "active" to active,
         "createdAt" to if (createdAt == 0L) Clock.System.now().toEpochMilliseconds() else createdAt,
         "updatedAt" to Clock.System.now().toEpochMilliseconds()
@@ -276,6 +277,7 @@ class FirebaseRecipeRepository(
         }.getOrNull() ?: 0,
         batchYield = runCatching { get<Double?>("batchYield") }.getOrNull() ?: 0.0,
         batchUnitName = runCatching { get<String?>("batchUnitName") }.getOrNull() ?: "",
+        batchProportional = runCatching { get<Boolean?>("batchProportional") }.getOrNull() ?: false,
         active = get<Boolean?>("active") ?: true,
         createdAt = readTimestampAsMillis("createdAt"),
         updatedAt = readTimestampAsMillis("updatedAt")

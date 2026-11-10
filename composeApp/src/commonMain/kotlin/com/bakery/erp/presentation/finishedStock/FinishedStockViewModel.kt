@@ -11,6 +11,7 @@ import com.bakery.erp.model.StoreInventoryRow
 import com.bakery.erp.model.buildStoreInventoryRows
 import com.bakery.erp.model.finishedStockDocId
 import com.bakery.erp.model.isIngredientBacked
+import com.bakery.erp.model.hasOwnFinishedStock
 import com.bakery.erp.model.Branch
 import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.FinishedMovementReference
@@ -148,7 +149,7 @@ class FinishedStockViewModel(
                 .collect { list ->
                     val withDoc = list.mapTo(HashSet()) { it.productId }
                     val zeros = products
-                        .filter { !it.isInHouseProduced && it.active && !it.isIngredientBacked && it.id !in withDoc }
+                        .filter { !it.isInHouseProduced && it.active && it.hasOwnFinishedStock && it.id !in withDoc }
                         .map {
                             FinishedProductStock(
                                 id = finishedStockDocId(branchId, it.id),
@@ -164,7 +165,7 @@ class FinishedStockViewModel(
                             stocks = (list + zeros).sortedBy { s -> s.productName },
                             portionProducts = products.filter { p -> p.active && p.isPortion },
                             transformProducts = products.filter { p -> p.active && p.isTransformed },
-                            catalog = products.filter { p -> p.active && !p.isIngredientBacked }
+                            catalog = products.filter { p -> p.active && p.hasOwnFinishedStock }
                                 .sortedBy { p -> p.name.lowercase() },
                             rows = buildStoreInventoryRows(list, products, ingredientStock)
                         )

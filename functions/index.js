@@ -137,6 +137,9 @@ exports.applyDishBreadToToday = require("./restaurantDishSync").applyDishBreadTo
 // Traslado que lleva 2 horas sin recibirse: aviso al dueño. Ver transferOverdue.js.
 exports.avisarTrasladosSinRecibir = require("./transferReminders").avisarTrasladosSinRecibir;
 
+// Conteo de pan terminado que lleva 30 min sin cerrar: aviso al Supervisor. Ver countUnclosed.js.
+exports.avisarConteosSinCerrar = require("./countReminders").avisarConteosSinCerrar;
+
 // ── Facturación electrónica (FEL, Digifact) ──────────────────────────────────
 // Ver fel/felFunctions.js. Las credenciales de cada NIT viven en `FelCredentials`, una
 // colección que las reglas no abren a la app.
@@ -154,3 +157,7 @@ const access = require("./access/employeeAccess");
 exports.empleadoFijarPin = access.empleadoFijarPin;
 exports.empleadoCambiarPin = access.empleadoCambiarPin;
 exports.empleadoVerificarPin = access.empleadoVerificarPin;
+
+// ── Fotos del catálogo ──────────────────────────────────────────────────────
+// Cada foto que entra a `products/` se achica sola (1024 px; WebP si es sin fondo). Ver productImages.js.
+exports.achicarFotoProducto = require("./productImages").achicarFotoProducto;

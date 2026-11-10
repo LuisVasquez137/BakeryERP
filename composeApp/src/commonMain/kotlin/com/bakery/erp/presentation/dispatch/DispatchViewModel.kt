@@ -150,8 +150,13 @@ class DispatchViewModel(
     private val branchRepository: BranchRepository,
     private val productionRepository: ProductionRepository,
     private val notificationRepository: NotificationRepository,
-    private val finishedStockRepository: FinishedStockRepository
+    private val finishedStockRepository: FinishedStockRepository,
+    /** Solo para saber qué planta hace paches (su "turno" Pachería en el empaque). */
+    private val productRepository: com.bakery.erp.domain.ProductRepository
 ) : ViewModel() {
+
+    /** La planta de la pachería, o null. Se calcula al abrir el empaque. */
+    private var pacheriaPlantId: String? = null
 
     private val _uiState = MutableStateFlow(DispatchUiState())
     val uiState: StateFlow<DispatchUiState> = _uiState.asStateFlow()
@@ -445,6 +450,9 @@ class DispatchViewModel(
             _packingState.update { it.copy(isLoading = true, error = null) }
             runCatching {
                 val all = branchRepository.getBranches(companyId)
+                pacheriaPlantId = runCatching {
+                    com.bakery.erp.model.pacheriaPlantOf(productRepository.getProducts(companyId), all)?.id
+                }.getOrNull()
                 val producing = all.filter {
                     it.capabilities.contains(BranchCapability.CAN_PRODUCE) &&
                         user.canAccessBranch(it.id)
@@ -897,7 +905,14 @@ class DispatchViewModel(
     private suspend fun loadShiftsAndStartListener(companyId: String, branchId: String) {
         runCatching { productionRepository.getShiftsForBranch(companyId, branchId) }
             .onSuccess { shifts ->
-                val active = shifts.filter { it.active }
+                // Los paches no tienen turno de planta: en la pachería se agrega uno fijo al final.
+                val active = shifts.filter { it.active } +
+                    if (branchId == pacheriaPlantId) listOf(
+                        com.bakery.erp.model.ProductionShift(
+                            id = com.bakery.erp.model.PACHERIA_SHIFT_ID, branchId = branchId,
+                            name = com.bakery.erp.model.PACHERIA_SHIFT_NAME, active = true
+                        )
+                    ) else emptyList()
                 val current = _packingState.value.shiftId
                 val selected = current.takeIf { id -> active.any { it.id == id } }
                     ?: active.firstOrNull()?.id ?: ""

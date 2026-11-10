@@ -95,6 +95,18 @@ object NotificationType {
     /** Alguien puso un producto en oferta (lo ve el dueño: es bajar precios). */
     const val PROMOTION_CREATED = "PROMOTION_CREATED"
 
+    /**
+     * Un conteo de pan cerró con más de Q50 de faltante (nov 2026). Al dueño: la encargada lo
+     * ve en el aviso del cierre, y saber que llega es lo que hace que la razón se piense.
+     */
+    const val COUNT_SHORTAGE = "COUNT_SHORTAGE"
+
+    /**
+     * Llegó de ComandaYa un platillo que nunca se había vendido (nov 2026). Lo escribe el
+     * servidor: hay que decir hoy si lleva pan, porque solo se ponen al día las cuentas del día.
+     */
+    const val RESTAURANT_DISH_NEW = "RESTAURANT_DISH_NEW"
+
     fun label(type: String) = when (type) {
         ORDER_RECEIVED -> "Pedido recibido"
         ORDER_IN_LOT -> "Pedido tomado"
@@ -108,6 +120,8 @@ object NotificationType {
         COUNTER_ACCIDENT -> "Accidente en mostrador"
         STOCK_TRANSFER -> "Traslado"
         PROMOTION_CREATED -> "Oferta nueva"
+        COUNT_SHORTAGE -> "Faltante en conteo"
+        RESTAURANT_DISH_NEW -> "Platillo nuevo"
         else -> "Aviso"
     }
 }
@@ -131,6 +145,10 @@ object NotificationTarget {
     const val STOCK_TRANSFER_DETAIL = "STOCK_TRANSFER_DETAIL"
     /** Ofertas de una sucursal; `targetId` = sucursal. */
     const val PROMOTIONS = "PROMOTIONS"
+    /** Un conteo de pan cerrado; `targetId` = el conteo. */
+    const val BREAD_COUNT = "BREAD_COUNT"
+    /** Pan en platillos; `targetId` = el platillo (la pantalla los muestra por revisar arriba). */
+    const val RESTAURANT_DISHES = "RESTAURANT_DISHES"
 }
 
 /**

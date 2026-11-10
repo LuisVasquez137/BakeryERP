@@ -222,6 +222,7 @@ internal fun ResalePurchaseFormatDialog(
     var supplierExpanded by remember { mutableStateOf(false) }
     var description by remember { mutableStateOf(format?.description.orEmpty()) }
     var supplierItemName by remember { mutableStateOf(format?.supplierItemName.orEmpty()) }
+    var formatBarcode by remember { mutableStateOf(format?.barcode.orEmpty()) }
     var unitsPerPackage by remember { mutableStateOf(format?.unitsPerPackage?.let { qtyLabel(it) } ?: "") }
     var packageCost by remember { mutableStateOf(format?.packageCost?.takeIf { it > 0 }?.fmt(2) ?: "") }
 
@@ -278,6 +279,13 @@ internal fun ResalePurchaseFormatDialog(
                     supplierItemName = supplierItemName,
                     onSupplierItemNameChange = { supplierItemName = it }
                 )
+                // La caja de 24 trae otro código que la lata: cada presentación el suyo.
+                com.bakery.erp.ui.BarcodeField(
+                    value = formatBarcode,
+                    onValueChange = { formatBarcode = it },
+                    label = "Código de barras de esta presentación",
+                    supportingText = "El de la caja o fardo, no el de la unidad"
+                )
             }
         },
         confirmButton = {
@@ -293,7 +301,8 @@ internal fun ResalePurchaseFormatDialog(
                             unitsPerPackage = perPackage,
                             packageCost = cost,
                             isDefault = format?.isDefault ?: false,
-                            supplierItemName = supplierItemName.trim()
+                            supplierItemName = supplierItemName.trim(),
+                            barcode = formatBarcode.trim()
                         )
                     )
                 },

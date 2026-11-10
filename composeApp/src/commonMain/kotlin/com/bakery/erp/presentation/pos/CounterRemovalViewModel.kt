@@ -229,6 +229,7 @@ class CounterRemovalViewModel(
             CounterRemovalKind.STAFF_BREAD -> "Pan de colaborador: ${r.groupUnits.fmtTrim()} para ${r.responsibleEmployeeName}"
             CounterRemovalKind.ADMIN_ACCOUNT ->
                 "A cuenta del administrador: $units, Q ${r.chargeAmount.fmtMoney(2)} a costo"
+            CounterRemovalKind.RESTAURANT -> "Para el restaurante: $units (Q ${r.totalCost.fmtMoney(2)} a costo)"
             else -> "Merma registrada: $units"
         }
     }

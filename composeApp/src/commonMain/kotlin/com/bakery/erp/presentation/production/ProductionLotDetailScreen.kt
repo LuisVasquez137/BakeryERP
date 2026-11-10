@@ -160,7 +160,10 @@ fun ProductionLotDetailScreen(
     val authState by authViewModel.uiState.collectAsState()
     val user = authState.user
     val companyId = user?.orgId ?: ""
-    val canManage = user?.hasPermission(Permission.MANAGE_PRODUCTION_LOTS) == true
+    // Las pacheras manejan el lote de pachería sin poder tocar los del pan.
+    val canManage = user?.hasPermission(Permission.MANAGE_PRODUCTION_LOTS) == true ||
+        (state.selectedLot?.productionArea == com.bakery.erp.model.ProductionArea.PACHERIA &&
+            user?.hasPermission(Permission.MAKE_PACHES) == true)
     val canIssueMaterial = user?.hasPermission(Permission.ISSUE_PLANT_MATERIAL) == true
     var showPlantIssueDialog by remember { mutableStateOf(false) }
     val plantIssueState by plantIssueViewModel.uiState.collectAsState()
@@ -462,6 +465,10 @@ fun ProductionLotDetailScreen(
     val unitsPerTrayByProduct = remember(productState.productList) {
         productState.productList.associate { it.id to it.unitsPerTray }
     }
+    // Paches: el color de su pita junto al nombre (el pan no tiene y no pinta nada).
+    val pitaByProduct = remember(productState.productList) {
+        productState.productList.filter { it.pitaColor.isNotEmpty() }.associate { it.id to it.pitaColor }
+    }
 
     state.lotBranch?.let { branch ->
         if (showSortDialog) {
@@ -740,6 +747,7 @@ fun ProductionLotDetailScreen(
                             kneadingTimeSeconds = state.recipesById[group.key]?.kneadingTimeSeconds ?: 0,
                             kneadingTimer = kneadingTimers[group.key],
                             unitsPerTrayByProduct = unitsPerTrayByProduct,
+                            pitaByProduct = pitaByProduct,
                             onRegisterCount = if (canManage && lot.status == ProductionLotStatus.IN_PROGRESS &&
                                 group.items.isNotEmpty()
                             ) {
@@ -973,6 +981,7 @@ fun ProductionLotDetailScreen(
                 RegisterProductionSheet(
                     masaGroups = targetGroups,
                     unitsPerTrayByProduct = unitsPerTrayByProduct,
+                    pitaByProduct = pitaByProduct,
                     sheetState = registerSheetState,
                     onDismiss = { registerSheetTarget = null },
                     onSave = { counts, shortfallReasons ->
@@ -1934,6 +1943,8 @@ private fun MasaProductionCard(
     kneadingTimer: KneadingTimerState?,
     /** `productId` → unidades por bandeja, para el desglose bajo cada cantidad. */
     unitsPerTrayByProduct: Map<String, Int> = emptyMap(),
+    /** `productId` → color de pita (solo paches). */
+    pitaByProduct: Map<String, String> = emptyMap(),
     /** null = oculta el ícono. Abre el registro de conteo real filtrado a
      *  SOLO esta masa (mismo sheet que "Registrar conteo" del TopAppBar). */
     onRegisterCount: (() -> Unit)? = null,
@@ -2194,6 +2205,7 @@ private fun MasaProductionCard(
                                                 modifier = Modifier.size(14.dp)
                                             )
                                         }
+                                        com.bakery.erp.ui.theme.PitaDot(pitaByProduct[line.productId], size = 16.dp)
                                         Text(
                                             line.productName,
                                             style = MaterialTheme.typography.bodyMedium,
@@ -2415,6 +2427,8 @@ private fun RegisterProductionSheet(
     masaGroups: List<MasaGroup<ProductionLotLine>>,
     /** `productId` → unidades por bandeja (0 = sin configurar, conteo solo por unidad neta). */
     unitsPerTrayByProduct: Map<String, Int>,
+    /** `productId` → color de pita (solo paches). */
+    pitaByProduct: Map<String, String> = emptyMap(),
     sheetState: SheetState,
     onDismiss: () -> Unit,
     /**
@@ -2524,6 +2538,10 @@ private fun RegisterProductionSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    com.bakery.erp.ui.theme.PitaDot(
+                                        pitaByProduct[line.productId], size = 18.dp,
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             line.productName,

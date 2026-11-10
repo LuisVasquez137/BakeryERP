@@ -150,6 +150,13 @@ data class Product(
     /** Existencia mínima en la planta: por debajo sale el aviso "toca hacer". 0 = sin aviso. */
     val plantStockMinimum: Double = 0.0,
     /**
+     * Quién lo hace en la planta: vacío = panadería, `PACHERIA` = paches. Ver [ProductionArea];
+     * léase con [area].
+     */
+    val productionArea: String = ProductionArea.BAKERY,
+    /** Color de la pita que lleva amarrada (solo paches): ver [PitaColor]. Vacío = sin pita. */
+    val pitaColor: String = PitaColor.NONE,
+    /**
      * Se hace transformando otro producto que ya está en el inventario: pan tostado ← pan
      * molde, pirujo con ajo ← pirujo de mantequilla. Vacío = no. Ver `model/Transformation.kt`.
      */
@@ -159,6 +166,23 @@ data class Product(
     val transformYield: Double = 0.0,
     /** Insumos que se agregan por cada uno que sale (la bolsa, la mantequilla y el ajo). */
     val transformExtras: List<TransformExtra> = emptyList(),
+    /**
+     * Presentación de venta de otro producto (nov 2026): "Bolsa x5 hamburguesa", "Cajita x15
+     * chiquiadores". Se pide, se despacha, se cuenta y se cuesta el pan base en UNIDADES; este
+     * producto es solo un botón en caja con su propio precio, y al venderse descuenta
+     * [stockUnitsPerSale] unidades del inventario del base. No tiene inventario propio, no se
+     * pide a planta ni entra al conteo. Mismo patrón que el huevo ([linkedIngredientId]), pero
+     * contra un terminado. Vacío = producto normal.
+     */
+    val stockFromProductId: String = "",
+    val stockFromProductName: String = "",
+    /** Unidades del base que lleva una presentación (la bolsa de 5 = 5). */
+    val stockUnitsPerSale: Double = 0.0,
+    /**
+     * El pan suelto no se vende: solo sus presentaciones (chiquiadores, espumillas). No sale
+     * como botón en caja, pero sigue en inventario, pedido, despacho, conteo y merma.
+     */
+    val soldOnlyInPacks: Boolean = false,
     val notes: String? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
@@ -170,6 +194,14 @@ data class Product(
  */
 val Product.isIngredientBacked: Boolean
     get() = linkedIngredientId.isNotEmpty()
+
+/** `true` si es una presentación de venta de otro producto (ver [Product.stockFromProductId]). */
+val Product.isPresentation: Boolean
+    get() = stockFromProductId.isNotEmpty() && stockUnitsPerSale > 0.0
+
+/** `true` si el producto tiene inventario de terminado propio (no huevo, no presentación). */
+val Product.hasOwnFinishedStock: Boolean
+    get() = !isIngredientBacked && !isPresentation
 
 /** `true` si el producto es la porción de otro (ver [Product.portionOfProductId]). */
 val Product.isPortion: Boolean
@@ -185,7 +217,9 @@ val Product.isTransformed: Boolean
  * form de pedido usar `isOrderableIn`, que sabe quién pide.
  */
 val Product.isOrderedFromPlant: Boolean
-    get() = !isPortion && !isMadeForStock
+    get() = !isPortion && !isMadeForStock && !isPresentation &&
+        // Los paches se piden en su pedido semanal, no en el pedido diario de pan.
+        ProductionArea.normalize(productionArea) == ProductionArea.BAKERY
 
 /** Unidades del insumo que consume una venta de N piezas. Nunca cero. */
 fun Product.ingredientUnitsFor(quantity: Double): Double =
@@ -196,7 +230,8 @@ val PRODUCT_CATEGORIES = listOf(
     "Panadería",
     "Repostería",
     "Pastelería",
-    "Confitería"
+    "Confitería",
+    "Otros"
 )
 
 /**
@@ -208,3 +243,19 @@ const val RESALE_CATEGORY = "Reventa"
 
 /** Todas las categorías visibles en la lista de productos (in-house + reventa). */
 val ALL_PRODUCT_CATEGORIES = PRODUCT_CATEGORIES + RESALE_CATEGORY
+
+/**
+ * Costo de una unidad vendible de un producto respaldado por insumo (el huevo). Si no tiene
+ * `purchaseCost` propio, lo saca de otro producto del MISMO insumo que sí lo tenga, por unidad
+ * del insumo: el cartón de 30 a Q 33.42 le da costo al huevo suelto y al medio cartón.
+ */
+fun ingredientBackedUnitCost(product: Product, products: List<Product>): Double {
+    product.purchaseCost?.takeIf { it > 0.0 }?.let { return it }
+    if (!product.isIngredientBacked) return 0.0
+    fun Product.perSale() = ingredientUnitsPerSale.takeIf { it > 0.0 } ?: 1.0
+    val perIngredientUnit = products
+        .filter { it.linkedIngredientId == product.linkedIngredientId && (it.purchaseCost ?: 0.0) > 0.0 }
+        .map { it.purchaseCost!! / it.perSale() }
+        .maxOrNull() ?: return 0.0
+    return perIngredientUnit * product.perSale()
+}

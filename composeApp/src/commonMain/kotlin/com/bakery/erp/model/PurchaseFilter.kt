@@ -145,7 +145,7 @@ fun List<Purchase>.applyPurchaseFilters(
     val filtered = filter { p ->
         p.date in range &&
             (filters.branchIds.isEmpty() || p.branchId in filters.branchIds) &&
-            (filters.supplierIds.isEmpty() || p.supplierId in filters.supplierIds) &&
+            (filters.supplierIds.isEmpty() || p.supplierFilterKey in filters.supplierIds) &&
             (filters.statuses.isEmpty() || p.displayStatus(nowMillis) in filters.statuses) &&
             (q.isEmpty() || p.matchesQuery(q))
     }
@@ -166,6 +166,73 @@ private fun Purchase.matchesQuery(q: String): Boolean =
         (invoiceNumber?.contains(q, ignoreCase = true) == true) ||
         (notes?.contains(q, ignoreCase = true) == true) ||
         itemNames.any { it.contains(q, ignoreCase = true) }
+
+/**
+ * Llave del filtro por proveedor. El del catálogo va por id; el ocasional —la tienda de la
+ * esquina, sin alta— no tiene id y antes no se podía filtrar: se le debía y no había forma de
+ * sumarlo. Va por nombre normalizado con un prefijo que ningún id de Firestore usa.
+ */
+val Purchase.supplierFilterKey: String
+    get() = supplierId.ifEmpty {
+        supplierName.trim().lowercase().takeIf { it.isNotEmpty() }?.let { "~$it" } ?: ""
+    }
+
+/** Los mismos filtros sin fecha ni estado: la base de "cuánto se le debe EN TOTAL". */
+fun PurchaseFilters.forDebt(): PurchaseFilters =
+    copy(period = PurchasePeriod.ALL, statuses = emptySet())
+
+/**
+ * Lo que se debe de lo filtrado, sin importar el período en pantalla. Una deuda no es de un
+ * mes: filtrar a Molinos en "Este mes" decía "Por pagar Q300" cuando se le debían Q2,100 entre
+ * octubre y noviembre, y había que ir abriendo meses y sumando a mano.
+ */
+data class PurchaseDebt(
+    val outstanding: Double = 0.0,
+    val overdue: Double = 0.0,
+    val openCount: Int = 0,
+    val overdueCount: Int = 0,
+    /** Vencimiento más viejo de lo que tiene saldo; 0 = sin fecha de vencimiento. */
+    val oldestDueDate: Long = 0L
+)
+
+fun List<Purchase>.purchaseDebt(nowMillis: Long): PurchaseDebt {
+    var outstanding = 0.0
+    var overdue = 0.0
+    var open = 0
+    var overdueCount = 0
+    var oldestDue = 0L
+    forEach { p ->
+        when (p.displayStatus(nowMillis)) {
+            PurchaseDisplayStatus.OVERDUE -> {
+                overdue += p.balanceDue
+                overdueCount++
+            }
+            PurchaseDisplayStatus.PARTIALLY_PAID, PurchaseDisplayStatus.PENDING_PAYMENT -> Unit
+            // Por recibir no es deuda todavía (no llegó la mercadería) y pagada no debe nada.
+            else -> return@forEach
+        }
+        outstanding += p.balanceDue
+        open++
+        if (p.dueDate > 0L && (oldestDue == 0L || p.dueDate < oldestDue)) oldestDue = p.dueDate
+    }
+    return PurchaseDebt(outstanding, overdue, open, overdueCount, oldestDue)
+}
+
+/** Una fila de "¿a quién le debo?": deuda total por proveedor, de mayor a menor. */
+data class SupplierDebt(
+    val supplierKey: String,
+    val supplierName: String,
+    val debt: PurchaseDebt
+)
+
+fun List<Purchase>.debtBySupplier(nowMillis: Long): List<SupplierDebt> =
+    filter { it.supplierFilterKey.isNotEmpty() }
+        .groupBy { it.supplierFilterKey }
+        .map { (key, list) ->
+            SupplierDebt(key, list.maxBy { it.date }.supplierName, list.purchaseDebt(nowMillis))
+        }
+        .filter { it.debt.outstanding > PURCHASE_BALANCE_EPSILON }
+        .sortedByDescending { it.debt.outstanding }
 
 /** Totales del período mostrado, para la fila de KPIs. */
 data class PurchaseKpis(

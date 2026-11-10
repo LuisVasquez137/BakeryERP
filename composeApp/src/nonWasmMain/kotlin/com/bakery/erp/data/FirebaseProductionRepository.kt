@@ -1,5 +1,6 @@
 ﻿package com.bakery.erp.data
 
+import com.bakery.erp.model.ProductionArea
 import com.bakery.erp.domain.ProductionRepository
 import com.bakery.erp.domain.report.DailyProductionPoint
 import com.bakery.erp.domain.report.ProductProductionStat
@@ -158,11 +159,15 @@ class FirebaseProductionRepository(
 
     override suspend fun getPendingOrdersForProducingBranch(
         companyId: String,
-        producingBranchId: String
+        producingBranchId: String,
+        area: String
     ): List<ProductionOrder> =
         ordersCol(companyId).get().documents
             .map { it.toOrder() }
-            .filter { it.producingBranchId == producingBranchId && it.status == ProductionOrderStatus.PENDING }
+            .filter {
+                it.producingBranchId == producingBranchId && it.status == ProductionOrderStatus.PENDING &&
+                    it.productionArea == area
+            }
             .sortedBy { it.requestedDate }
 
     override suspend fun findPendingOrderForCombination(
@@ -170,7 +175,8 @@ class FirebaseProductionRepository(
         sellingBranchId: String,
         producingBranchId: String,
         requestedDate: Long,
-        shiftId: String
+        shiftId: String,
+        area: String
     ): ProductionOrder? {
         val tz = TimeZone.currentSystemDefault()
         val targetDay = Instant.fromEpochMilliseconds(requestedDate).toLocalDateTime(tz).date
@@ -181,12 +187,14 @@ class FirebaseProductionRepository(
                     it.sellingBranchId == sellingBranchId &&
                     it.producingBranchId == producingBranchId &&
                     it.shiftId == shiftId &&
+                    it.productionArea == area &&
                     Instant.fromEpochMilliseconds(it.requestedDate).toLocalDateTime(tz).date == targetDay
             }
     }
 
     override suspend fun getOrder(companyId: String, orderId: String): ProductionOrder? =
-        runCatching { ordersCol(companyId).document(orderId).get().toOrder() }.getOrNull()
+        // Un id que no existe da un snapshot vacío: sin esta guarda salía un pedido "fantasma".
+        runCatching { ordersCol(companyId).document(orderId).get().takeIf { it.exists }?.toOrder() }.getOrNull()
 
     override suspend fun getOrderLines(companyId: String, orderId: String): List<ProductionOrderLine> =
         orderLinesCol(companyId, orderId).get().documents.map { it.toOrderLine() }
@@ -599,6 +607,7 @@ class FirebaseProductionRepository(
         }.getOrElse { return empty }
             .filter {
                 it.producingBranchId == producingBranchId &&
+                    it.productionArea == ProductionArea.BAKERY &&
                     // Un shiftId objetivo vacío significa "planta sin selector de turno"
                     // (0 turnos, o 2 turnos con reparto automático). En ese caso el
                     // historial puede tener shiftId real de ANTES de que existiera el
@@ -649,6 +658,9 @@ class FirebaseProductionRepository(
     ) {
         if (order.id.isEmpty() || order.sellingBranchId.isEmpty()) return
         if (order.status == ProductionOrderStatus.CANCELLED) return
+        // El pedido de paches va sin turno, igual que el pan de Bombero: guardarlo aquí
+        // desplazaría muestras del pan en el mismo patrón.
+        if (order.productionArea != ProductionArea.BAKERY) return
         runCatching {
             val weekday = isoWeekdayOf(order.requestedDate)
             val patternId = orderPatternId(
@@ -739,7 +751,8 @@ class FirebaseProductionRepository(
         companyId: String,
         producingBranchId: String,
         productionDate: Long,
-        shiftId: String
+        shiftId: String,
+        area: String
     ): ProductionLot? {
         val tz = TimeZone.currentSystemDefault()
         val targetDay = Instant.fromEpochMilliseconds(productionDate).toLocalDateTime(tz).date
@@ -750,6 +763,7 @@ class FirebaseProductionRepository(
                     !it.isForStock &&
                     it.producingBranchId == producingBranchId &&
                     it.shiftId == shiftId &&
+                    it.productionArea == area &&
                     Instant.fromEpochMilliseconds(it.productionDate).toLocalDateTime(tz).date == targetDay
             }
     }
@@ -757,7 +771,8 @@ class FirebaseProductionRepository(
     override suspend fun getActiveLotsForBranchDate(
         companyId: String,
         producingBranchId: String,
-        productionDate: Long
+        productionDate: Long,
+        area: String?
     ): List<ProductionLot> {
         val tz = TimeZone.currentSystemDefault()
         val targetDay = Instant.fromEpochMilliseconds(productionDate).toLocalDateTime(tz).date
@@ -769,12 +784,14 @@ class FirebaseProductionRepository(
                     // ni notas, y contarlo bloquearía armar el de los pedidos.
                     !it.isForStock &&
                     it.producingBranchId == producingBranchId &&
+                    (area == null || it.productionArea == area) &&
                     Instant.fromEpochMilliseconds(it.productionDate).toLocalDateTime(tz).date == targetDay
             }
     }
 
     override suspend fun getLot(companyId: String, lotId: String): ProductionLot? =
-        runCatching { lotsCol(companyId).document(lotId).get().toLot() }.getOrNull()
+        // Igual que getOrder: un lote que no existe es null, no un lote vacío "abierto".
+        runCatching { lotsCol(companyId).document(lotId).get().takeIf { it.exists }?.toLot() }.getOrNull()
 
     override suspend fun getLotLines(companyId: String, lotId: String): List<ProductionLotLine> =
         lotLinesCol(companyId, lotId).get().documents.map { it.toLotLine() }
@@ -1028,6 +1045,7 @@ class FirebaseProductionRepository(
         "shiftId" to shiftId,
         "shiftName" to shiftName,
         "requestedDate" to requestedDate,
+        "productionArea" to productionArea,
         "status" to status,
         "isLateOrder" to isLateOrder,
         "excludedFromLotPlanning" to excludedFromLotPlanning,
@@ -1075,6 +1093,7 @@ class FirebaseProductionRepository(
         shiftId = get<String?>("shiftId") ?: "",
         shiftName = get<String?>("shiftName") ?: "",
         requestedDate = readMillis("requestedDate"),
+        productionArea = ProductionArea.normalize(runCatching { get<String?>("productionArea") }.getOrNull()),
         status = get<String?>("status") ?: ProductionOrderStatus.PENDING,
         isLateOrder = runCatching { get<Boolean?>("isLateOrder") }.getOrNull() ?: false,
         excludedFromLotPlanning = runCatching {
@@ -1132,6 +1151,7 @@ class FirebaseProductionRepository(
         "shiftId" to shiftId,
         "shiftName" to shiftName,
         "productionDate" to productionDate,
+        "productionArea" to productionArea,
         "status" to status,
         "notes" to notes,
         "createdByUserId" to createdByUserId,
@@ -1214,6 +1234,7 @@ class FirebaseProductionRepository(
         shiftId = get<String?>("shiftId") ?: "",
         shiftName = get<String?>("shiftName") ?: "",
         productionDate = readMillis("productionDate"),
+        productionArea = ProductionArea.normalize(runCatching { get<String?>("productionArea") }.getOrNull()),
         status = get<String?>("status") ?: ProductionLotStatus.OPEN,
         notes = get<String?>("notes"),
         createdByUserId = get<String?>("createdByUserId") ?: "",

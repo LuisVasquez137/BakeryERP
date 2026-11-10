@@ -326,4 +326,58 @@ class PurchaseFilterTest {
         assertEquals("Coca 500ml", reventa.itemName)
         assertEquals("p1", reventa.itemId)
     }
+
+    // ── Deuda total de lo filtrado ───────────────────────────────────────────
+
+    @Test
+    fun `la deuda de un proveedor no se acota al periodo en pantalla`() {
+        val octubre = purchase("1", day(2026, 5, 10), total = 500.0, paid = 100.0, due = day(2026, 5, 20))
+        val junio = purchase("2", day(2026, 6, 2), total = 300.0)
+        val pagada = purchase("3", day(2026, 6, 3), total = 200.0, paid = 200.0)
+        val otro = purchase("4", day(2026, 6, 4), total = 999.0, supplierId = "s2")
+        val filtros = PurchaseFilters(supplierIds = setOf("s1"))
+        val all = listOf(octubre, junio, pagada, otro)
+
+        assertEquals(2, all.applyPurchaseFilters(filtros, now, tz).size)
+        val debt = all.applyPurchaseFilters(filtros.forDebt(), now, tz).purchaseDebt(now)
+        assertEquals(700.0, debt.outstanding, 0.001)
+        assertEquals(400.0, debt.overdue, 0.001)
+        assertEquals(2, debt.openCount)
+        assertEquals(1, debt.overdueCount)
+        assertEquals(day(2026, 5, 20), debt.oldestDueDate)
+    }
+
+    @Test
+    fun `la deuda respeta la sucursal elegida y no cuenta lo por recibir`() {
+        val b1 = purchase("1", day(2026, 6, 2), total = 100.0, branchId = "b1")
+        val b2 = purchase("2", day(2026, 6, 2), total = 250.0, branchId = "b2")
+        val porRecibir = purchase("3", day(2026, 6, 2), total = 80.0, branchId = "b1",
+            status = PurchaseStatus.PENDING_RECEIPT)
+        val debt = listOf(b1, b2, porRecibir)
+            .applyPurchaseFilters(PurchaseFilters(branchIds = setOf("b1")).forDebt(), now, tz)
+            .purchaseDebt(now)
+        assertEquals(100.0, debt.outstanding, 0.001)
+    }
+
+    @Test
+    fun `el proveedor ocasional se puede filtrar por nombre`() {
+        val tienda = purchase("1", day(2026, 6, 2), supplier = "Tienda Doña Rosa ", supplierId = "")
+        val molinos = purchase("2", day(2026, 6, 2))
+        assertEquals("~tienda doña rosa", tienda.supplierFilterKey)
+        val result = listOf(tienda, molinos)
+            .applyPurchaseFilters(PurchaseFilters(supplierIds = setOf(tienda.supplierFilterKey)), now, tz)
+        assertEquals(listOf("1"), result.map { it.id })
+    }
+
+    @Test
+    fun `deuda por proveedor de mayor a menor y sin los saldados`() {
+        val rows = listOf(
+            purchase("1", day(2026, 6, 2), total = 100.0, supplierId = "s1"),
+            purchase("2", day(2026, 6, 3), total = 50.0, supplierId = "s1"),
+            purchase("3", day(2026, 6, 4), total = 400.0, supplier = "Huevos", supplierId = "s2"),
+            purchase("4", day(2026, 6, 5), total = 90.0, paid = 90.0, supplier = "Leche", supplierId = "s3")
+        ).debtBySupplier(now)
+        assertEquals(listOf("s2", "s1"), rows.map { it.supplierKey })
+        assertEquals(150.0, rows[1].debt.outstanding, 0.001)
+    }
 }

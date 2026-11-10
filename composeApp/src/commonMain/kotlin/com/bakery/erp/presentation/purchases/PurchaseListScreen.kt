@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -82,6 +83,15 @@ import com.bakery.erp.model.balanceDue
 import com.bakery.erp.model.daysUntilDue
 import com.bakery.erp.model.displayStatus
 import com.bakery.erp.model.purchaseKpis
+import com.bakery.erp.model.Permission
+import com.bakery.erp.model.hasPermission
+import com.bakery.erp.ui.theme.BrandChip
+import com.bakery.erp.ui.theme.ChipEmphasis
+import com.bakery.erp.ui.theme.ChipTone
+import com.bakery.erp.model.purchaseDebt
+import com.bakery.erp.model.debtBySupplier
+import com.bakery.erp.model.forDebt
+import com.bakery.erp.model.supplierFilterKey
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.ZoomableImageDialog
@@ -95,6 +105,8 @@ import com.bakery.erp.model.Product
 fun PurchaseListScreen(
     onNavigateBack: () -> Unit,
     onNavigateToForm: () -> Unit,
+    /** Factura en modo escaneo (acceso rápido): sin elegir proveedor primero. */
+    onNavigateToScan: () -> Unit = {},
     onNavigateToDetail: (String) -> Unit,
     onNavigateToEdit: (String, Boolean) -> Unit,
     authViewModel: AuthViewModel,
@@ -131,27 +143,49 @@ fun PurchaseListScreen(
     // valor a mitad de un scroll, y recalcularlo por fila haría inestable el `remember`.
     val now = remember { Clock.System.now().toEpochMilliseconds() }
 
-    val displayed = remember(state.purchases, state.filters, now, showQuickPurchases) {
-        state.purchases
-            .filter { it.isQuick == showQuickPurchases }
-            .applyPurchaseFilters(state.filters, now)
+    var showDebtSheet by rememberSaveable { mutableStateOf(false) }
+    // Los TOTALES (comprado, por pagar, vencido, deuda por proveedor) son del dueño: quien
+    // registra compras ve cada factura, pero no la suma — ni siquiera filtrando o buscando.
+    val canSeeTotals = currentUser?.hasPermission(Permission.VIEW_PURCHASE_TOTALS) == true
+
+    // Todo lo de la pestaña actual. Los avisos y la deuda total parten de acá y no de
+    // `state.purchases`: antes el aviso de vencidas mezclaba facturas y compras rápidas e
+    // ignoraba la sucursal y el proveedor elegidos, y la lista parecía no filtrar.
+    val tabPurchases = remember(state.purchases, showQuickPurchases) {
+        state.purchases.filter { it.isQuick == showQuickPurchases }
+    }
+    val displayed = remember(tabPurchases, state.filters, now) {
+        tabPurchases.applyPurchaseFilters(state.filters, now)
     }
     val kpis = remember(displayed, now) { displayed.purchaseKpis(now) }
+    // Mismos filtros sin período ni estado: "cuánto se le debe EN TOTAL".
+    val debtScope = remember(tabPurchases, state.filters, now) {
+        tabPurchases.applyPurchaseFilters(state.filters.forDebt(), now)
+    }
+    val debt = remember(debtScope, now) { debtScope.purchaseDebt(now) }
 
     // Las sucursales y proveedores del filtro salen de lo que REALMENTE hay en las compras
-    // del usuario: ofrecer un proveedor sin facturas solo lleva a una lista vacía.
+    // del usuario: ofrecer un proveedor sin facturas solo lleva a una lista vacía. Una
+    // sucursal renombrada aparece una sola vez (con el nombre más reciente).
     val uniqueBranches = remember(state.purchases) {
-        state.purchases.map { it.branchId to it.branchName }
-            .filter { it.first.isNotEmpty() }
-            .distinct()
+        state.purchases.filter { it.branchId.isNotEmpty() }
+            .sortedByDescending { it.date }
+            .distinctBy { it.branchId }
+            .map { it.branchId to it.branchName }
             .sortedBy { it.second.lowercase() }
     }
-    val uniqueSuppliers = remember(state.purchases) {
-        state.purchases.map { it.supplierId to it.supplierName }
-            .filter { it.first.isNotEmpty() }
-            .distinct()
+    // Proveedores de la pestaña, incluidos los ocasionales (sin alta en el catálogo).
+    val uniqueSuppliers = remember(tabPurchases) {
+        tabPurchases.filter { it.supplierFilterKey.isNotEmpty() }
+            .sortedByDescending { it.date }
+            .distinctBy { it.supplierFilterKey }
+            .map { it.supplierFilterKey to it.supplierName.trim() }
             .sortedBy { it.second.lowercase() }
     }
+    val branchLabel = state.filters.branchIds.firstOrNull()
+        ?.let { id -> uniqueBranches.find { it.first == id }?.second }
+    val supplierLabel = state.filters.supplierIds.firstOrNull()
+        ?.let { id -> uniqueSuppliers.find { it.first == id }?.second }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -185,8 +219,21 @@ fun PurchaseListScreen(
             // no tiene forma de saberlo y nacía siempre como caja general, que es
             // exactamente el faltante de caja que nadie podía explicar.
             if (!showQuickPurchases) {
-                FloatingActionButton(onClick = onNavigateToForm) {
-                    Icon(Icons.Default.Add, contentDescription = "Nueva factura")
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Escanear es el atajo: el primer código dice de qué proveedor es la
+                    // factura. Solo en Facturas — una compra rápida no tiene proveedor.
+                    if (com.bakery.erp.ui.isBarcodeScanSupported()) {
+                        androidx.compose.material3.ExtendedFloatingActionButton(
+                            onClick = onNavigateToScan,
+                            containerColor = BrandColors.Primary,
+                            contentColor = Color.White,
+                            icon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
+                            text = { Text("Escanear factura") }
+                        )
+                    }
+                    FloatingActionButton(onClick = onNavigateToForm) {
+                        Icon(Icons.Default.Add, contentDescription = "Nueva factura")
+                    }
                 }
             }
         },
@@ -230,7 +277,7 @@ fun PurchaseListScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
                     .shadow(4.dp, RoundedCornerShape(28.dp)),
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surface
@@ -239,7 +286,14 @@ fun PurchaseListScreen(
                     value = state.filters.query,
                     onValueChange = { viewModel.updateSearchQuery(it) },
                     placeholder = {
-                        Text("Buscar proveedor, factura o insumo…", color = MaterialTheme.colorScheme.outline)
+                        // Corto y en una línea: el texto largo se partía en dos y la barra
+                        // ocupaba el doble de alto. Insumo y sucursal también se buscan.
+                        Text(
+                            "Proveedor, factura o insumo",
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
@@ -263,14 +317,47 @@ fun PurchaseListScreen(
                 )
             }
 
-            PurchaseKpiRow(
-                kpis = kpis,
-                canSeeAmounts = true,
-                onOverdueClick = { viewModel.showOverdue() },
-                onPendingReceiptClick = { viewModel.toggleStatusFilter(PurchaseDisplayStatus.PENDING_RECEIPT) }
+            PurchaseScopeSelectors(
+                branches = uniqueBranches,
+                suppliers = uniqueSuppliers,
+                filters = state.filters,
+                onBranchSelected = { viewModel.setBranchFilter(it) },
+                onSupplierSelected = { viewModel.setSupplierFilter(it) }
             )
 
             Spacer(Modifier.height(8.dp))
+
+            // Con sucursal, proveedor o búsqueda puestos, la suma de lo filtrado y la deuda
+            // total sin tener que ir abriendo meses y sumando a mano.
+            val hasScope = state.filters.branchIds.isNotEmpty() ||
+                state.filters.supplierIds.isNotEmpty() || state.filters.query.isNotBlank()
+            if (hasScope && canSeeTotals) {
+                PurchaseFilterSummaryCard(
+                    title = listOfNotNull(
+                        supplierLabel,
+                        branchLabel,
+                        state.filters.query.trim().takeIf { it.isNotEmpty() }?.let { "\"$it\"" }
+                    ).joinToString(" · "),
+                    periodLabel = state.filters.periodLabel(),
+                    shownCount = kpis.invoiceCount,
+                    shownTotal = kpis.total,
+                    shownPaid = kpis.paid,
+                    debt = debt,
+                    // Las compras rápidas se pagan al momento; el bloque de deuda solo sale ahí
+                    // si de verdad quedó algo pendiente.
+                    showDebt = !showQuickPurchases || debt.openCount > 0,
+                    onShowOutstanding = { viewModel.showOutstanding() }
+                )
+            } else {
+                PurchaseKpiRow(
+                    kpis = kpis,
+                    canSeeAmounts = canSeeTotals,
+                    onOverdueClick = { viewModel.showOverdue() },
+                    onPendingReceiptClick = { viewModel.toggleStatusFilter(PurchaseDisplayStatus.PENDING_RECEIPT) },
+                    onOutstandingClick = { showDebtSheet = true }.takeIf { canSeeTotals }
+                )
+                Spacer(Modifier.height(8.dp))
+            }
 
             PurchaseQuickFilters(
                 filters = state.filters,
@@ -283,16 +370,18 @@ fun PurchaseListScreen(
             // Deuda vencida que NO está en pantalla. Es el aviso que no puede depender del
             // período: una factura de mayo sin pagar es exactamente la que hay que cobrar en
             // septiembre, y con la lista en "Este mes" no aparecería por ningún lado.
-            val hiddenOverdue = remember(state.purchases, displayed, now) {
+            // Respeta pestaña, sucursal, proveedor y búsqueda: con "Democracia" elegida no
+            // puede avisar de las vencidas de Bombero.
+            val hiddenOverdue = remember(debtScope, displayed, now) {
                 val shown = displayed.mapTo(HashSet()) { it.id }
-                state.purchases.filter {
+                debtScope.filter {
                     it.id !in shown && it.displayStatus(now) == PurchaseDisplayStatus.OVERDUE
                 }
             }
             if (hiddenOverdue.isNotEmpty()) {
                 HiddenOverdueNotice(
                     count = hiddenOverdue.size,
-                    amount = hiddenOverdue.sumOf { it.balanceDue },
+                    amount = hiddenOverdue.sumOf { it.balanceDue }.takeIf { canSeeTotals },
                     onShow = { viewModel.showOverdue() }
                 )
             }
@@ -300,9 +389,9 @@ fun PurchaseListScreen(
             // Resultados fuera del período mostrado: el caso típico de "¿cuándo compré
             // aceite?". Vale para cualquier filtro, no solo para la búsqueda escrita — elegir
             // el chip "Vencida" en un mes sin compras también parecía decir que no hay ninguna.
-            val outsidePeriod = remember(state.purchases, state.filters, displayed, now) {
+            val outsidePeriod = remember(tabPurchases, state.filters, displayed, now) {
                 if (state.filters.query.isBlank() && state.filters.activeCount == 0) 0
-                else state.purchases.applyPurchaseFilters(
+                else tabPurchases.applyPurchaseFilters(
                     state.filters.copy(period = PurchasePeriod.ALL), now
                 ).size - displayed.size
             }
@@ -473,19 +562,28 @@ fun PurchaseListScreen(
     if (showFilterSheet) {
         PurchaseFilterSheet(
             filters = state.filters,
-            branches = uniqueBranches,
-            suppliers = uniqueSuppliers,
-            onToggleBranch = { viewModel.toggleBranchFilter(it) },
-            onToggleSupplier = { viewModel.toggleSupplierFilter(it) },
             onSortSelected = { viewModel.setSort(it) },
             onClear = { viewModel.clearFilters() },
             onDismiss = { showFilterSheet = false }
         )
     }
+
+    if (showDebtSheet && canSeeTotals) {
+        val rows = remember(debtScope, now) { debtScope.debtBySupplier(now) }
+        SupplierDebtSheet(
+            rows = rows,
+            scopeLabel = branchLabel ?: "Todas las sucursales",
+            onPick = { key ->
+                showDebtSheet = false
+                viewModel.showSupplierDebt(key)
+            },
+            onDismiss = { showDebtSheet = false }
+        )
+    }
 }
 
 @Composable
-private fun HiddenOverdueNotice(count: Int, amount: Double, onShow: () -> Unit) {
+private fun HiddenOverdueNotice(count: Int, amount: Double?, onShow: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
         shape = RoundedCornerShape(10.dp),
@@ -497,8 +595,8 @@ private fun HiddenOverdueNotice(count: Int, amount: Double, onShow: () -> Unit) 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "$count factura${if (count != 1) "s" else ""} vencida${if (count != 1) "s" else ""} " +
-                    "por Q${amount.fmtMoney()}",
+                text = "$count factura${if (count != 1) "s" else ""} vencida${if (count != 1) "s" else ""}" +
+                    (amount?.let { " por Q${it.fmtMoney()}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFFB3261E),
@@ -568,11 +666,14 @@ private fun PurchaseCard(purchase: Purchase, now: Long, onClick: () -> Unit, onP
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = purchase.branchName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    // La sucursal como chip azul de marca con letra blanca (INFO/SOLID; BRAND/SOLID es naranja): en texto gris se perdía y es lo
+                    // primero que se busca al revisar compras de varias tiendas. SOLID para
+                    // no confundirse con el chip de estado, que va SOFT.
+                    if (purchase.branchName.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        BrandChip(purchase.branchName, ChipTone.INFO, ChipEmphasis.SOLID)
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Text(
                         text = formatPurchaseDate(purchase.date) +
                             purchase.receivedByName.takeIf { it.isNotBlank() }?.let { " · Registró $it" }.orEmpty(),
@@ -718,14 +819,11 @@ private fun PurchaseTableRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = purchase.branchName,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.15f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Box(modifier = Modifier.weight(0.15f).padding(end = 6.dp)) {
+            if (purchase.branchName.isNotBlank()) {
+                BrandChip(purchase.branchName, ChipTone.INFO, ChipEmphasis.SOLID)
+            }
+        }
         Column(modifier = Modifier.weight(0.14f)) {
             Text(
                 text = formatPurchaseDate(purchase.date),

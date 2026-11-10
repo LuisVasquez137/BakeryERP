@@ -40,5 +40,11 @@ interface ProductRepository {
      * tanto.
      */
     suspend fun updatePurchaseFormats(companyId: String, product: Product)
+
+    /**
+     * Le pone código de barras al producto (el de la unidad suelta) sin reescribirlo: lo usa
+     * el escaneo de factura al ligar un código nuevo a un producto que ya existía.
+     */
+    suspend fun updateProductBarcode(companyId: String, productId: String, barcode: String)
     suspend fun uploadImage(imageBytes: ByteArray, productId: String): String
 }

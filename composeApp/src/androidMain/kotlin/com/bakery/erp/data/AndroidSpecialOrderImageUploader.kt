@@ -13,7 +13,7 @@ class AndroidSpecialOrderImageUploader(
         specialLineKey: String
     ): String {
         val ref = storage.reference.child("specialOrders/$companyId/$specialLineKey.jpg")
-        ref.putData(Data(bytes))
+        ref.putData(Data(ImageCompressor.compress(bytes)))
         return ref.getDownloadUrl()
     }
 }

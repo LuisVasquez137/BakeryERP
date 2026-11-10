@@ -34,6 +34,12 @@ import kotlin.time.Instant
  *   anote. Es una sola cuenta (no se escoge cuál dueño): sale **a costo**, se descuenta del sueldo
  *   en Tesorería ([adminAccountStatus]) y el aviso les llega a todos los dueños.
  *
+ * - [CounterRemovalKind.RESTAURANT] — lo que la cocina del restaurante toma del mostrador (nov
+ *   2026): sobre todo el huevo, que va en muchos platillos y en cantidades que cambian, y por eso
+ *   se anota por cartón y no en "Pan en platillos". Sin PIN ni cuota, **a costo**, Kardex
+ *   [FinishedMovementType.CONSUMO_RESTAURANTE] (el mismo del pan de los platillos). El huevo baja
+ *   el insumo de la sucursal, como en la venta.
+ *
  * Lo que no se registra igual aparece: en el conteo de cierre falta pan, y en el pan por grupo
  * ese faltante se le cuenta a la caja como venta — le falta efectivo.
  *
@@ -98,8 +104,20 @@ data class CounterRemovalLine(
     /** Costo promedio del inventario de tienda al momento de sacarlo. */
     val unitCost: Double = 0.0,
     /** Precio de venta al público al momento de sacarlo. */
-    val unitPrice: Double = 0.0
+    val unitPrice: Double = 0.0,
+    /**
+     * Producto respaldado por un insumo (el huevo): no tiene inventario de tienda, la salida
+     * baja el insumo de la sucursal, igual que la venta. Vacío = terminado normal.
+     */
+    val linkedIngredientId: String = "",
+    val linkedIngredientName: String = "",
+    /** Unidades del insumo por cada una que sale (0 = 1). */
+    val ingredientUnitsPerSale: Double = 0.0
 ) {
+    val isIngredientBacked: Boolean get() = linkedIngredientId.isNotEmpty()
+    val ingredientUnitsConsumed: Double
+        get() = quantity * (ingredientUnitsPerSale.takeIf { it > 0.0 } ?: 1.0)
+
     val costValue: Double get() = quantity * unitCost
     val priceValue: Double get() = quantity * unitPrice
 }
@@ -117,6 +135,8 @@ object CounterRemovalKind {
     const val STAFF_BREAD = "STAFF_BREAD"
     /** Lo que se llevan los dueños, a costo, a cuenta del sueldo (nov 2026). */
     const val ADMIN_ACCOUNT = "ADMIN_ACCOUNT"
+    /** Lo que se lleva la cocina del restaurante (el huevo por cartón), a costo (nov 2026). */
+    const val RESTAURANT = "RESTAURANT"
 
     fun label(kind: String) = when (kind) {
         DAMAGED -> "Venía mal"
@@ -125,6 +145,7 @@ object CounterRemovalKind {
         COURTESY -> "Regalo"
         STAFF_BREAD -> "Pan de colaborador"
         ADMIN_ACCOUNT -> "A cuenta del administrador"
+        RESTAURANT -> "Para el restaurante"
         else -> kind
     }
 
@@ -140,6 +161,7 @@ object CounterRemovalKind {
         COURTESY -> FinishedMovementType.CORTESIA
         STAFF_BREAD -> FinishedMovementType.PAN_COLABORADOR
         ADMIN_ACCOUNT -> FinishedMovementType.CUENTA_ADMINISTRADOR
+        RESTAURANT -> FinishedMovementType.CONSUMO_RESTAURANTE
         else -> FinishedMovementType.MERMA
     }
 }
@@ -223,6 +245,8 @@ fun counterRemovalError(
                 "No hay costo registrado para ${lines.first { it.unitCost <= 0.0 }.productName}"
             else -> null
         }
+        // Sin control propio: es consumo de la empresa y queda a nombre de quien lo registró.
+        CounterRemovalKind.RESTAURANT -> null
         CounterRemovalKind.COURTESY -> {
             val value = roundMoney(lines.sumOf { it.priceValue })
             val left = roundMoney(courtesyQuota - courtesyUsedToday)
@@ -268,7 +292,7 @@ fun accidentForgiveBlocker(removal: CounterRemoval, forgiverEmployeeId: String):
 
 /** Una línea por cada caso, para el cierre de turno: "3 venía mal · 1 accidente (Ana) · …". */
 fun counterRemovalSummary(removals: List<CounterRemoval>): List<String> =
-    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT)
+    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT)
         .mapNotNull { kind ->
             val ofKind = removals.filter { it.kind == kind }
             if (ofKind.isEmpty()) return@mapNotNull null
@@ -308,7 +332,9 @@ data class CounterRemovalPersonStat(
     /** A precio de venta, como los regalos: "se llevó Q2 de pan". */
     val staffBreadValue: Double = 0.0,
     /** A cuenta del administrador, a costo (un solo renglón "Administrador", no la cajera). */
-    val adminAccountCost: Double = 0.0
+    val adminAccountCost: Double = 0.0,
+    /** Para el restaurante, a costo (cuenta para quien lo registró). */
+    val restaurantCost: Double = 0.0
 )
 
 fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalPersonStat> {
@@ -335,6 +361,7 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
                 val key = r.createdByEmployeeId.takeIf { it.isNotEmpty() }?.let { "e:$it" } ?: "u:${r.createdByUserId}"
                 upd(key, r.createdByUserName) {
                     if (r.kind == CounterRemovalKind.COURTESY) it.copy(courtesyValue = it.courtesyValue + r.totalPrice)
+                    else if (r.kind == CounterRemovalKind.RESTAURANT) it.copy(restaurantCost = it.restaurantCost + r.totalCost)
                     else if (r.kind == CounterRemovalKind.SPOILED)
                         it.copy(spoiledUnits = it.spoiledUnits + r.totalUnits, spoiledCost = it.spoiledCost + r.totalCost)
                     else it.copy(damagedUnits = it.damagedUnits + r.totalUnits, damagedCost = it.damagedCost + r.totalCost)
@@ -342,7 +369,7 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
             }
         }
     }
-    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue + it.adminAccountCost }
+    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue + it.adminAccountCost + it.restaurantCost }
 }
 
 // ── A cuenta del administrador ───────────────────────────────────────────────

@@ -447,7 +447,7 @@ private fun InventarioTab(
             PlaceholderSection(
                 icon = Icons.Default.EventNote,
                 title = "Sin stock registrado",
-                subtitle = "AparecerÃ¡ aquÃ­ cuando registres la primera compra de este insumo"
+                subtitle = "Aparecerá aquí cuando registres la primera compra de este insumo"
             )
         else -> {
             state.selectedIngredientStocks!!.forEach { bs ->
@@ -788,7 +788,7 @@ private fun KardexTab(
             PlaceholderSection(
                 icon = Icons.Default.SwapVert,
                 title = "Sin movimientos",
-                subtitle = "Los ingresos aparecerÃ¡n aquÃ­ al registrar compras"
+                subtitle = "Los ingresos aparecerán aquí al registrar compras"
             )
         else -> {
             // Tabla de movimientos
@@ -888,7 +888,7 @@ private fun PurchaseFormatCard(format: PurchaseFormat) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = format.description.ifEmpty { "Sin descripciÃ³n" },
+                            text = format.label,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )

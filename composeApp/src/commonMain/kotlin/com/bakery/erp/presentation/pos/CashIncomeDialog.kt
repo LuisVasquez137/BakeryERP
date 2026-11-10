@@ -1,9 +1,12 @@
 package com.bakery.erp.presentation.pos
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -17,11 +20,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.CashMovementType
 import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.User
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmt
 
 /**
@@ -36,6 +41,12 @@ import com.bakery.erp.util.fmt
  * era del negocio y solo cambió de bolsillo; lo que puso alguien de su cuenta todavía no. Se
  * guardan como dos tipos de movimiento que el modelo ya tenía (`FUND_ADDITION` y `DEPOSIT`) en
  * vez de un campo nuevo, así el cuadre y el cierre del día los suman sin enterarse del cambio.
+ *
+ * **El origen no viene marcado** (nov 2026). Venía "De caja general" por defecto y una cajera
+ * anotó aquí ventas de producto sin existencia ("magdalena de almendra"): la gaveta cuadraba,
+ * pero la caja general bajó sin que saliera nada de ella, y la venta y el inventario no se
+ * enteraron. Obligar a elegir hace que lea las dos opciones, y el aviso de arriba le dice
+ * dónde va una venta.
  *
  * Lo que este diálogo NO hace es traslados entre dos cajas: eso es `CashTransferDialog`, que
  * escribe los dos movimientos espejo para que el dinero no aparezca duplicado. Acá el otro
@@ -52,12 +63,11 @@ fun CashIncomeDialog(
 ) {
     var amountText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
-    // El default es la caja central: es de lejos el caso más frecuente, y dejar sin marcar
-    // obligaría a elegir siempre algo que casi siempre es lo mismo.
-    var fromGeneral by remember { mutableStateOf(true) }
+    // Sin elegir a propósito (ver arriba): null hasta que la cajera toque uno.
+    var fromGeneral by remember { mutableStateOf<Boolean?>(null) }
 
     val amount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val valid = amount > 0.0 && reason.isNotBlank()
+    val valid = amount > 0.0 && reason.isNotBlank() && fromGeneral != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -69,6 +79,16 @@ fun CashIncomeDialog(
                         "es una venta.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "¿Vendiste algo? Cóbralo en la caja, no aquí, aunque diga que no hay " +
+                        "existencia. Si lo anotas aquí, la venta y el inventario no lo cuentan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BrandColors.AccentDeep,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth()
+                        .background(BrandColors.AccentSoft, RoundedCornerShape(8.dp))
+                        .padding(10.dp)
                 )
                 OutlinedTextField(
                     value = amountText,
@@ -89,23 +109,23 @@ fun CashIncomeDialog(
                 Text("¿De dónde viene?", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = fromGeneral,
+                        selected = fromGeneral == true,
                         onClick = { fromGeneral = true },
                         label = { Text("De caja general") }
                     )
                     FilterChip(
-                        selected = !fromGeneral,
+                        selected = fromGeneral == false,
                         onClick = { fromGeneral = false },
                         label = { Text("Otros") }
                     )
                 }
                 Text(
-                    if (fromGeneral) {
-                        "Dinero que baja de la caja central. Ya era del negocio; solo cambió " +
-                            "de lugar."
-                    } else {
-                        "Cualquier otro origen: alguien repuso, un adelanto, un sobrante " +
-                            "devuelto. Escribí en la razón de quién vino."
+                    when (fromGeneral) {
+                        true -> "Dinero que el dueño o la caja central mandó a esta gaveta (cambio). " +
+                            "Se descuenta de la caja general."
+                        false -> "Cualquier otro origen: alguien repuso, un adelanto, un sobrante " +
+                            "devuelto. Escribe en la razón de quién vino."
+                        null -> "Elige de dónde viene el dinero."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -119,7 +139,7 @@ fun CashIncomeDialog(
                     viewModel.addMovement(
                         companyId = companyId,
                         sessionId = session.id,
-                        type = if (fromGeneral) CashMovementType.FUND_ADDITION
+                        type = if (fromGeneral == true) CashMovementType.FUND_ADDITION
                                else CashMovementType.DEPOSIT,
                         amount = amount,
                         reason = reason.trim(),

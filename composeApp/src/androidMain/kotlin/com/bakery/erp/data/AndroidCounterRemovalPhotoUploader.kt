@@ -9,7 +9,7 @@ class AndroidCounterRemovalPhotoUploader(
 ) : CounterRemovalPhotoUploader {
     override suspend fun upload(bytes: ByteArray, companyId: String, removalId: String): String {
         val ref = storage.reference.child("companies/$companyId/counterRemovals/$removalId.jpg")
-        ref.putData(Data(bytes))
+        ref.putData(Data(ImageCompressor.compress(bytes)))
         return ref.getDownloadUrl()
     }
 }

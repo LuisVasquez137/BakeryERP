@@ -995,8 +995,8 @@ private fun PurchaseLineRow(line: PurchaseLine, imageUrl: String? = null) {
             }
             Column(Modifier.weight(1f)) {
                 Text(line.itemName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (line.packageDescription.isNotEmpty()) {
-                    Text(line.packageDescription, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (line.packageDescription.isNotEmpty() || line.brand.isNotEmpty()) {
+                    Text(listOf(line.brand, line.packageDescription).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

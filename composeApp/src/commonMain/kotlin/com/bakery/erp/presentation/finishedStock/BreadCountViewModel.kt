@@ -1,9 +1,20 @@
 package com.bakery.erp.presentation.finishedStock
 
+import com.bakery.erp.model.isPresentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.domain.BranchRepository
 import com.bakery.erp.domain.BreadCountRepository
+import com.bakery.erp.domain.NotificationRepository
+import com.bakery.erp.domain.report.COUNT_SHORTAGE_ALERT_THRESHOLD
+import com.bakery.erp.model.AppNotification
+import com.bakery.erp.model.BreadCountReason
+import com.bakery.erp.model.NotificationTarget
+import com.bakery.erp.model.NotificationType
+import com.bakery.erp.model.Permission
+import com.bakery.erp.model.effectiveWaste
+import com.bakery.erp.util.fmt
+import com.bakery.erp.util.fmtMoney
 import com.bakery.erp.domain.ProductRepository
 import com.bakery.erp.model.Branch
 import com.bakery.erp.model.BranchCapability
@@ -38,6 +49,13 @@ data class BreadCountUiState(
     val isGroupWindowLoading: Boolean = false,
     /** Foto de cada producto (id → url) para reconocerlo de un vistazo al contar. */
     val productImages: Map<String, String> = emptyMap(),
+    /** productId → nombre actual en el catálogo (manda sobre el guardado en la línea). */
+    val productNames: Map<String, String> = emptyMap(),
+    /**
+     * Presentaciones de cada pan base (id del base → [nombre corto, unidades]): "Bolsa x5", 5.
+     * Con esto se cuenta "3 bolsas + 2 sueltas" y el conteo guarda 17 unidades.
+     */
+    val packSizes: Map<String, List<Pair<String, Double>>> = emptyMap(),
     val yearMonth: String = "",
     val isLoading: Boolean = false,
     val error: String? = null,
@@ -45,10 +63,17 @@ data class BreadCountUiState(
     val isClosed: Boolean = false
 )
 
+/** "Bolsa x5" a partir de la presentación: su unidad si la tiene, si no "Paquete". */
+private fun presentationShortName(p: com.bakery.erp.model.Product): String {
+    val unit = p.unit.trim().trimEnd('.').ifBlank { "Paquete" }.replaceFirstChar { it.uppercase() }
+    return "$unit x${p.stockUnitsPerSale.fmt(0)}"
+}
+
 class BreadCountViewModel(
     private val repo: BreadCountRepository,
     private val branchRepository: BranchRepository,
-    private val productRepository: ProductRepository
+    private val productRepository: ProductRepository,
+    private val notificationRepository: NotificationRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BreadCountUiState())
@@ -167,7 +192,17 @@ class BreadCountViewModel(
             runCatching { productRepository.getProducts(companyId) }.onSuccess { products ->
                 val images = products.mapNotNull { p -> p.imageUrl?.takeIf { it.isNotBlank() }?.let { p.id to it } }
                     .toMap()
-                _uiState.update { it.copy(productImages = images) }
+                // Nombre actual del catálogo: la línea guarda el del stock de la tienda, que no se
+                // entera cuando se renombra el producto.
+                val names = products.filter { it.name.isNotBlank() }.associate { it.id to it.name }
+                val packs = products.filter { it.active && it.isPresentation }
+                    .groupBy { it.stockFromProductId }
+                    .mapValues { (_, ps) ->
+                        ps.sortedBy { it.stockUnitsPerSale }
+                            .map { p -> presentationShortName(p) to p.stockUnitsPerSale }
+                            .distinctBy { it.second }
+                    }
+                _uiState.update { it.copy(productImages = images, productNames = names, packSizes = packs) }
             }
         }
     }
@@ -200,10 +235,36 @@ class BreadCountViewModel(
                 repo.closeCount(companyId, countId, notes, currentUser.id, currentUser.displayName)
             }.onSuccess { closed ->
                 _uiState.update { it.copy(isLoading = false, currentCount = closed, isClosed = true) }
+                // El aviso no frena el cierre: si falla, el faltante igual sale en el reporte.
+                if (closed.totalShortageValue > COUNT_SHORTAGE_ALERT_THRESHOLD) {
+                    viewModelScope.launch { runCatching { notifyShortage(companyId, closed, currentUser) } }
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, error = err.message) }
             }
         }
+    }
+
+    /** Más de Q50 de faltante en una noche: al dueño, con lo que más pesó. */
+    private suspend fun notifyShortage(companyId: String, count: BreadCount, user: User) {
+        val top = repo.getLines(companyId, count.id)
+            .filter { it.effectiveWaste > 0.0 }
+            .sortedByDescending { it.effectiveWaste * it.unitCostSnapshot }
+        val detail = top.take(3).joinToString(" · ") { l ->
+            "${l.effectiveWaste.fmt(0)} ${l.productName} (${BreadCountReason.label(l.reason.ifBlank { BreadCountReason.DESCONOCIDO })}" +
+                (if (l.reasonNote.isNotBlank()) ": ${l.reasonNote}" else "") + ")"
+        } + if (top.size > 3) " · y ${top.size - 3} más" else ""
+        notificationRepository.push(companyId, AppNotification(
+            type = NotificationType.COUNT_SHORTAGE,
+            title = "Faltante de Q ${count.totalShortageValue.fmtMoney(2)} en ${count.branchName}",
+            body = "Contó ${user.displayName} · $detail",
+            targetBranchIds = listOf(count.branchId),
+            requiredPermission = Permission.VIEW_COUNT_SHORTAGES.name,
+            targetScreen = NotificationTarget.BREAD_COUNT,
+            targetId = count.id,
+            createdByUserId = user.id,
+            createdByUserName = user.displayName
+        ))
     }
 
     fun clearCreatedId() { _uiState.update { it.copy(createdOrResumedId = null) } }

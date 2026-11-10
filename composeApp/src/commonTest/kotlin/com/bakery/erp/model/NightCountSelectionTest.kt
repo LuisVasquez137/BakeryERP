@@ -57,4 +57,19 @@ class NightCountSelectionTest {
         val b = pick(seed = 2).filter { it.reason == CountPickReason.RANDOM }.map { it.stock.productId }.toSet()
         assertTrue(a != b)
     }
+
+    @Test
+    fun productsWithoutOwnStockNeverEnter() {
+        // El cartón de huevo vende del insumo: un saldo viejo de terminado, aunque sea caro o
+        // negativo, no se cuenta (cada venta salía como merma).
+        val picks = selectNightCountProducts(
+            stocks + listOf(st("carton", 6.5), st("medio", -2.0)),
+            groupProductIds = emptySet(),
+            salePriceById = mapOf("carton" to 42.0),
+            lastDifferenceValue = mapOf("carton" to 99.0),
+            random = Random(1),
+            excludedProductIds = setOf("carton", "medio")
+        ).map { it.stock.productId }
+        assertTrue("carton" !in picks && "medio" !in picks)
+    }
 }

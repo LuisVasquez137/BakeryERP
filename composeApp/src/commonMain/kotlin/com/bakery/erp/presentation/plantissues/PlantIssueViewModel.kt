@@ -362,6 +362,11 @@ class PlantIssueViewModel(
  */
 const val PLANT_ISSUE_MOVEMENT_TYPE = "CONSUMO"
 
+/** Kardex del insumo cuando un producto respaldado (el huevo) sale del mostrador sin venderse. */
+const val COUNTER_REMOVAL_MOVEMENT_TYPE = "SALIDA_MOSTRADOR"
+/** Insumo que se llevó la cocina del restaurante desde el mostrador (el cartón de huevos). */
+const val RESTAURANT_MOVEMENT_TYPE = "CONSUMO_RESTAURANTE"
+
 /** Etiqueta legible de un tipo de movimiento del Kardex. */
 fun stockMovementTypeLabel(type: String): String = when (type) {
     "COMPRA" -> "Compra"
@@ -370,6 +375,8 @@ fun stockMovementTypeLabel(type: String): String = when (type) {
     "VENTA" -> "Venta"
     PLANT_ISSUE_MOVEMENT_TYPE -> "Consumo de planta"
     STOCK_TRANSFER_MOVEMENT_TYPE -> "Traslado"
+    COUNTER_REMOVAL_MOVEMENT_TYPE -> "Salida de mostrador"
+    RESTAURANT_MOVEMENT_TYPE -> "Restaurante"
     else -> type
 }
 

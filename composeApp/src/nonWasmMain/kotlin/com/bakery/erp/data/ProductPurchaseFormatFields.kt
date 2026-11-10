@@ -24,7 +24,8 @@ internal fun productPurchaseFormatFields(formats: List<PurchaseFormat>): Map<Str
     "purchaseFormatUnitsPerPackage" to formats.map { it.unitsPerPackage },
     "purchaseFormatPackageCosts" to formats.map { it.packageCost },
     "purchaseFormatDefaults" to formats.map { it.isDefault },
-    "purchaseFormatSupplierItemNames" to formats.map { it.supplierItemName }
+    "purchaseFormatSupplierItemNames" to formats.map { it.supplierItemName },
+    "purchaseFormatBarcodes" to formats.map { it.barcode }
 )
 
 internal fun DocumentSnapshot.readProductPurchaseFormats(): List<PurchaseFormat> = runCatching {
@@ -37,6 +38,7 @@ internal fun DocumentSnapshot.readProductPurchaseFormats(): List<PurchaseFormat>
     val costs = get<List<Double>?>("purchaseFormatPackageCosts") ?: emptyList()
     val defaults = get<List<Boolean>?>("purchaseFormatDefaults") ?: emptyList()
     val invoiceNames = runCatching { get<List<String>?>("purchaseFormatSupplierItemNames") }.getOrNull() ?: emptyList()
+    val barcodes = runCatching { get<List<String>?>("purchaseFormatBarcodes") }.getOrNull() ?: emptyList()
     ids.indices.map { i ->
         PurchaseFormat(
             id = ids[i],
@@ -47,7 +49,8 @@ internal fun DocumentSnapshot.readProductPurchaseFormats(): List<PurchaseFormat>
             unitsPerPackage = perPackage.getOrElse(i) { 1.0 },
             packageCost = costs.getOrElse(i) { 0.0 },
             isDefault = defaults.getOrElse(i) { false },
-            supplierItemName = invoiceNames.getOrElse(i) { "" }
+            supplierItemName = invoiceNames.getOrElse(i) { "" },
+            barcode = barcodes.getOrElse(i) { "" }
         )
     }
 }.getOrElse { emptyList() }

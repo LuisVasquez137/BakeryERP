@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.finishedStock
 
+import androidx.compose.runtime.mutableStateListOf
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -46,11 +47,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +67,7 @@ import com.bakery.erp.model.BreadCountLine
 import com.bakery.erp.model.Permission
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.model.BreadCountReason
+import com.bakery.erp.domain.report.COUNT_SHORTAGE_ALERT_THRESHOLD
 import com.bakery.erp.model.BreadCountStatus
 import com.bakery.erp.model.isCountingStep
 import com.bakery.erp.model.GroupAllocation
@@ -76,6 +80,8 @@ import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.ProductImage
 import com.bakery.erp.util.fmt
 import com.bakery.erp.util.fmtMoney
+import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -117,7 +123,12 @@ fun BreadCountFormScreen(
     }
 
     val header = state.currentCount
-    val lines = state.currentLines
+    // Nombre actual del catálogo sobre el que se guardó al crear el conteo (renombres).
+    val lines = remember(state.currentLines, state.productNames) {
+        state.currentLines.map { l ->
+            state.productNames[l.productId]?.let { l.copy(productName = it) } ?: l
+        }
+    }
     val isClosed = header?.status == BreadCountStatus.CLOSED
     // Conteo a ciegas: paso 1 contar (sin esperado, sin diferencias), paso 2 revisar (números
     // bloqueados, recién ahí se ve qué falta y se pone la razón).
@@ -131,19 +142,31 @@ fun BreadCountFormScreen(
     // solo el resto es merma. Cerrado, manda lo que quedó escrito en la línea.
     val allocation = remember(lines, window) {
         if (window == null) GroupAllocation()
-        else allocateGroupSales(window.unitsByGroup, window.groupProductIds, lines, window.staffUnitsByGroup)
+        else allocateGroupSales(window.unitsByGroup, window.groupProductIds, lines, window.staffUnitsByGroup, window.restaurantUnitsByGroup)
     }
     fun soldOf(line: BreadCountLine) =
         if (isClosed) line.soldAsGroup else allocation.soldOf(line.productId)
     // Pan de colaborador anotado en caja: tampoco es merma.
     fun staffOf(line: BreadCountLine) =
         if (isClosed) line.staffBread else allocation.staffOf(line.productId)
-    fun wasteOf(line: BreadCountLine) = (line.shortage - soldOf(line) - staffOf(line)).coerceAtLeast(0.0)
+    // Pan de grupo de los platillos del restaurante ("Pan pequeño"): tampoco es merma.
+    fun restaurantOf(line: BreadCountLine) =
+        if (isClosed) line.restaurantBread else allocation.restaurantOf(line.productId)
+    fun wasteOf(line: BreadCountLine) =
+        (line.shortage - soldOf(line) - staffOf(line) - restaurantOf(line)).coerceAtLeast(0.0)
     val totalShortage = lines.sumOf { wasteOf(it) * it.unitCostSnapshot }
     val totalSurplus = lines.filter { it.difference > 0 }
         .sumOf { it.difference * it.unitCostSnapshot }
-    // La razón se pide solo sobre la merma: el pan que se vendió como grupo no se perdió.
-    val missingReasons = lines.filter { wasteOf(it) > 0 && it.reason.isBlank() }
+    // La razón se pide solo sobre la merma de los productos sueltos. El pan de grupo no: la
+    // encargada no sabe qué tipo se vendió, y lo que falta va en el cuadre del grupo (caja vs
+    // conteo), que es lo que de verdad dice si se contó bien.
+    fun isGroupLine(line: BreadCountLine) = groupOfProduct[line.productId] != null
+    val missingReasons = lines.filter { !isGroupLine(it) && wasteOf(it) > 0 && it.reason.isBlank() }
+    val missingNotes = lines.filter {
+        !isGroupLine(it) && wasteOf(it) > 0 && BreadCountReason.needsNote(it.reason) && it.reasonNote.isBlank()
+    }
+    // Pan de grupo que faltó y no se cobró (en unidades): sale en el cuadre, no pide razón.
+    val groupUncollected = lines.filter { isGroupLine(it) }.sumOf { wasteOf(it) }
 
     Scaffold(
         topBar = {
@@ -218,8 +241,8 @@ fun BreadCountFormScreen(
                         GroupSalesCard(
                             window = window,
                             allocation = allocation,
+                            lines = lines,
                             isClosed = isClosed,
-                            closedUnexplained = header.unexplainedGroupUnits,
                             isRefreshing = state.isGroupWindowLoading,
                             onRefresh = { viewModel.refreshGroupSales(companyId, countId) }
                         )
@@ -242,18 +265,25 @@ fun BreadCountFormScreen(
                     if (reviewing) item(key = "review") {
                         Text(
                             "Ya no se pueden cambiar los números. ${lines.size - shown.size} productos cuadraron; " +
-                                "abajo los que no. Poné la razón de lo que falta y cerrá.",
+                                "abajo los que no. El pan de grupo se cuadra arriba contra la caja; " +
+                                "a los demás productos poneles la razón de lo que falta y cerrá.",
                             style = MaterialTheme.typography.bodySmall,
                             color = BrandColors.TextSlate
                         )
+                        Spacer(Modifier.height(8.dp))
+                        ShortageMonitoredNotice()
                     }
+                    // Conteos viejos (sin paso de revisión): el aviso va arriba de la lista.
+                    if (!isClosed && !counting && !reviewing) item(key = "monitored") { ShortageMonitoredNotice() }
                     items(shown, key = { it.id }) { line ->
                         LineRow(
                             line = line,
                             imageUrl = state.productImages[line.productId],
+                            packs = state.packSizes[line.productId].orEmpty(),
                             groupName = groupOfProduct[line.productId]?.let { window?.groupNames?.get(it) },
                             soldAsGroup = soldOf(line),
                             staffBread = staffOf(line),
+                            restaurantBread = restaurantOf(line),
                             readOnly = isClosed,
                             blind = counting,
                             countLocked = reviewing,
@@ -297,7 +327,7 @@ fun BreadCountFormScreen(
                     ) {
                         Button(
                             onClick = { showConfirm = true },
-                            enabled = !state.isLoading && missingReasons.isEmpty(),
+                            enabled = !state.isLoading && missingReasons.isEmpty() && missingNotes.isEmpty(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Save, null)
@@ -311,7 +341,13 @@ fun BreadCountFormScreen(
                         if (missingReasons.isNotEmpty()) {
                             Spacer(Modifier.height(4.dp))
                             Text("Falta razón en ${missingReasons.size} producto(s).",
-                                color = Color(0xFFB00020),
+                                color = BrandColors.Danger,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (missingNotes.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("«Desconocido» y «Otro» necesitan nota: falta en ${missingNotes.size} producto(s).",
+                                color = BrandColors.Danger,
                                 style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -352,10 +388,16 @@ fun BreadCountFormScreen(
                     (if (allocation.totalAllocated > 0)
                         "Se registrarán como venta ${allocation.totalAllocated.fmt(0)} panes vendidos por grupo, " +
                             "repartidos según lo que falta de cada uno. " else "") +
+                    (if (groupUncollected > 0)
+                        "Quedan ${groupUncollected.fmt(0)} panes de grupo que faltan y no se cobraron. " else "") +
                     (if (canSeeValue) "Se aplicarán las mermas (Q ${totalShortage.fmtMoney(2)}) y " +
                         "los sobrantes (Q ${totalSurplus.fmtMoney(2)}) al stock terminado. "
                     else "Se aplicarán las mermas y los sobrantes al stock terminado. ") +
-                    "Las ventas de grupo se vuelven a leer al cerrar."
+                    "Las ventas de grupo se vuelven a leer al cerrar.\n\n" +
+                    (if (totalShortage > COUNT_SHORTAGE_ALERT_THRESHOLD)
+                        "Este faltante pasa de Q ${COUNT_SHORTAGE_ALERT_THRESHOLD.fmt(0)}: al cerrar le llega un aviso al Supervisor " +
+                            "con cada producto, su razón y quién contó."
+                    else "El Supervisor revisa los faltantes de cada conteo con su razón y quién contó.")
                 )
             },
             confirmButton = {
@@ -366,6 +408,27 @@ fun BreadCountFormScreen(
             },
             dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Revisar otra vez") } }
         )
+    }
+}
+
+/** Que quien cuenta sepa que el faltante se lee: si cree que no importa, pone cualquier cosa. */
+@Composable
+private fun ShortageMonitoredNotice() {
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = BrandColors.PrimaryContainer)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("El Supervisor revisa cada faltante", fontWeight = FontWeight.SemiBold, color = BrandColors.Primary,
+                style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Ve qué faltó, la razón, la nota y quién contó. Si una noche falta más de " +
+                    "Q ${COUNT_SHORTAGE_ALERT_THRESHOLD.fmt(0)}, le llega un aviso al teléfono. " +
+                    "«Desconocido» y «Otro» necesitan nota: contá qué creés que pasó.",
+                style = MaterialTheme.typography.bodySmall,
+                color = BrandColors.TextSlate
+            )
+        }
     }
 }
 
@@ -382,8 +445,8 @@ private fun KpiBox(label: String, value: String, color: Color) {
 private fun GroupSalesCard(
     window: GroupSalesWindow,
     allocation: GroupAllocation,
+    lines: List<BreadCountLine>,
     isClosed: Boolean,
-    closedUnexplained: Double,
     isRefreshing: Boolean,
     onRefresh: () -> Unit
 ) {
@@ -408,28 +471,47 @@ private fun GroupSalesCard(
                     }
                 }
             }
+            val groupOfProduct = window.groupOfProduct
+            // Cuadre: lo que dice la caja (cobrado + colaboradores) contra lo que dice el conteo
+            // (lo que falta del estante). Si cuadra, se contó bien; la diferencia es el dato.
             window.groupProductIds.keys.forEach { gid ->
                 val sold = allocation.soldByGroup[gid] ?: window.unitsByGroup[gid] ?: 0.0
                 val staff = allocation.staffByGroup[gid] ?: window.staffUnitsByGroup[gid] ?: 0.0
-                val missing = allocation.shortageByGroup[gid] ?: 0.0
-                val waste = (missing - sold - staff).coerceAtLeast(0.0)
-                Text(
-                    "${window.groupNames[gid].orEmpty()}: vendidos ${sold.fmt(0)} · " +
-                        (if (staff > 0) "colaboradores ${staff.fmt(0)} · " else "") +
-                        "faltan ${missing.fmt(0)} en el conteo" +
-                        if (waste > 0) " → ${waste.fmt(0)} de merma" else "",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            val unexplained = if (isClosed) closedUnexplained else allocation.totalUnexplained
-            if (unexplained > 0) {
-                Text(
-                    "Se vendieron o dieron a colaboradores ${unexplained.fmt(0)} panes de grupo más de los que faltan. " +
-                        "Revisá el conteo, o si entró pan sin registrar su recepción.",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BrandColors.AccentDeep
-                )
+                val restaurant = allocation.restaurantByGroup[gid] ?: window.restaurantUnitsByGroup[gid] ?: 0.0
+                val byRegister = sold + staff + restaurant
+                val byCount = lines.filter { groupOfProduct[it.productId] == gid }.sumOf { it.shortage }
+                val gap = byCount - byRegister
+                val price = window.groupUnitPrices[gid] ?: 0.0
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(window.groupNames[gid].orEmpty(), fontWeight = FontWeight.SemiBold)
+                    ReconRow("Vendido según caja", sold)
+                    if (restaurant > 0) ReconRow("Platillos del restaurante", restaurant)
+                    if (staff > 0) ReconRow("Pan de colaboradores", staff)
+                    ReconRow("Vendido según el conteo (lo que falta)", byCount)
+                    Spacer(Modifier.height(2.dp))
+                    when {
+                        abs(gap) < 0.5 -> Text("Cuadra: se contó todo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold, color = BrandColors.Success)
+                        gap > 0 -> Text(
+                            "Faltan ${gap.fmt(0)} panes que no se cobraron" +
+                                (if (price > 0) " (Q ${(gap * price).fmtMoney(2)})" else "") +
+                                ". Puede ser pan mal contado, regalado o vendido sin cobrar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold, color = BrandColors.Danger)
+                        else -> Text(
+                            "Se cobraron ${(-gap).fmt(0)} panes más de los que faltan. " +
+                                "Revisá el conteo, o si entró pan sin registrar su recepción.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold, color = BrandColors.AccentDeep)
+                    }
+                }
             }
             if (!isClosed) {
                 Text(
@@ -443,12 +525,23 @@ private fun GroupSalesCard(
 }
 
 @Composable
+private fun ReconRow(label: String, units: Double) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate,
+            modifier = Modifier.weight(1f))
+        Text(units.fmt(0), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun LineRow(
     line: BreadCountLine,
     imageUrl: String?,
+    packs: List<Pair<String, Double>> = emptyList(),
     groupName: String?,
     soldAsGroup: Double,
     staffBread: Double,
+    restaurantBread: Double = 0.0,
     readOnly: Boolean,
     blind: Boolean = false,
     countLocked: Boolean = false,
@@ -464,12 +557,48 @@ private fun LineRow(
             else -> line.countedStock.fmt(0)
         })
     }
+    // La nota vive en la pantalla y se guarda medio segundo después de dejar de escribir. Antes
+    // cada letra iba a Firestore y el listener devolvía versiones viejas del texto mientras se
+    // seguía tecleando: se "escribían solas" letras ya borradas o repetidas.
+    var noteText by rememberSaveable(line.id) { mutableStateOf(line.reasonNote) }
+    val latestLine by rememberUpdatedState(line)
+    val latestOnChange by rememberUpdatedState(onChange)
+    LaunchedEffect(line.id, noteText) {
+        if (noteText == latestLine.reasonNote) return@LaunchedEffect
+        delay(500)
+        latestOnChange(latestLine.copy(reasonNote = noteText))
+    }
+    // Si el renglón sale de la lista (scroll) antes del medio segundo, que no se pierda la nota.
+    DisposableEffect(line.id) {
+        onDispose {
+            if (noteText != latestLine.reasonNote) latestOnChange(latestLine.copy(reasonNote = noteText))
+        }
+    }
+    // Todo guardado del renglón lleva la nota que se ve, no la que traía el listener.
+    val emit: (BreadCountLine) -> Unit = { onChange(it.copy(reasonNote = noteText)) }
+    var packDialog by remember { mutableStateOf(false) }
+    if (packDialog) {
+        PackCountDialog(
+            productName = line.productName,
+            packs = packs,
+            onDismiss = { packDialog = false },
+            onConfirm = { total ->
+                packDialog = false
+                countedText = total.fmt(0)
+                emit(
+                    if (isNewCount) line.copy(countedStock = total, counted = true)
+                    else line.copy(countedStock = total)
+                )
+            }
+        )
+    }
     val parsed = countedText.toDoubleOrNull() ?: 0.0
     val diff = parsed - line.expectedStock
     // Solo lo que no explican la venta de grupo ni el pan de colaborador es merma y pide razón.
     val sold = soldAsGroup.coerceAtMost((-diff).coerceAtLeast(0.0))
-    val staff = staffBread.coerceAtMost((-diff - sold).coerceAtLeast(0.0))
-    val waste = (-diff - sold - staff).coerceAtLeast(0.0)
+    val restaurant = restaurantBread.coerceAtMost((-diff - sold).coerceAtLeast(0.0))
+    val staff = staffBread.coerceAtMost((-diff - sold - restaurant).coerceAtLeast(0.0))
+    val waste = (-diff - sold - restaurant - staff).coerceAtLeast(0.0)
     val diffColor = when {
         diff < 0 -> Color(0xFFB00020)
         diff > 0 -> Color(0xFF1B5E20)
@@ -515,12 +644,14 @@ private fun LineRow(
                             color = BrandColors.MutedSlate)
                     }
                     if (!blind && groupName != null && diff < 0) {
+                        // Sin razón por pan: lo que no cubre la caja se ve en el cuadre del grupo.
                         Text("Vendido ($groupName) ${sold.fmt(0)}" +
+                                (if (restaurant > 0) " · restaurante ${restaurant.fmt(0)}" else "") +
                                 (if (staff > 0) " · colaboradores ${staff.fmt(0)}" else "") +
-                                " · merma ${waste.fmt(0)}",
+                                (if (waste > 0) " · sin cobrar ${waste.fmt(0)}" else ""),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (waste > 0) Color(0xFFB00020) else BrandColors.Primary)
+                            color = if (waste > 0) BrandColors.AccentDeep else BrandColors.Primary)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -530,7 +661,7 @@ private fun LineRow(
                         if (readOnly || countLocked) return@OutlinedTextField
                         countedText = it.filter { c -> c.isDigit() || c == '.' }
                         val newParsed = countedText.toDoubleOrNull()
-                        onChange(
+                        emit(
                             if (isNewCount) line.copy(countedStock = newParsed ?: 0.0, counted = newParsed != null)
                             else line.copy(countedStock = newParsed ?: 0.0)
                         )
@@ -543,24 +674,31 @@ private fun LineRow(
                     modifier = Modifier.width(84.dp)
                 )
             }
-            if (blind && !line.counted) {
-                TextButton(onClick = {
+            val canPack = packs.isNotEmpty() && !readOnly && !countLocked
+            if ((blind && !line.counted) || canPack) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (blind && !line.counted) TextButton(onClick = {
                     countedText = "0"
-                    onChange(line.copy(countedStock = 0.0, counted = true))
+                    emit(line.copy(countedStock = 0.0, counted = true))
                 }) { Text("No hay ninguno") }
+                // Se vende en bolsa: se cuentan bolsas y sueltas y el sistema suma las unidades.
+                if (canPack) TextButton(onClick = { packDialog = true }) {
+                    Text("Contar en ${packs.joinToString(" / ") { it.first.substringBefore(' ').lowercase() }}")
+                }
             }
-            if (!blind && waste > 0) {
+            if (!blind && waste > 0 && groupName == null) {
                 Spacer(Modifier.height(6.dp))
                 ReasonPicker(
                     selected = line.reason,
-                    onSelect = { reason -> onChange(line.copy(reason = reason)) },
+                    onSelect = { reason -> emit(line.copy(reason = reason)) },
                     enabled = !readOnly
                 )
                 Spacer(Modifier.height(4.dp))
+                val noteRequired = BreadCountReason.needsNote(line.reason)
                 OutlinedTextField(
-                    value = line.reasonNote,
-                    onValueChange = { onChange(line.copy(reasonNote = it)) },
-                    label = { Text("Nota (opcional)") },
+                    value = noteText,
+                    onValueChange = { if (!readOnly) noteText = it },
+                    label = { Text(if (noteRequired) "¿Qué pasó? *" else "Nota (opcional)") },
+                    isError = noteRequired && noteText.isBlank() && !readOnly,
                     singleLine = true,
                     readOnly = readOnly,
                     modifier = Modifier.fillMaxWidth()
@@ -631,4 +769,51 @@ private fun BlindCountHelp(missing: Int, total: Int, onlyMissing: Boolean, onTog
                 fontWeight = FontWeight.SemiBold, color = BrandColors.Success)
         }
     }
+}
+
+/**
+ * Contar un pan que está en bolsas o cajitas: cuántas de cada una y cuántas sueltas. El
+ * inventario va en unidades, así que lo que se guarda es la suma (3 bolsas x5 + 2 = 17).
+ */
+@Composable
+private fun PackCountDialog(
+    productName: String,
+    packs: List<Pair<String, Double>>,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    val counts = remember { mutableStateListOf(*Array(packs.size) { "" }) }
+    var loose by remember { mutableStateOf("") }
+    val total = packs.indices.sumOf { i -> (counts[i].toDoubleOrNull() ?: 0.0) * packs[i].second } +
+        (loose.toDoubleOrNull() ?: 0.0)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(productName) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                packs.forEachIndexed { i, (name, _) ->
+                    OutlinedTextField(
+                        value = counts[i],
+                        onValueChange = { v -> counts[i] = v.filter { it.isDigit() } },
+                        label = { Text(name) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = loose,
+                    onValueChange = { v -> loose = v.filter { it.isDigit() } },
+                    label = { Text("Sueltas") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Total: ${total.fmt(0)} unidades", fontWeight = FontWeight.SemiBold,
+                    color = BrandColors.Primary)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(total) }) { Text("Usar ${total.fmt(0)}") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }

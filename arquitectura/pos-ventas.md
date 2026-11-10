@@ -26,6 +26,19 @@ tocó la cajera — por eso es más exacto que obligar a elegir.
   `BreadCountLine.effectiveWaste` (`wasteQuantity`, null en conteos viejos → cae al faltante
   entero), y `aggregateMermasForMonth` y la razón obligatoria del formulario usan eso: la
   encargada no tiene que justificar 150 francés que se vendieron.
+- **El pan de grupo NO pide razón (nov 2026).** Aun después del reparto quedaba un resto por pan
+  (faltante − cobrado) y el formulario pedía razón en cada francés/sheca: siempre falta pan de
+  Q0.50 y la encargada no sabe qué tipo fue. Ahora la tarjeta del grupo es un **cuadre**: vendido
+  según caja (+ colaboradores) contra vendido según el conteo (lo que falta del estante), con
+  "Cuadra" / "Faltan N sin cobrar (Q)" / "Se cobraron N de más". Al cerrar, ese resto se escribe
+  igual como MERMA (el stock tiene que quedar en lo contado) con razón automática
+  `BreadCountReason.FALTANTE_GRUPO` ("Pan de grupo sin cobrar"), así el reporte de mermas lo
+  separa de lo vencido/dañado. Los productos que no son de grupo siguen pidiendo razón.
+- **Nombre del pan en el conteo = el del catálogo (nov 2026).** `finishedStocks.productName` es una
+  copia que no se entera de un renombre. El conteo toma el nombre de `products` al crearse
+  (`currentProductNames`), la pantalla lo sobrepone a las líneas ya abiertas (`productNames` en el
+  ViewModel) y `closeCount` también lo usa, así el Kardex del cierre (y con él el stock) queda con
+  el nombre nuevo.
 - **Vendido de más que faltante** (`unexplainedGroupUnits`): entró pan sin registrar o el conteo
   está mal. Se avisa y no se inventa movimiento.
 - VENTA y MERMA del mismo pan van **en serie**: `applyMovement` lee-modifica-escribe.
@@ -821,6 +834,32 @@ lleva cada platillo. La cocina no anota nada.
   antes del 29 oct no tienen `appliedBread`.
 - `tools/seed-restaurant-dishes.js` da de alta los platillos que llegaron antes de existir el
   catálogo; `tools/inspect-dish-bread.js` revisa platillos, cuentas y Kardex (solo lectura).
+- **Por revisar (10 nov 2026)**. "A veces no descuenta" resultó ser siempre pan asignado días
+  después de vender el platillo (12 de 181 cuentas en 10 días; el resto descontó bien). El día
+  siguiente no se corrige a propósito: el conteo de esa noche ya lo anotó como faltante. Ahora
+  `RestaurantDish.reviewedAt` separa "no lleva pan" de "nadie lo ha visto": guardar (con o sin
+  pan) lo marca, los pendientes salen arriba con "No lleva pan" de un toque, y el servidor avisa
+  (`RESTAURANT_DISH_NEW`, id fijo `restaurant_dish_{id}`, permiso `MANAGE_POS_CONFIG`) la primera
+  vez que llega un platillo, para asignarlo el mismo día.
+- **El huevo no va en Pan en platillos**: la pantalla solo ofrece productos con inventario propio
+  (`hasOwnFinishedStock`). El huevo de la cocina sale por **Sacar del mostrador → "Sacar para
+  restaurante"** (`CounterRemovalKind.RESTAURANT`, por cartón, a costo, sin PIN ni cuota): va en
+  muchos platillos y en cantidades que cambian, y el quebrado/empanizado nunca queda en una cuenta.
+  Kardex del insumo tipo `CONSUMO_RESTAURANTE` ("Restaurante"); un terminado sale como
+  `FinishedMovementType.CONSUMO_RESTAURANTE`, el mismo del pan de los platillos, y no va al P&L.
+  La opción se llama **"Para restaurante"** (nov 2026).
+- **Pan de grupo en un platillo (nov 2026)**: "Pan pequeño" es cualquier pan de Q0.50. Fijarle un
+  pan exacto daba un dato malo (la sheca que se llevó salía "sin cobrar" y el francés sobrando), así
+  que en el diálogo se puede escoger **"Cualquier Pan Q0.50"** (`RestaurantDishBread.groupId`,
+  guardado en `breadGroupIds/Names/Quantities`). El servidor **no descuenta ningún pan**:
+  `groupNeedFor` escribe en el encabezado de la cuenta `restaurantGroupIds/restaurantGroupUnits`
+  (reescrito entero en cada envío; cancelada = vacío; el adicional lleva solo sus líneas nuevas), y
+  `applyDishBreadToToday` también los pone al día. El conteo de cierre los lee en la misma consulta
+  de ventas (`GroupSalesWindow.restaurantUnitsByGroup`) y `allocateGroupSales` los reparte por
+  faltante **después de la venta y antes del pan de colaborador** (es una cuenta cobrada; el pan de
+  colaborador no es dinero). Movimiento `CONSUMO_RESTAURANTE` a costo con id fijo del conteo,
+  `BreadCountLine.restaurantBread`, y en el cuadre del grupo una fila "Platillos del restaurante".
+  Tests: `RestaurantGroupBreadTest`, `restaurantBread.test.js`.
 
 
 ---
@@ -914,3 +953,22 @@ Una `Promotion` (`model/Promotion.kt`, `PromotionTest`) es producto + sucursal +
 - **Pantalla** Inicio → Ofertas (`PromotionScreen`): activas/programadas/agotadas/terminadas, con
   vendidas, quedan y "se dejó de cobrar". La ficha del POS muestra OFERTA y el normal tachado.
 
+
+**Huevo y lista completa en "Sacar de estantería" (4 nov 2026).** El diálogo ya no corta a 8 productos: sin buscar muestra todo lo que tiene existencia y buscando muestra cualquier producto. Los productos respaldados por insumo (el huevo) entran: `CounterRemovalLine.linkedIngredientId`/`ingredientUnitsPerSale` (arreglos `lineIngredient*` en el doc) y `register` los baja por `IngredientRepository.updateBranchStock` con Kardex del insumo tipo `SALIDA_MOSTRADOR`, no por el terminado. El costo es `Product.purchaseCost`, como en la venta.
+
+## Rendimiento del POS (nov 2026)
+
+Reporte: "se pone lento" al abrir Cobrar, al tocar productos, y fotos que tardan. Causas y arreglos:
+
+- **Fotos sin achicar**: se subían tal cual de la cámara. 206 fotos = 386 MB (promedio 1.9 MB, mayor 21 MB), más que el caché de disco de Coil (256 MB): las tablets las botaban y volvían a bajar. Ahora `androidMain/data/ImageCompressor` las deja en 1024 px / JPEG 80 (respeta EXIF) en todos los uploaders de fotos; boletas y facturas a 1800 px / 85 para que se lean. Las viejas se recomprimen con `functions/tools/shrink-product-images.js` (simula por defecto; `--apply` respalda en `backups/products_original/` y cambia solo `imageUrl`).
+- **Créditos recargados en cada venta**: `creditViewModel.load` (todas las cuentas + todos los colaboradores) corría al cambiar `notice` y `lastReceiptData`, o sea 2–3 veces por cobro. Ahora solo al entrar y cuando sube `POSUiState.creditVersion` (venta fiada, abono, adelanto).
+- **Anticipos pedidos al abrir Cobrar**: ahora se leen en segundo plano al abrir la caja y el cobro reusa la lista de < 2 min (`openDepositsLoadedAt`). Es seguro: `apply` revalida en transacción. Tras usar un anticipo se invalida.
+- **Revalidar sesión antes de cobrar**: la lectura al servidor tiene tope de 1.2 s (`SESSION_CHECK_WAIT_MS`); si no contesta vale la del listener.
+- **Redibujos**: derivados del carrito/catálogo y los argumentos de `PaymentDialog` van en `remember` (antes cada venta de otra caja creaba objetos nuevos y redibujaba la cuadrícula y el cobro abierto). `CartFlightState.sources/target` son mapas comunes: se escribían en cada cuadro del scroll y nadie los dibuja.
+- **Orden de "Todos" que a veces salía alfabético**: `productsToShow` no tenía `popularityByKey` en la clave del `remember` (si las ventas llegaban después que los productos, la lista no se reordenaba) y el orden vivía solo en memoria. Ahora se guarda en `LocalPreferences` (`pos_popularity|empresa|sucursal`), se aplica antes de publicar los productos, y la lectura fresca del día se aplica en la siguiente entrada para no mover fichas mientras se cobra. Es por sucursal (todas sus cajas), no por caja.
+- Fotos existentes recomprimidas el 9 nov 2026 (124 fotos, 361 MB → 15 MB).
+- **Fondo negro en fotos sin fondo (10 nov 2026)**: el script pasó todo a JPEG, que no tiene transparencia. `fix-transparent-product-images.js` rehízo desde `backups/products_original/` las 95 que tenían píxeles transparentes, como WebP con alfa (misma ruta, token nuevo). `ImageCompressor` ahora usa WebP si el bitmap tiene alfa.
+- **Congelado antes del vuelto (10 nov 2026)**: el cobro esperaba la lectura de la sesión al servidor (hasta 1.2 s) y el acuse del paquete (hasta 4 s). Ahora la sesión sale del listener en vivo y el acuse se espera `CONFIRM_WAIT_MS` = 700 ms; un rechazo tardío sale por `ConnectionStatus.failedSales`. Ojo: las reglas NO validan que la caja esté abierta; eso lo cubre solo el listener.
+- **Web: fotos a tamaño completo en memoria**: `JsImageCache` guardaba hasta 300 fotos decodificadas al tamaño original (~48 MB c/u de cámara): candidato a la pantalla en blanco en navegador. Ahora se reducen a 512 px al decodificar.
+- **Achicar en el servidor (10 nov 2026)**: `functions/productImages.js` (`achicarFotoProducto`, us-east1 como el bucket) achica toda foto que entra a `products/` y pesa > 250 KB, venga de tablets viejas o de la web (que no achica): 1024 px, WebP si tiene transparencia, JPEG si no; misma ruta y mismo token (la URL del producto no cambia), original a `backups/products_original/`, marca `bakeosShrunk` contra el bucle. Solo catálogo: facturas y boletas no pasan por ahí (decisión del dueño).
+- **Pendiente**: el release se compila con `isMinifyEnabled = false` (sin R8). Compose sin R8 es notablemente más lento; activarlo requiere reglas keep para GitLive/serialization/Koin y probar toda la app.

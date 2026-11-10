@@ -31,7 +31,12 @@ data class BreadCountLine(
      */
     val staffBread: Double = 0.0,
     /**
-     * Merma real de la línea: faltante − [soldAsGroup] − [staffBread]. `null` en conteos anteriores al
+     * Del faltante, cuánto fue pan de grupo de los platillos del restaurante ("Pan pequeño" →
+     * 1 de Q0.50). Se fija al cerrar. Ver `allocateGroupSales`.
+     */
+    val restaurantBread: Double = 0.0,
+    /**
+     * Merma real de la línea: faltante − [soldAsGroup] − [staffBread] − [restaurantBread]. `null` en conteos anteriores al
      * reparto por grupo, donde todo faltante era merma ([effectiveWaste] cae a eso).
      */
     val wasteQuantity: Double? = null,
@@ -61,8 +66,20 @@ object BreadCountReason {
     const val OTRO        = "OTRO"
     /** Diferencia positiva → ajuste por sobrante. */
     const val SOBRANTE    = "SOBRANTE"
+    /**
+     * Pan de un grupo de precio que faltó en el conteo y no se cobró en caja. No se le pide
+     * razón a la encargada por pan (no sabe qué tipo se vendió): se pone sola al cerrar y el
+     * cuadre del grupo muestra cuánto fue. No va en [SHORTAGE_REASONS].
+     */
+    const val FALTANTE_GRUPO = "FALTANTE_GRUPO"
 
     val SHORTAGE_REASONS = listOf(VENCIDO, DANADO, REGALO, ROBO, DESCONOCIDO, OTRO)
+
+    /**
+     * "Desconocido" y "Otro" piden nota (nov 2026): sin ella son la salida fácil para no
+     * explicar nada, y es justo lo que el dueño necesita leer.
+     */
+    fun needsNote(reason: String) = reason == DESCONOCIDO || reason == OTRO
 
     fun label(reason: String) = when (reason) {
         VENCIDO     -> "Vencido"
@@ -72,6 +89,7 @@ object BreadCountReason {
         DESCONOCIDO -> "Desconocido"
         OTRO        -> "Otro"
         SOBRANTE    -> "Sobrante"
+        FALTANTE_GRUPO -> "Pan de grupo sin cobrar"
         else        -> reason
     }
 }

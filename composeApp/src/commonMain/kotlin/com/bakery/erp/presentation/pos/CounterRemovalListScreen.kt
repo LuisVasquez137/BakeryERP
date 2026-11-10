@@ -166,7 +166,8 @@ fun CounterRemovalListScreen(
                                 listOf("" to "Todo", CounterRemovalKind.SPOILED to "Merma", CounterRemovalKind.DAMAGED to "Venía mal",
                                     CounterRemovalKind.ACCIDENT to "Accidentes", CounterRemovalKind.COURTESY to "Regalos",
                                     CounterRemovalKind.STAFF_BREAD to "Pan de colaborador",
-                                    CounterRemovalKind.ADMIN_ACCOUNT to "Administrador"
+                                    CounterRemovalKind.ADMIN_ACCOUNT to "Administrador",
+                                    CounterRemovalKind.RESTAURANT to "Restaurante"
                                 ).forEach { (k, label) ->
                                     FilterChip(selected = kindFilter == k, onClick = { kindFilter = k }, label = { Text(label) })
                                 }
@@ -264,6 +265,7 @@ private fun PersonSummary(stats: List<com.bakery.erp.model.CounterRemovalPersonS
                     if (s.courtesyValue > 0) add("regaló Q ${s.courtesyValue.fmtMoney(2)}")
                     if (s.staffBreadUnits > 0) add("pan de colaborador ${s.staffBreadUnits.fmtTrim()} (Q ${s.staffBreadValue.fmtMoney(2)})")
                     if (s.adminAccountCost > 0) add("a cuenta del administrador Q ${s.adminAccountCost.fmtMoney(2)}")
+                    if (s.restaurantCost > 0) add("para restaurante Q ${s.restaurantCost.fmtMoney(2)}")
                 }
                 Column {
                     Text(s.name.ifEmpty { "—" }, fontWeight = FontWeight.Medium, color = BrandColors.TextSlate)
@@ -307,7 +309,7 @@ private fun RemovalCard(
                         when (r.kind) {
                             CounterRemovalKind.ACCIDENT -> if (r.forgiven) ChipTone.NEUTRAL else ChipTone.DANGER
                             CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD -> ChipTone.BRAND
-                            CounterRemovalKind.ADMIN_ACCOUNT -> ChipTone.NEUTRAL
+                            CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT -> ChipTone.NEUTRAL
                             else -> ChipTone.ATTENTION
                         }
                     )

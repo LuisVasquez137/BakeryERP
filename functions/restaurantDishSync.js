@@ -17,7 +17,7 @@
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { getFirestore } = require("firebase-admin/firestore");
 
-const { breadNeedFor, breadDelta, dishIdsOf, breadFromMovements, breadConfigChanged } = require("./restaurantBread");
+const { breadNeedFor, groupNeedFor, sameGroupNeed, breadDelta, dishIdsOf, breadFromMovements, breadConfigChanged } = require("./restaurantBread");
 const { businessDayOf, applyBreadDelta, loadConfig } = require("./externalSales");
 
 /** Cuentas que ya no cuentan: canceladas antes de recibirse o anuladas en caja. */
@@ -56,6 +56,8 @@ exports.applyDishBreadToToday = onDocumentWritten(
       dishSnaps.forEach((s) => { if (s.exists) dishes[s.id] = s.data(); });
       dishes[dishId] = after;
       const need = breadNeedFor(lines, dishes);
+      // Pan de grupo: solo se reescribe el encabezado; el conteo de esta noche lo reparte.
+      const groupNeed = groupNeedFor(lines, dishes);
 
       const sale = saleDoc.data();
       const branchId = sale.branchId;
@@ -69,7 +71,14 @@ exports.applyDishBreadToToday = onDocumentWritten(
         const applied = breadFromMovements((await tx.get(movementsQuery)).docs.map((d) => d.data()));
         const delta = breadDelta(applied, need);
         const pids = Object.keys(delta);
-        if (!pids.length) return false;
+        const freshData = fresh.data();
+        const groupChanged = !sameGroupNeed(
+          { groupIds: freshData.restaurantGroupIds, groupUnits: freshData.restaurantGroupUnits }, groupNeed);
+        if (!pids.length) {
+          if (!groupChanged) return false;
+          tx.update(saleDoc.ref, { restaurantGroupIds: groupNeed.groupIds, restaurantGroupUnits: groupNeed.groupUnits });
+          return true;
+        }
 
         // Costo de referencia, igual que al llegar la cuenta.
         const stockSnaps = await tx.getAll(...pids.map((pid) => db.doc(`companies/${companyId}/finishedStocks/${branchId}_${pid}`)));
@@ -94,7 +103,11 @@ exports.applyDishBreadToToday = onDocumentWritten(
           appliedBread[pid] = { qty: n.qty, name: n.name, unitCost: costs[pid] ?? 0 };
         }
         // `update` reemplaza el mapa entero: un pan que se quitó del platillo no queda colgado.
-        tx.update(saleDoc.ref, { appliedBread });
+        tx.update(saleDoc.ref, {
+          appliedBread,
+          restaurantGroupIds: groupNeed.groupIds,
+          restaurantGroupUnits: groupNeed.groupUnits
+        });
         return true;
       });
       if (changed) touched++;

@@ -9,7 +9,7 @@ class AndroidAssetImageUploader(
 ) : AssetImageUploader {
     override suspend fun upload(imageBytes: ByteArray, assetId: String): String {
         val ref = storage.reference.child("assets/$assetId.jpg")
-        ref.putData(Data(imageBytes))
+        ref.putData(Data(ImageCompressor.compress(imageBytes)))
         return ref.getDownloadUrl()
     }
 }

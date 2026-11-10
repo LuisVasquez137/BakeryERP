@@ -1,5 +1,6 @@
 ﻿package com.bakery.erp.data
 
+import com.bakery.erp.model.costPerStockUnit
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import com.bakery.erp.domain.IngredientRepository
@@ -74,6 +75,15 @@ class FirebaseIngredientRepository(
      * En tandas de [FORMAT_FETCH_CHUNK] y no todas de un golpe, para no abrir cien conexiones
      * simultáneas contra Firestore en un catálogo grande.
      */
+    override suspend fun getUnitCost(companyId: String, ingredientId: String): Double {
+        val doc = col(companyId).document(ingredientId).get()
+        if (!doc.exists) return 0.0
+        val fallbackUnit = runCatching { doc.get<List<String>?>("allowedUnits") }.getOrNull()
+            ?.firstOrNull() ?: doc.get<String?>("baseUnit") ?: ""
+        val formats = formatCol(companyId, ingredientId).get().documents.map { it.toPurchaseFormat(fallbackUnit) }
+        return doc.toIngredient(formats).costPerStockUnit()
+    }
+
     override suspend fun getIngredients(companyId: String): List<Ingredient> = coroutineScope {
         col(companyId).get().documents
             .chunked(FORMAT_FETCH_CHUNK)
@@ -142,6 +152,13 @@ class FirebaseIngredientRepository(
             col(companyId).document(ingredientId)
                 .update(FORMATS_VERSION to Clock.System.now().toEpochMilliseconds().toDouble())
         }
+    }
+
+    override suspend fun updatePurchaseFormatBarcode(
+        companyId: String, ingredientId: String, formatId: String, barcode: String
+    ) {
+        formatCol(companyId, ingredientId).document(formatId).update("barcode" to barcode.trim())
+        touchFormats(companyId, ingredientId)
     }
 
     override suspend fun addIngredient(companyId: String, ingredient: Ingredient) {
@@ -459,7 +476,9 @@ class FirebaseIngredientRepository(
             "isDefault" to (runCatching { snap.get<Boolean?>("isDefault") }.getOrNull() ?: false),
             // Se arrastra: este `set()` reescribe el documento, y sin esto registrar un precio
             // nuevo borraría el nombre de factura que alguien cargó.
-            "supplierItemName" to (runCatching { snap.get<String?>("supplierItemName") }.getOrNull() ?: "")
+            "supplierItemName" to (runCatching { snap.get<String?>("supplierItemName") }.getOrNull() ?: ""),
+            "brand" to (runCatching { snap.get<String?>("brand") }.getOrNull() ?: ""),
+            "barcode" to (runCatching { snap.get<String?>("barcode") }.getOrNull() ?: "")
         ))
         touchFormats(companyId, ingredientId)
     }
@@ -493,7 +512,9 @@ class FirebaseIngredientRepository(
         "unitsPerPackage" to unitsPerPackage,
         "packageCost" to packageCost,
         "isDefault" to isDefault,
-        "supplierItemName" to supplierItemName
+        "supplierItemName" to supplierItemName,
+        "brand" to brand,
+        "barcode" to barcode
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -530,7 +551,9 @@ class FirebaseIngredientRepository(
         unitsPerPackage = get<Double?>("unitsPerPackage") ?: 1.0,
         packageCost = get<Double?>("packageCost") ?: 0.0,
         isDefault = get<Boolean?>("isDefault") ?: false,
-        supplierItemName = runCatching { get<String?>("supplierItemName") }.getOrNull() ?: ""
+        supplierItemName = runCatching { get<String?>("supplierItemName") }.getOrNull() ?: "",
+        brand = runCatching { get<String?>("brand") }.getOrNull() ?: "",
+        barcode = runCatching { get<String?>("barcode") }.getOrNull() ?: ""
     )
 
     private fun DocumentSnapshot.readTimestampAsMillis(field: String): Long =

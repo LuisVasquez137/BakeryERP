@@ -5,6 +5,8 @@ import com.bakery.erp.ui.BrandTopAppBar
 import com.bakery.erp.util.fmtTrim
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -79,6 +81,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.presentation.ingredients.IngredientPickerDialog
+import com.bakery.erp.model.ProductionArea
+import com.bakery.erp.model.area
 import com.bakery.erp.model.usableInRecipes
 import com.bakery.erp.ui.BarcodeField
 import com.bakery.erp.model.BakingTechnicalSheet
@@ -116,6 +120,7 @@ import com.bakery.erp.util.gramsToOz
 import com.bakery.erp.util.ozToGrams
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.model.isPortion
+import com.bakery.erp.model.hasOwnFinishedStock
 import com.bakery.erp.presentation.pos.ProductPickerDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,6 +228,13 @@ fun ProductFormScreen(
     var ingredientUnitsPerSale by rememberSaveable {
         mutableStateOf(existingProduct?.ingredientUnitsPerSale?.takeIf { it > 0.0 }?.toString() ?: "")
     }
+    // Presentación de venta de otro pan (bolsa x5 de hamburguesa): descuenta unidades del base.
+    var stockFromProductId by rememberSaveable { mutableStateOf(existingProduct?.stockFromProductId ?: "") }
+    var stockFromProductName by rememberSaveable { mutableStateOf(existingProduct?.stockFromProductName ?: "") }
+    var stockUnitsPerSale by rememberSaveable {
+        mutableStateOf(existingProduct?.stockUnitsPerSale?.takeIf { it > 0.0 }?.fmtTrim(2) ?: "")
+    }
+    var soldOnlyInPacks by rememberSaveable { mutableStateOf(existingProduct?.soldOnlyInPacks ?: false) }
     // Porción de un pastel entero (se corta en la tienda). Vacío = producto normal.
     var portionOfProductId by rememberSaveable { mutableStateOf(existingProduct?.portionOfProductId ?: "") }
     var portionOfProductName by rememberSaveable { mutableStateOf(existingProduct?.portionOfProductName ?: "") }
@@ -231,6 +243,9 @@ fun ProductFormScreen(
     }
     // Se hace por adelantado y se guarda en la planta (pan molde): no se pide a planta.
     var isMadeForStock by rememberSaveable { mutableStateOf(existingProduct?.isMadeForStock ?: false) }
+    // Quién lo hace en la planta (panadería o pachería).
+    var productionArea by rememberSaveable { mutableStateOf(existingProduct?.area ?: ProductionArea.BAKERY) }
+    var pitaColor by rememberSaveable { mutableStateOf(existingProduct?.pitaColor ?: com.bakery.erp.model.PitaColor.NONE) }
     var plantStockMinimum by rememberSaveable {
         mutableStateOf(existingProduct?.plantStockMinimum?.takeIf { it > 0.0 }?.fmtTrim(2) ?: "")
     }
@@ -373,6 +388,13 @@ fun ProductFormScreen(
             ingredientUnitsPerSale = if (!isInHouseProduced && linkedIngredientId.isNotEmpty())
                 ingredientUnitsPerSale.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
             else 1.0,
+            // Presentación de un pan nuestro: no se produce ni se pide, solo se vende.
+            stockFromProductId = if (isInHouseProduced) stockFromProductId else "",
+            stockFromProductName = if (isInHouseProduced && stockFromProductId.isNotEmpty()) stockFromProductName else "",
+            stockUnitsPerSale = if (isInHouseProduced && stockFromProductId.isNotEmpty())
+                stockUnitsPerSale.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+            else 0.0,
+            soldOnlyInPacks = soldOnlyInPacks && stockFromProductId.isEmpty(),
             // La porción sale de un pastel nuestro; la reventa no se corta.
             portionOfProductId = if (isInHouseProduced) portionOfProductId else "",
             portionOfProductName = if (isInHouseProduced && portionOfProductId.isNotEmpty()) portionOfProductName else "",
@@ -381,7 +403,8 @@ fun ProductFormScreen(
             else 0,
             // La porción se corta en la tienda: nunca se hace por adelantado en planta.
             // Lo que se hace de otro producto también se guarda hecho y se pide por traslado.
-            isMadeForStock = isInHouseProduced && portionOfProductId.isEmpty() && (isMadeForStock || transforms),
+            isMadeForStock = isInHouseProduced && portionOfProductId.isEmpty() && stockFromProductId.isEmpty() &&
+                (isMadeForStock || transforms),
             transformFromProductId = if (transforms) transformFromId else "",
             transformFromProductName = if (transforms) transformFromName else "",
             transformYield = if (transforms) transformYield.replace(',', '.').toDoubleOrNull() ?: 0.0 else 0.0,
@@ -389,7 +412,12 @@ fun ProductFormScreen(
             else emptyList(),
             plantStockMinimum = if (isInHouseProduced && portionOfProductId.isEmpty() && (isMadeForStock || transforms))
                 plantStockMinimum.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
-            else 0.0
+            else 0.0,
+            // La reventa y la porción no se producen: siempre panadería (no entran a ningún lote).
+            productionArea = if (isInHouseProduced && portionOfProductId.isEmpty()) productionArea else ProductionArea.BAKERY,
+            // La pita solo existe en los paches: el pan no la lleva.
+            pitaColor = if (isInHouseProduced && portionOfProductId.isEmpty() && productionArea == ProductionArea.PACHERIA)
+                pitaColor else com.bakery.erp.model.PitaColor.NONE
         ).withDerivedPurchaseReference()
     }
 
@@ -401,6 +429,13 @@ fun ProductFormScreen(
         }
         if (hasError) {
             // Si el error está en la pestaña General, llevamos al usuario allí.
+            selectedTab = 0
+            return
+        }
+        if (isInHouseProduced && stockFromProductId.isNotEmpty() &&
+            (stockUnitsPerSale.replace(',', '.').toDoubleOrNull() ?: 0.0) <= 0.0
+        ) {
+            formError = "Indica cuántas unidades de $stockFromProductName lleva la presentación"
             selectedTab = 0
             return
         }
@@ -522,6 +557,9 @@ fun ProductFormScreen(
                             "General" -> {
                                 GeneralTabContent(
                                 isInHouseProduced = isInHouseProduced,
+                                // Los paches toman la masa de su receta por tanda (cuántos piden), no
+                                // de un peso por pieza: el campo solo confundía.
+                                showRawWeight = productionArea != ProductionArea.PACHERIA,
                                 name = name, onNameChange = { name = it; nameError = false },
                                 nameError = nameError,
                                 description = description, onDescriptionChange = { description = it },
@@ -565,7 +603,51 @@ fun ProductFormScreen(
                                     isInHouseProduced = isInHouseProduced,
                                     onIsInHouseChange = { isInHouseProduced = it }
                                 )
-                                if (isInHouseProduced) {
+                                if (isInHouseProduced && portionOfProductId.isEmpty() && transformFromId.isEmpty()) {
+                                    PresentationOfSection(
+                                        // Un pan nuestro con inventario propio, que no sea éste.
+                                        bases = state.productList.filter {
+                                            it.active && it.isInHouseProduced && it.hasOwnFinishedStock &&
+                                                it.id != existingProduct?.id
+                                        }.sortedBy { it.name.lowercase() },
+                                        baseId = stockFromProductId,
+                                        baseName = stockFromProductName,
+                                        onBaseChange = { id, nm -> stockFromProductId = id; stockFromProductName = nm },
+                                        units = stockUnitsPerSale,
+                                        onUnitsChange = { v ->
+                                            stockUnitsPerSale = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5)
+                                        },
+                                        salePrice = salePrice.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                    )
+                                }
+                                // Solo si ya tiene bolsa o cajita (o ya estaba marcado, para poder quitarlo).
+                                val hasPacks = existingProduct != null && state.productList.any {
+                                    it.active && it.stockFromProductId == existingProduct.id
+                                }
+                                if (stockFromProductId.isEmpty() && (hasPacks || soldOnlyInPacks)) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                "Solo se vende en bolsa o cajita",
+                                                color = BrandColors.Primary,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                "No sale suelto en caja. Se sigue pidiendo, contando y " +
+                                                    "sacando como merma en unidades.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(checked = soldOnlyInPacks, onCheckedChange = { soldOnlyInPacks = it })
+                                    }
+                                }
+                                if (isInHouseProduced && stockFromProductId.isEmpty()) {
                                     PortionOfSection(
                                         // Un entero nuestro, que no sea otra porción ni éste mismo.
                                         wholes = state.productList.filter {
@@ -601,6 +683,23 @@ fun ProductFormScreen(
                                             extras = transformExtras,
                                             onExtrasChange = { transformExtras = it }
                                         )
+                                    }
+                                    // Mismo criterio: un pache ya marcado sigue mostrando el área.
+                                    if ((authState.usesPacheria || existingProduct?.area == ProductionArea.PACHERIA) &&
+                                        portionOfProductId.isEmpty()
+                                    ) {
+                                        ProductionAreaSection(productionArea) { productionArea = it }
+                                        if (productionArea == ProductionArea.PACHERIA) {
+                                            PitaColorSection(
+                                                selected = pitaColor,
+                                                // Qué otro pache ya usa cada color, para avisar.
+                                                usedBy = state.productList
+                                                    .filter { it.active && it.id != existingProduct?.id && it.area == ProductionArea.PACHERIA && it.pitaColor.isNotEmpty() }
+                                                    .groupBy { it.pitaColor }
+                                                    .mapValues { (_, ps) -> ps.joinToString { it.name } },
+                                                onChange = { pitaColor = it }
+                                            )
+                                        }
                                     }
                                     if (showMadeForStock && portionOfProductId.isEmpty() && transformFromId.isEmpty()) {
                                         MadeForStockSection(
@@ -813,6 +912,7 @@ private fun ProductTypeOption(
 @Composable
 private fun GeneralTabContent(
     isInHouseProduced: Boolean,
+    showRawWeight: Boolean = true,
     name: String, onNameChange: (String) -> Unit, nameError: Boolean,
     description: String, onDescriptionChange: (String) -> Unit,
     category: String, onCategoryChange: (String) -> Unit,
@@ -942,7 +1042,7 @@ private fun GeneralTabContent(
                     CommercialBlock(salePrice, onSalePriceChange, salePriceError, unit, onUnitChange)
                     SectionDivider()
                     ProductDataBlock(
-                        showRawWeight = true,
+                        showRawWeight = showRawWeight,
                         weightPerUnit, onWeightPerUnitChange,
                         shelfLife, onShelfLifeChange,
                         unitsPerTray, onUnitsPerTrayChange,
@@ -968,7 +1068,7 @@ private fun GeneralTabContent(
                 CommercialBlock(salePrice, onSalePriceChange, salePriceError, unit, onUnitChange)
                 SectionDivider()
                 ProductDataBlock(
-                    showRawWeight = true,
+                    showRawWeight = showRawWeight,
                     weightPerUnit, onWeightPerUnitChange,
                     shelfLife, onShelfLifeChange,
                     unitsPerTray, onUnitsPerTrayChange,
@@ -1646,6 +1746,89 @@ private fun PortionOfSection(
             onSelect = { p ->
                 onPortionOfChange(p.id, p.name)
                 if (portionsPerWhole.isBlank()) onPortionsPerWholeChange("8")
+                showPicker = false
+            }
+        )
+    }
+}
+
+/**
+ * "Es una presentación de otro pan": la bolsa x5 de hamburguesa, la cajita x15 de chiquiadores.
+ * El inventario vive en el pan base, en unidades; esto es solo un botón de caja con su precio.
+ */
+@Composable
+private fun PresentationOfSection(
+    bases: List<Product>,
+    baseId: String,
+    baseName: String,
+    onBaseChange: (id: String, name: String) -> Unit,
+    units: String,
+    onUnitsChange: (String) -> Unit,
+    salePrice: Double
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    val linked = baseId.isNotEmpty()
+    val n = units.replace(',', '.').toDoubleOrNull() ?: 0.0
+
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider()
+    Spacer(Modifier.height(12.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Es bolsa o cajita de otro pan",
+                    color = BrandColors.Primary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (linked)
+                        "Al venderla salen ${if (n > 0) n.fmtTrim(2) else "N"} unidades de " +
+                            "${baseName.ifEmpty { "el pan" }}. No tiene inventario propio, no se pide " +
+                            "a planta ni se cuenta: se cuenta el pan en unidades."
+                    else "Actívalo para «Bolsa x5 hamburguesa» y similares: la planta manda unidades, " +
+                        "la tienda vende la bolsa y el inventario baja en unidades.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = linked,
+                onCheckedChange = { on -> if (on) showPicker = true else onBaseChange("", "") }
+            )
+        }
+        if (linked) {
+            OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(baseName.ifEmpty { "Elegir el pan" })
+            }
+            OutlinedTextField(
+                value = units,
+                onValueChange = onUnitsChange,
+                label = { Text("Unidades que lleva *") },
+                placeholder = { Text("Ej: 5") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                supportingText = {
+                    Text(
+                        if (n > 0 && salePrice > 0) "Sale a Q ${(salePrice / n).fmtTrim(2)} la unidad."
+                        else "Siempre la misma cantidad."
+                    )
+                }
+            )
+        }
+    }
+
+    if (showPicker) {
+        ProductPickerDialog(
+            title = "¿De qué pan es la bolsa?",
+            products = bases,
+            stockOf = null,
+            showSearch = true,
+            onDismiss = { showPicker = false },
+            onSelect = { p ->
+                onBaseChange(p.id, p.name)
                 showPicker = false
             }
         )
@@ -2607,6 +2790,59 @@ private fun ProductionRoutingSection(
         Switch(
             checked = isInHouseProduced,
             onCheckedChange = onIsInHouseChange
+        )
+    }
+}
+
+/** "¿Quién lo hace?" Panadería o Pachería. Los paches van a su propio pedido y lote. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PitaColorSection(selected: String, usedBy: Map<String, String>, onChange: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Color de pita", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary)
+        Text(
+            "El color de la pita que le amarran. Pinta su fila en el pedido y en el lote de las pacheras.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilterChip(selected = selected.isEmpty(), onClick = { onChange("") }, label = { Text("Sin pita") })
+            com.bakery.erp.model.PitaColor.all.forEach { (key, label) ->
+                FilterChip(
+                    selected = selected == key,
+                    onClick = { onChange(key) },
+                    leadingIcon = { com.bakery.erp.ui.theme.PitaDot(key, size = 16.dp) },
+                    label = { Text(label) }
+                )
+            }
+        }
+        usedBy[selected]?.let { other ->
+            Text(
+                "Ojo: $other ya usa pita ${com.bakery.erp.model.PitaColor.label(selected).lowercase()}. " +
+                    "Con el mismo color las pacheras no los distinguen.",
+                style = MaterialTheme.typography.bodySmall, color = BrandColors.AccentDeep
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProductionAreaSection(area: String, onChange: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("¿Quién lo hace?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProductionArea.all.forEach { a ->
+                FilterChip(selected = area == a, onClick = { onChange(a) }, label = { Text(ProductionArea.label(a)) })
+            }
+        }
+        Text(
+            if (area == ProductionArea.PACHERIA)
+                "Se pide en el pedido de paches (jueves y sábado) y lo hacen las pacheras en su pantalla. " +
+                    "Los panaderos no lo ven."
+            else "Se pide en el pedido normal y sale en la lista de los panaderos.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

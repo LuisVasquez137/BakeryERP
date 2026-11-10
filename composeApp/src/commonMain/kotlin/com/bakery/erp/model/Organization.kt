@@ -32,5 +32,10 @@ data class Organization(
      */
     val usesMadeForStock: Boolean = false,
     /** Bizcochos horneados por adelantado: masa + molde contado y la hoja "Hornear bizcochos". */
-    val usesBakedAhead: Boolean = false
+    val usesBakedAhead: Boolean = false,
+    /**
+     * Pachería: productos del área `PACHERIA`, con su pedido semanal y su pantalla para las
+     * pacheras. Apagado, el área no aparece en productos ni en pedidos.
+     */
+    val usesPacheria: Boolean = false
 )

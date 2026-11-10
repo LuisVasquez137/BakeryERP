@@ -95,6 +95,7 @@ data class AppViewModels(
     val cardRules: com.bakery.erp.presentation.pos.admin.CardRulesViewModel,
     val credit: com.bakery.erp.presentation.credit.CreditViewModel,
     val breadCount: BreadCountViewModel,
+    val countShortage: com.bakery.erp.presentation.reports.shortages.CountShortageViewModel,
     val dailyCashClose: DailyCashCloseViewModel,
     val spotCashCheck: SpotCashCheckViewModel,
     val home: HomeViewModel,
@@ -112,6 +113,8 @@ data class AppViewModels(
     val branchResult: com.bakery.erp.presentation.reports.productcost.BranchResultViewModel,
     /** Caja general y bancos: saldos, retiros en camino, sueldo del dueño. */
     val treasury: com.bakery.erp.presentation.treasury.TreasuryViewModel,
+    /** Pachería: hoja semanal de paches y la pantalla de las pacheras. */
+    val pacheria: com.bakery.erp.presentation.pacheria.PacheriaViewModel,
     /** Catálogo de cuentas bancarias y terminales POS. */
     val bankAccounts: com.bakery.erp.presentation.treasury.BankAccountsViewModel,
     val payrollRun: com.bakery.erp.presentation.employees.PayrollRunViewModel,

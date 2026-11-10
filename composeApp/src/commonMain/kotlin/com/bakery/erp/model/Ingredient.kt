@@ -20,12 +20,54 @@ data class PurchaseFormat(
      * presentación y no en el insumo porque cada proveedor lo escribe distinto. Sirve para
      * encontrar el renglón leyendo la factura tal cual. Vacío = el mismo nombre del catálogo.
      */
-    val supplierItemName: String = ""
+    val supplierItemName: String = "",
+    /**
+     * Marca de lo que trae esta presentación ("Fleischmann", "Viñas"). Vacío = sin marca.
+     *
+     * Vive en la presentación y no en el insumo a propósito: un insumo es lo que pide la
+     * receta ("Levadura instantánea"), y si a la receta le da igual la marca, se compra de la
+     * que esté mejor de precio — cada marca es una presentación más del mismo insumo, con su
+     * propio precio, y el stock, el Kardex y la alerta de mínimo siguen siendo uno solo. Cuando
+     * la marca SÍ cambia el resultado (harina León para el pan de capa) no es una marca sino
+     * otro insumo, y va en el nombre del insumo, que es lo que lee el panadero en la receta.
+     *
+     * Distinto de [supplierItemName]: ése es cómo lo escribe el proveedor en su papel (sirve
+     * para encontrar el renglón); éste es qué producto es (sirve para escoger la presentación).
+     */
+    val brand: String = "",
+    /**
+     * Código de barras de ESTA presentación. Por presentación y no solo por ítem porque la
+     * caja de 24 trae otro código que la lata suelta: con uno solo por producto, escanear la
+     * caja entraba como 1 unidad. Vacío = sin código; el del ítem (`Ingredient.barcode` /
+     * `Product.barcode`) se sigue leyendo como respaldo. Ver `model/PurchaseBarcode.kt`.
+     */
+    val barcode: String = ""
 ) {
     /** Costo por unidad calculado automáticamente */
     val costPerUnit: Double
         get() = if (unitsPerPackage > 0) packageCost / unitsPerPackage else 0.0
+
+    /** "Fleischmann · Paquete 1 lb", o solo el empaque si no tiene marca. */
+    val label: String
+        get() = listOf(brand.trim(), description.trim()).filter { it.isNotEmpty() }
+            .joinToString(" · ").ifEmpty { "Sin descripción" }
 }
+
+/**
+ * Las presentaciones de este proveedor, la predeterminada primero. Si el proveedor no tiene
+ * ninguna se devuelven todas: es lo que la fila de la factura ya hacía con un solo formato
+ * (caer al primero que hubiera) y quitarlo dejaría sin precio ni conversión a un insumo que
+ * se compró de pasada a otro proveedor.
+ */
+fun Ingredient.formatsForSupplier(supplierId: String): List<PurchaseFormat> {
+    val own = purchaseFormats.filter { it.supplierId == supplierId }
+    return (own.ifEmpty { purchaseFormats }).sortedByDescending { it.isDefault }
+}
+
+/** Marcas ya usadas en las presentaciones de este insumo, sin repetir, para escoger de un toque. */
+fun List<PurchaseFormat>.knownBrands(): List<String> =
+    map { it.brand.trim() }.filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
 
 /**
  * Para qué sirve el insumo. Decide en qué catálogos aparece, no cómo se almacena:

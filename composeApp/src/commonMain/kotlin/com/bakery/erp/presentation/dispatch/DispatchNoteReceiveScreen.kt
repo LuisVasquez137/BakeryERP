@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.isCompleteReason
@@ -162,7 +163,12 @@ fun DispatchNoteReceiveScreen(
     Scaffold(
         topBar = {
             BrandTopAppBar(
-                title = { Text("Recibir despacho", fontWeight = FontWeight.SemiBold) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (note?.isPacheria == true) "Recibir paches" else "Recibir despacho", fontWeight = FontWeight.SemiBold)
+                        if (note?.isPacheria == true) com.bakery.erp.ui.theme.PachesChip()
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
@@ -632,6 +638,10 @@ private fun ArrivalCheckRow(
             onCheckedChange = onCheckedChange
         )
         Spacer(Modifier.width(4.dp))
+        com.bakery.erp.ui.theme.PitaDot(
+            com.bakery.erp.ui.theme.LocalPitaColors.current[line.productId], size = 16.dp,
+            modifier = Modifier.padding(end = 6.dp)
+        )
         Text(
             dispatchLineLabel(line.productName, line.isSpecial, line.specialRawWeightGrams),
             style = MaterialTheme.typography.bodyMedium,

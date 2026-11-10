@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.delivery
 
+import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -600,8 +601,11 @@ private fun BoardCard(
                         ) { Icon(st.icon, null, tint = st.onChip, modifier = Modifier.size(22.dp)) }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(note.destinationBranchName, fontWeight = FontWeight.Bold, color = BrandColors.PrimaryDark,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(note.destinationBranchName, fontWeight = FontWeight.Bold, color = BrandColors.PrimaryDark,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                if (note.isPacheria) com.bakery.erp.ui.theme.PachesChip()
+                            }
                             Text(
                                 note.shiftName.ifBlank { "Sin turno" } + if (note.originBranchId == note.destinationBranchId) " · la planta" else "",
                                 style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedSlate
@@ -944,8 +948,11 @@ private fun DispatchTripSheet(
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("${i + 1}. ${n.destinationBranchName}", fontWeight = FontWeight.Medium,
-                                color = if (isReady) BrandColors.TextSlate else BrandColors.MutedSlate)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("${i + 1}. ${n.destinationBranchName}", fontWeight = FontWeight.Medium,
+                                    color = if (isReady) BrandColors.TextSlate else BrandColors.MutedSlate)
+                                if (n.isPacheria) com.bakery.erp.ui.theme.PachesChip()
+                            }
                             Text(
                                 when {
                                     !isReady -> "Todavía en empaque: no puede subir"

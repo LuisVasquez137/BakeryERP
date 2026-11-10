@@ -9,7 +9,7 @@ class AndroidBankSlipImageUploader(
 ) : BankSlipImageUploader {
     override suspend fun uploadSlipPhoto(bytes: ByteArray, companyId: String, depositId: String): String {
         val ref = storage.reference.child("companies/$companyId/bankDeposits/$depositId.jpg")
-        ref.putData(Data(bytes))
+        ref.putData(Data(ImageCompressor.compress(bytes, ImageCompressor.DOCUMENT_SIDE_PX, quality = 85)))
         return ref.getDownloadUrl()
     }
 }

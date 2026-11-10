@@ -139,7 +139,7 @@ actual fun createAppViewModels(): AppViewModels {
         productRepoJs, recipeRepo, ingredientRepo, preparationRepo, purchaseRepo
     )
     val saleRepo = FirebaseSaleRepository(firestore, finishedStockRepo, cashSessionRepo, ingredientRepo)
-    val counterRemovalRepo = com.bakery.erp.data.FirebaseCounterRemovalRepository(firestore, finishedStockRepo, creditRepo)
+    val counterRemovalRepo = com.bakery.erp.data.FirebaseCounterRemovalRepository(firestore, finishedStockRepo, creditRepo, ingredientRepo)
     val breadCountRepo = FirebaseBreadCountRepository(firestore, finishedStockRepo, saleRepo, posCategoryRepo, counterRemovalRepo)
     val dailyCloseRepo = FirebaseDailyCashCloseRepository(firestore, cashSessionRepo)
     val spotCheckRepo = FirebaseSpotCashCheckRepository(firestore)
@@ -195,7 +195,7 @@ actual fun createAppViewModels(): AppViewModels {
         ),
         fixedAsset = FixedAssetViewModel(fixedAssetRepo, assetHistoryRepo, JsAssetImageUploader(storage)),
         priceList = PriceListViewModel(priceListRepo),
-        dispatch = DispatchViewModel(dispatchRepo, deliveryRepo, branchRepo, productionRepo, notificationRepo, finishedStockRepo),
+        dispatch = DispatchViewModel(dispatchRepo, deliveryRepo, branchRepo, productionRepo, notificationRepo, finishedStockRepo, productRepoJs),
         delivery = DeliveryViewModel(
             deliveryRepo, dispatchRepo, authRepo, fixedAssetRepo, branchRepo, productionRepo,
             com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo)
@@ -237,11 +237,12 @@ actual fun createAppViewModels(): AppViewModels {
         posCategoryAdmin = POSCategoryAdminViewModel(posCategoryRepo, productRepoJs, branchRepo),
         packagingAdmin = com.bakery.erp.presentation.pos.admin.PackagingAdminViewModel(packagingItemRepo),
         restaurantDishBread = com.bakery.erp.presentation.pos.admin.RestaurantDishBreadViewModel(
-            com.bakery.erp.data.FirebaseRestaurantDishRepository(firestore), productRepoJs
+            com.bakery.erp.data.FirebaseRestaurantDishRepository(firestore), productRepoJs, posCategoryRepo
         ),
         cardRules = com.bakery.erp.presentation.pos.admin.CardRulesViewModel(paymentRulesRepo),
         credit = com.bakery.erp.presentation.credit.CreditViewModel(creditRepo, employeeRepo),
-        breadCount = BreadCountViewModel(breadCountRepo, branchRepo, productRepoJs),
+        breadCount = BreadCountViewModel(breadCountRepo, branchRepo, productRepoJs, notificationRepo),
+        countShortage = com.bakery.erp.presentation.reports.shortages.CountShortageViewModel(breadCountRepo),
         dailyCashClose = DailyCashCloseViewModel(dailyCloseRepo, branchRepo, breadCountRepo, spotCheckRepo),
         spotCashCheck = SpotCashCheckViewModel(spotCheckRepo, cashSessionRepo, branchRepo),
         home = HomeViewModel(
@@ -275,6 +276,7 @@ actual fun createAppViewModels(): AppViewModels {
             cashSessionRepo, bankAccountRepo, fixedBudgetRepo,
             com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo)
         ),
+        pacheria = com.bakery.erp.presentation.pacheria.PacheriaViewModel(productionRepo, productRepoJs, branchRepo),
         treasury = com.bakery.erp.presentation.treasury.TreasuryViewModel(
             com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo), cashSessionRepo, branchRepo,
             bankAccountRepo, bankDepositRepo, purchaseRepo, expenseRepo, authRepo, saleRepo, fixedBudgetRepo, payrollRepo,

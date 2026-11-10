@@ -391,3 +391,10 @@ entre las tiendas por entregas).
   (`toMonthlyExpense`), así un segundo toque o un segundo teléfono no duplican. No toca ninguna caja.
   Botón y no automático: lo variable (la luz) se corrige al monto real. **Regla operativa:** lo que
   entra por factura de proveedor NO va en Costos fijos, o se cuenta dos veces.
+
+### "Anotar ingreso": el origen no viene marcado (nov 2026)
+`CashIncomeDialog` traía "De caja general" (`FUND_ADDITION`) por defecto. En Democracia una cajera
+anotó ahí ventas de producto con existencia en 0 ("magdalena de almendra" Q30, "pan de muerto" Q18):
+la gaveta cuadraba, pero la tesorería las leyó como "Fondo a una gaveta" (−caja general) y ventas e
+inventario no se enteraron. Ahora el origen arranca en null y no deja guardar sin elegir, y arriba
+hay un aviso "¿Vendiste algo? Cóbralo en la caja…". La caja sí deja vender sin existencia (solo avisa).

@@ -51,6 +51,9 @@ import com.bakery.erp.model.CARD_SURCHARGE_SALE_KEY
 import com.bakery.erp.model.StockMovement
 import com.bakery.erp.model.ingredientUnitsConsumed
 import com.bakery.erp.model.isIngredientBacked
+import com.bakery.erp.model.isPresentation
+import com.bakery.erp.model.stockProductKey
+import com.bakery.erp.model.stockUnitsConsumed
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
@@ -209,10 +212,11 @@ class FirebaseSaleRepository(
 
         // 1. Costo del terminado para `costAtSale`, y saldo del insumo para el Kardex: lo que
         //    tenga el equipo, sin esperar al servidor más de un momento. Uno por producto.
-        //    Los respaldados por un insumo traen su costo en la línea (`Product.purchaseCost`).
+        //    Los respaldados por un insumo traen su costo en la línea (costo del insumo × unidades por venta).
         val productIdsToCost = lines
             .filterNot { it.isIngredientBacked }
-            .mapNotNull { it.productId?.takeIf { id -> id.isNotEmpty() } }
+            // La presentación (bolsa x5) cuesta lo que cuestan sus unidades del pan base.
+            .mapNotNull { it.stockProductKey?.takeIf { id -> id.isNotEmpty() } }
             .distinct()
         val costByProductId: Map<String, Double> = productIdsToCost.map { pid ->
             async {
@@ -228,8 +232,11 @@ class FirebaseSaleRepository(
                 line.copy(
                     id = lineId,
                     saleId = saleId,
-                    costAtSale = if (line.isIngredientBacked) line.costAtSale
-                                 else costByProductId[pid] ?: 0.0,
+                    costAtSale = when {
+                        line.isIngredientBacked -> line.costAtSale
+                        line.isPresentation -> (costByProductId[line.stockProductId] ?: 0.0) * line.stockUnitsPerSale
+                        else -> costByProductId[pid] ?: 0.0
+                    },
                     stockDeducted = true
                 )
             } else {
@@ -266,7 +273,8 @@ class FirebaseSaleRepository(
             .also { stockLines ->
                 // Con oferta puede haber dos líneas del mismo producto (las de oferta y las de
                 // precio normal): una sola suma al saldo por producto, un movimiento por línea.
-                stockLines.groupBy { it.productId!! }.forEach { (productId, productLines) ->
+                // La presentación (bolsa x5) baja unidades del pan base: se agrupa por el base.
+                stockLines.groupBy { it.stockProductKey!! }.forEach { (productId, productLines) ->
                     batch.set(
                         finishedStockRef(companyId, sale.branchId, productId),
                         firestoreSafeOf(
@@ -274,28 +282,30 @@ class FirebaseSaleRepository(
                             "branchId" to sale.branchId,
                             "branchName" to sale.branchName,
                             "productId" to productId,
-                            "productName" to productLines.first().productName,
+                            "productName" to productLines.first().let { if (it.isPresentation) it.stockProductName else it.productName },
                             "updatedAt" to now
-                        ) + ("currentStock" to incrementBy(-productLines.sumOf { it.quantity })),
+                        ) + ("currentStock" to incrementBy(-productLines.sumOf { it.stockUnitsConsumed })),
                         merge = true
                     )
                 }
             }
             .forEach { line ->
-                val productId = line.productId!!
+                val productId = line.stockProductKey!!
                 val moveRef = finishedMovementsCol(companyId).document
                 batch.set(moveRef, FinishedStockMovement(
                     id = moveRef.id,
                     productId = productId,
-                    productName = line.productName,
+                    productName = if (line.isPresentation) line.stockProductName else line.productName,
                     branchId = sale.branchId,
                     branchName = sale.branchName,
                     type = FinishedMovementType.VENTA,
-                    quantity = -line.quantity,
-                    unitPriceAtMovement = line.unitPrice,
+                    quantity = -line.stockUnitsConsumed,
+                    // Por unidad del base: 1 bolsa x5 a Q11 = 5 a Q2.20.
+                    unitPriceAtMovement = if (line.isPresentation) line.unitPrice / line.stockUnitsPerSale else line.unitPrice,
                     referenceType = FinishedMovementReference.SALE,
                     referenceId = saleId,
-                    reason = null,
+                    // El Kardex del base dice en qué se fue: "2 Bolsa x5 hamburguesa".
+                    reason = if (line.isPresentation) "${line.quantity.fmt(0)} ${line.productName}" else null,
                     createdByUserId = sale.cashierId,
                     createdByUserName = sale.cashierName,
                     createdAt = finalSale.createdAt
@@ -463,19 +473,21 @@ class FirebaseSaleRepository(
                 )
             } else {
                 // Vuelve al costo al que salió: con el precio de venta inflaría el costo promedio.
-                val productId = line.productId!!
-                val cost = line.costAtSale.takeIf { it > 0.0 }
+                // La presentación devuelve sus unidades al pan base, al costo por unidad.
+                val productId = line.stockProductKey!!
+                val perUnit = if (line.isPresentation) line.stockUnitsPerSale else 1.0
+                val cost = line.costAtSale.takeIf { it > 0.0 }?.let { it / perUnit }
                     ?: finishedStockRepository.getStock(companyId, voided.branchId, productId)?.avgUnitCost
                     ?: 0.0
                 finishedStockRepository.applyMovement(
                     companyId,
                     FinishedStockMovement(
                         productId = productId,
-                        productName = line.productName,
+                        productName = if (line.isPresentation) line.stockProductName else line.productName,
                         branchId = voided.branchId,
                         branchName = voided.branchName,
                         type = FinishedMovementType.DEVOLUCION,
-                        quantity = line.quantity,
+                        quantity = line.stockUnitsConsumed,
                         unitPriceAtMovement = cost,
                         referenceType = FinishedMovementReference.SALE_VOID,
                         referenceId = saleId,
@@ -878,6 +890,8 @@ class FirebaseSaleRepository(
         "collectedAt" to collectedAt,
         "groupIds" to groupIds,
         "groupUnits" to groupUnits,
+        "restaurantGroupIds" to restaurantGroupIds,
+        "restaurantGroupUnits" to restaurantGroupUnits,
         "packagingUnits" to packagingUnits,
         "packagingAmount" to packagingAmount,
         "cardSurcharge" to cardSurcharge,
@@ -957,6 +971,11 @@ class FirebaseSaleRepository(
         collectedAt = readMillis("collectedAt"),
         groupIds = runCatching { get<List<String>?>("groupIds") }.getOrNull() ?: emptyList(),
         groupUnits = runCatching { get<List<Double>?>("groupUnits") }.getOrNull() ?: emptyList(),
+        // Las escribe el servidor (JS): un 1 llega como entero, no como Double.
+        restaurantGroupIds = runCatching { get<List<String>?>("restaurantGroupIds") }.getOrNull() ?: emptyList(),
+        restaurantGroupUnits = runCatching { get<List<Double>?>("restaurantGroupUnits") }.getOrNull()
+            ?: runCatching { get<List<Long>?>("restaurantGroupUnits")?.map { it.toDouble() } }.getOrNull()
+            ?: emptyList(),
         packagingUnits = runCatching { get<Double?>("packagingUnits") }.getOrNull()
             ?: runCatching { get<Long?>("packagingUnits")?.toDouble() }.getOrNull() ?: 0.0,
         packagingAmount = runCatching { get<Double?>("packagingAmount") }.getOrNull()
@@ -1025,6 +1044,9 @@ class FirebaseSaleRepository(
         "linkedIngredientId" to linkedIngredientId,
         "linkedIngredientName" to linkedIngredientName,
         "ingredientUnitsPerSale" to ingredientUnitsPerSale,
+        "stockProductId" to stockProductId,
+        "stockProductName" to stockProductName,
+        "stockUnitsPerSale" to stockUnitsPerSale,
         "packagingItemId" to packagingItemId,
         "cardSurcharge" to cardSurcharge,
         "promotionId" to promotionId,
@@ -1048,6 +1070,9 @@ class FirebaseSaleRepository(
         linkedIngredientId = runCatching { get<String?>("linkedIngredientId") }.getOrNull() ?: "",
         linkedIngredientName = runCatching { get<String?>("linkedIngredientName") }.getOrNull() ?: "",
         ingredientUnitsPerSale = runCatching { get<Double?>("ingredientUnitsPerSale") }.getOrNull() ?: 0.0,
+        stockProductId = runCatching { get<String?>("stockProductId") }.getOrNull() ?: "",
+        stockProductName = runCatching { get<String?>("stockProductName") }.getOrNull() ?: "",
+        stockUnitsPerSale = runCatching { get<Double?>("stockUnitsPerSale") }.getOrNull() ?: 0.0,
         packagingItemId = runCatching { get<String?>("packagingItemId") }.getOrNull(),
         cardSurcharge = runCatching { get<Boolean?>("cardSurcharge") }.getOrNull() ?: false,
         promotionId = runCatching { get<String?>("promotionId") }.getOrNull() ?: "",
@@ -1114,7 +1139,12 @@ class FirebaseSaleRepository(
     private companion object {
         /** Cuánto se espera al servidor para leer costo/saldo antes de usar lo del equipo. */
         const val QUICK_READ_MS = 2_000L
-        /** Cuánto espera el cobro el acuse del servidor antes de dejar la venta "por subir". */
-        const val CONFIRM_WAIT_MS = 4_000L
+        /**
+         * Cuánto espera el cobro el acuse del servidor antes de dejar la venta "por subir".
+         * Era 4 s y con internet lento el vuelto tardaba eso en salir (10 nov 2026). La venta ya
+         * quedó en el equipo al llamar commit(); un rechazo tardío lo avisa
+         * [ConnectionStatus.failedSales] en cualquier pantalla.
+         */
+        const val CONFIRM_WAIT_MS = 700L
     }
 }

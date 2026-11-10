@@ -650,3 +650,63 @@ Calvario y Democracia → Bombero quedaron duplicados (0.3 s y 1.5 s de diferenc
 **Un solo pedido por sucursal + planta + día + turno (19 oct 2026).** Se quitó el "pedido tardío": si el existente ya estaba en un lote, `saveOrder` creaba otro con `isLateOrder=true` y la planta lo horneaba dos veces. Ahora cualquier choque bloquea el alta: sin lote → "Modificar el pedido" (form de edición); en lote → "Ver el pedido" (detalle, donde la planta tiene "Ajustar pedido"/"Cancelar"). Si la búsqueda del existente falla (sin red) no se guarda. Se quitó `skipDuplicateCheck`. `isLateOrder` se sigue leyendo en docs viejos. Solo cuenta pedidos PENDING (los de un lote ya completado son CONFIRMED y no bloquean).
 
 **`removeOrderFromLot` ya no borra pan ajeno.** El planeado nuevo es `max(planeado − porción, min(planeado, demanda de los que quedan))` y la línea solo se borra si el desglose queda vacío.
+
+### Pachería (nov 2026)
+
+Bombero hace paches (papa-pollo, papa-cerdo, arroz-pollo, arroz-cerdo a Q11; espinazo Q15) que
+se reparten jueves y sábado. Antes entraban con traslados o ajustes a mano. Decisiones del dueño
+(4 nov): solo Bombero; las pacheras tienen **otra pantalla**; los panaderos no ven paches; la
+receta "alcanza para X paches" y se escala; el relleno es **peso por pache** en cada producto;
+el del jueves entra el miércoles 5 p. m. y el del sábado el viernes 4 p. m.; la sucursal pide el
+sábado anterior y puede cambiar hasta el martes (jueves) y hasta el jueves (sábado).
+
+- **Área de producción** (`model/ProductionArea.kt`): `Product.productionArea`, copiada a
+  `ProductionOrder` y `ProductionLot`. Vacío = panadería, así todo lo viejo ya es panadería.
+  `Organization.usesPacheria` (Ajustes → Producción) muestra "¿Quién lo hace?" en el producto.
+- **Aislamiento del pan**: `getPendingOrdersForProducingBranch`, `findPendingOrderForCombination`,
+  `getActiveLotForBranchDateShift` y `getActiveLotsForBranchDate` filtran por área con default
+  **panadería** (todo el código viejo ve solo pan sin tocar cada llamada; `ensureNotesForStartedLots`
+  pasa `area = null`). `isOrderedFromPlant` excluye paches (fuera del pedido diario, del ajuste
+  y de la sugerencia). Lista de lotes, Mis pedidos/Recibidos y "Recibidos" filtran panadería.
+  `ProductSortOrderDialog` (orden del panadero y del consolidado) lista solo panadería (7 nov):
+  los paches siguen en `assignedProductIds` de Bombero porque `pacheriaPlantOf` los necesita.
+  Tardíos del lote: misma área que el lote. Los pedidos de paches **no** entran a `orderPatterns`
+  (van sin turno como el pan de Bombero y desplazarían sus muestras).
+- **Receta por tanda proporcional** (`Recipe.batchProportional`, `BatchSpec.factorFor`): 160 de
+  una receta de 100 = 1.6 veces; `roundUp` no completa, no hay sobrante. `batchUsage` y
+  `scaledBatchText` toman `Double`. Checkbox "Se escala a lo que pidan" en el form de receta.
+- **Calendario** (`model/Pacheria.kt`, `PacheriaTest`): `PacheriaSchedule` (días 4 y 6, cierre 2
+  días antes, hora de inicio la víspera), `pacheriaDayAccess` (sucursal hasta su cierre; la
+  encargada de planta con `MANAGE_PRODUCTION_LOTS` hasta que se arma el lote; con lote, nadie),
+  `pacheriaPlantOf` (la planta CAN_PRODUCE con los paches asignados; varias = null).
+- **Ids fijos**: pedido `pache_{sucursal}_{AAAA-MM-DD}`, lote `pache_{planta}_{AAAA-MM-DD}`. Doble
+  toque o dos tablets escriben el mismo documento.
+- **Hoja semanal** (`PacheriaOrderScreen`, botón "Pedido de paches" en Pedidos de Producción):
+  fila por sabor, columna por día; vacío = cancela el pedido de ese día. `save()` revalida cierre y
+  lote con datos frescos antes de escribir.
+- **Pacheras** (`PacheriaScreen`, módulo "Pachería", permiso `MAKE_PACHES`): próximos días con lo
+  pedido por sabor y sucursal; "Armar lote" = `ProductionViewModel.createAreaLot` (junta pedidos
+  pendientes del área y día, `consolidateOrderLines`, lote sin turno). Luego es la Lista de
+  Producción normal: `canManage` del detalle acepta `MAKE_PACHES` en lotes de pachería; las rutas
+  de detalle y completar aceptan `MAKE_PACHES`. Notas de despacho sin turno = primer viaje.
+- **Pendiente**: días/horas/cierre configurables (hoy defaults de `PacheriaSchedule`); aviso a la
+  sucursal al cerrar; dejar de usar "Pache/tamal Q11" y "Pache de espinazo Q15".
+
+#### Color de pita (nov 2026)
+Cada pache lleva amarrada una pita cuyo color dice el sabor. `Product.pitaColor` guarda una clave de
+la lista cerrada `model/PitaColor.kt` (AZUL, AMARILLO…; vacío = sin pita) y solo se guarda en
+productos de área Pachería. Los colores reales viven en `ui/theme/PitaColors.kt`, fuera de
+`BrandColors` a propósito: imitan la pita y nunca significan un estado. Filas: franja gruesa +
+tinte suave + "Pita azul" en texto (no fila de color fuerte: con amarillo o negro el número se lee
+mal). Se pinta en la hoja de pedido, las tarjetas de Pachería, el lote (tarjeta de masa y conteo) y
+las notas de despacho (detalle, empaque por nota, matriz de empaque y recepción; `LocalPitaColors` se provee alrededor de todo el NavHost). El form
+avisa si otro pache ya usa el mismo color.
+
+#### Despacho de paches: "turno" Pachería (nov 2026)
+Despacho empaca turno por turno y los lotes de paches no tenían turno (`shiftId=""`), así que sus
+notas no salían en ningún lado. Ahora `createAreaLot` les pone `shiftId = PACHERIA_SHIFT_ID`
+("pacheria", nombre "Pachería"; `model/Pacheria.kt`) y las notas lo heredan del lote. No es un
+`ProductionShift` guardado: `DispatchViewModel.loadShiftsAndStartListener` lo agrega al final de
+los turnos solo en la planta de la pachería (`pacheriaPlantOf`, por eso el VM recibe
+`ProductRepository`). En Reparto van siempre en el 1er viaje de su planta (`DeliveryViewModel.loadPlantDataIfNeeded` mapea `pacheria` → `DISPATCH_TRIP_FIRST` si la planta separa viajes). Las notas llevan el chip "Paches" (`PachesChip`, `DispatchNote.isPacheria`) en tablero, hoja de salida, viaje, empaque, detalle y recepción ("Recibir paches").
+Lotes armados antes de esto: `functions/tools/fix-pacheria-shift.js` los pasa (lote + notas).

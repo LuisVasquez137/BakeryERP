@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.bakery.erp.util.fmtTrim
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.domain.TreasuryGap
 import com.bakery.erp.domain.isAutomatic
+import com.bakery.erp.domain.treasuryStatement
 import com.bakery.erp.model.BankAccount
 import com.bakery.erp.model.MoneyAccount
 import com.bakery.erp.model.MoneyAccountKind
@@ -96,6 +98,7 @@ private sealed interface TreasuryDialog {
     data class OpenBank(val bank: BankAccount) : TreasuryDialog
     data class PayFixed(val payable: com.bakery.erp.model.FixedPayable) : TreasuryDialog
     data object AdminAccount : TreasuryDialog
+    data class CardCharge(val entry: com.bakery.erp.domain.StatementEntry) : TreasuryDialog
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -109,6 +112,8 @@ fun TreasuryScreen(
     val state by viewModel.uiState.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<TreasuryDialog?>(null) }
+    // Cuenta del estado de cuenta; null = todas juntas.
+    var statementAccount by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(user?.orgId) { user?.orgId?.let { viewModel.start(it) } }
     LaunchedEffect(state.message, state.error) {
@@ -145,6 +150,13 @@ fun TreasuryScreen(
             if (state.isLoading) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
                 return@AdaptiveContainer
+            }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 600.dp
+            // Una cuenta archivada o borrada deja de ser filtro.
+            val accountFilter = statementAccount?.takeIf { id -> state.activeAccounts.any { it.account.id == id } }
+            val statement = remember(state.accounts, state.movements, accountFilter) {
+                treasuryStatement(state.accounts.map { it.account }, state.movements, accountFilter, TimeZone.currentSystemDefault())
             }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -220,14 +232,32 @@ fun TreasuryScreen(
                         ) { Text("Traslado entre cuentas") }
                     }
                 }
-                item { SectionTitle("Movimientos") }
-                if (state.movements.isEmpty()) {
+                item {
+                    SectionTitle("Movimientos")
+                    Text(
+                        "Todo lo que entró y salió de la caja general y los bancos, como el estado de cuenta " +
+                            "del banco. \"Quedó\" es el saldo después de cada renglón.",
+                        color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
+                    )
+                    if (state.activeAccounts.size > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        AccountFilterRow(state.activeAccounts, accountFilter) { statementAccount = it }
+                    }
+                }
+                if (statement.days.isEmpty()) {
                     item { Text("Todavía no hay movimientos.", color = BrandColors.MutedSlate) }
                 }
-                items(state.movements.take(100), key = { it.id }) { m ->
-                    MovementRow(m, state.accountName(m.accountId), onClick = { dialog = TreasuryDialog.Movement(m) })
-                }
+                statementItems(
+                    statement = statement,
+                    isWide = isWide,
+                    showAccount = accountFilter == null && state.activeAccounts.size > 1,
+                    accountName = state::accountName,
+                    onOpen = { e ->
+                        dialog = if (e.isGroup) TreasuryDialog.CardCharge(e) else TreasuryDialog.Movement(e.main)
+                    }
+                )
                 item { Spacer(Modifier.height(24.dp)) }
+            }
             }
         }
         LoadingOverlay(visible = state.isSaving, message = "Guardando…")
@@ -289,6 +319,7 @@ fun TreasuryScreen(
             viewModel.deleteMovement(d.movement)
         }
         TreasuryDialog.AdminAccount -> AdminAccountDialog(state.adminAccount, onDismiss = { dialog = null })
+        is TreasuryDialog.CardCharge -> CardChargeDialog(d.entry, state.accountName(d.entry.accountId), onDismiss = { dialog = null })
         is TreasuryDialog.PayFixed -> PayFixedDialog(d.payable, state.activeAccounts, onDismiss = { dialog = null }) { accountId, amount ->
             viewModel.payFixed(d.payable, accountId, amount)
         }
@@ -301,10 +332,11 @@ fun TreasuryScreen(
 private fun simpleHint(type: String) = when (type) {
     TreasuryMovementType.OWNER_DRAW -> "Lo que sacas además de tu sueldo. No baja la ganancia: es repartirla."
     TreasuryMovementType.OWNER_CONTRIBUTION -> "Dinero tuyo que pones en el negocio. No es venta."
-    TreasuryMovementType.BANK_FEE -> "Cargos de la cuenta: manejo de cuenta, chequera, estado de cuenta. Es gasto. " +
-        "La comisión del POS no va aquí: se descuenta sola."
+    TreasuryMovementType.BANK_FEE -> "Cargos de la cuenta: manejo de cuenta, chequera, estado de cuenta. Baja el banco y " +
+        "cuenta como gasto general del mes. La comisión del POS no va aquí: se descuenta sola."
     TreasuryMovementType.OTHER_IN -> "Dinero que entró y no es venta ni aporte."
-    else -> "Dinero que salió y no está anotado como gasto ni compra."
+    else -> "Dinero que salió y NO es gasto (un préstamo, dinero que pasaste a una cuenta fuera del sistema). " +
+        "Solo baja el saldo: no cuenta en la ganancia. Un gasto o una compra se anotan en \"Anotar gasto\"."
 }
 
 private fun automaticSource(type: String) = when (type) {
@@ -628,28 +660,6 @@ private fun AdminAccountDialog(status: com.bakery.erp.model.AdminAccountStatus?,
     )
 }
 
-@Composable
-private fun MovementRow(m: TreasuryMovement, accountName: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(TreasuryMovementType.label(m.type), fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
-                val detail = listOf(m.sourceLabel, m.description).filter { it.isNotBlank() }.joinToString(" · ")
-                Text(
-                    listOf(accountName, dateLabel(m.date), detail).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Text(
-                "${if (m.amount >= 0) "+" else "−"}Q${abs(m.amount).fmtMoney()}",
-                fontWeight = FontWeight.Bold,
-                color = if (m.amount >= 0) BrandColors.Success else BrandColors.TextSlate
-            )
-        }
-        HorizontalDivider(Modifier.padding(top = 6.dp), color = BrandColors.ChartTrack)
-    }
-}
-
 // ── Diálogos ────────────────────────────────────────────────────────────────
 
 private fun parseAmount(text: String): Double? = text.replace(",", "").trim().toDoubleOrNull()
@@ -948,6 +958,7 @@ private fun MovementDialog(m: TreasuryMovement, state: TreasuryUiState, onDismis
                         when (m.type) {
                             TreasuryMovementType.TRANSFER -> "Se borran los dos lados del traslado."
                             TreasuryMovementType.OWNER_SALARY -> "Se borra también el gasto del sueldo del mes."
+                            TreasuryMovementType.BANK_FEE -> "Se borra también su gasto del mes."
                             TreasuryMovementType.DRAWER_PICKUP -> "El retiro vuelve a quedar \"en camino\"."
                             else -> "El saldo de la cuenta se recalcula."
                         },

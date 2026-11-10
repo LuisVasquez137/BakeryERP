@@ -372,7 +372,7 @@ class FirebaseDispatchRepository(
     ): List<DispatchNote> {
         // Solo lotes ya arrancados: uno todavía OPEN no debería tener notas.
         val lots = productionRepository
-            .getActiveLotsForBranchDate(companyId, producingBranchId, dayMillis)
+            .getActiveLotsForBranchDate(companyId, producingBranchId, dayMillis, area = null)
             .filter {
                 it.shiftId == shiftId &&
                     (it.status == ProductionLotStatus.IN_PROGRESS ||

@@ -1,5 +1,10 @@
 ﻿package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.model.BarcodeHit
+import com.bakery.erp.model.BarcodeResolution
+import com.bakery.erp.model.resolveBarcodeForSupplier
+import com.bakery.erp.model.scannedPackagesAfter
+import com.bakery.erp.model.supplierOptions
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.splitsStore
@@ -55,6 +60,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -145,7 +151,12 @@ fun PurchaseFormScreen(
      * distinto es de qué bolsa salió el dinero, y eso es este parámetro: con caja, la compra
      * nace saldada, no ofrece crédito, y su efectivo se descuenta al cuadrar.
      */
-    sessionId: String? = null
+    sessionId: String? = null,
+    /**
+     * Abrir directo en modo escaneo (acceso rápido de Compras y de la caja): sin elegir
+     * proveedor primero, el primer código lo deduce. Ver `PurchaseBarcodeScan.kt`.
+     */
+    startScanning: Boolean = false
 ) {
     val state by viewModel.uiState.collectAsState()
     val authState by authViewModel.uiState.collectAsState()
@@ -314,6 +325,64 @@ fun PurchaseFormScreen(
     }
     LaunchedEffect(scanMessage) {
         scanMessage?.let { snackbarHostState.showSnackbar(it); scanMessage = null }
+    }
+
+    // ── Modo escaneo: código → cantidad → siguiente ──────────────────────────
+    // Las filas del catálogo guardan lo tecleado en su propio estado, así que en este modo se
+    // esconden y la factura se ve como la lista de lo escaneado: si las dos convivieran, lo
+    // que agrega el escáner no se vería en la fila ya dibujada.
+    var scanMode by rememberSaveable { mutableStateOf(startScanning && purchaseId == null) }
+    var scanStep by remember { mutableStateOf<ScanStep?>(null) }
+    // Código leído antes de tener proveedor y que no dice de quién es: se procesa al elegirlo.
+    var pendingScanCode by rememberSaveable { mutableStateOf<String?>(null) }
+    val canScanCamera = isBarcodeScanSupported()
+
+    fun resolveScan(code: String, supplierId: String) {
+        val hits = viewModel.barcodeHits(code)
+        scanStep = when (val r = resolveBarcodeForSupplier(hits, supplierId)) {
+            is BarcodeResolution.Ready -> ScanStep.Quantity(code, r.hit, r.format)
+            is BarcodeResolution.NeedsSupplierFormat -> ScanStep.NewPresentation(code, r.hit, r.template)
+            BarcodeResolution.Unknown -> ScanStep.Unknown(code)
+        }
+    }
+
+    fun onInvoiceCode(raw: String) {
+        val code = raw.trim()
+        if (code.isEmpty()) return
+        val st = viewModel.uiState.value
+        val supplier = st.selectedSupplier
+        if (supplier != null) { resolveScan(code, supplier.id); return }
+        if (st.occasionalSupplierName.isNotBlank()) {
+            scanMessage = "Con un proveedor ocasional las líneas se agregan a mano."
+            return
+        }
+        // La factura todavía no tiene proveedor: lo dice el primer código.
+        val hits = viewModel.barcodeHits(code)
+        val active = st.suppliers.associateBy { it.id }
+        val options = hits.supplierOptions()
+            .filter { it.supplierId in active }
+            .map { it.copy(supplierName = it.supplierName.ifBlank { active.getValue(it.supplierId).company }) }
+        when {
+            options.size == 1 -> {
+                viewModel.selectSupplier(companyId, active.getValue(options.single().supplierId))
+                resolveScan(code, options.single().supplierId)
+            }
+            options.size > 1 -> scanStep = ScanStep.PickSupplier(code, options)
+            else -> {
+                pendingScanCode = code
+                scanMessage = if (hits.isEmpty())
+                    "Código nuevo. Elige el proveedor de esta factura y lo das de alta."
+                else
+                    "Ningún proveedor tiene registrado ${hits.first().itemName}. Elige el proveedor de esta factura."
+            }
+        }
+    }
+    val scanInvoice = rememberBarcodeScanner { onInvoiceCode(it) }
+    LaunchedEffect(state.selectedSupplier?.id) {
+        val code = pendingScanCode ?: return@LaunchedEffect
+        val sid = state.selectedSupplier?.id ?: return@LaunchedEffect
+        pendingScanCode = null
+        resolveScan(code, sid)
     }
 
     // Una sola búsqueda para las tres secciones, por el nombre del catálogo O por cómo lo
@@ -494,6 +563,31 @@ fun PurchaseFormScreen(
                                 state.selectedSupplier != null || occasional.isNotBlank()
                             when {
                                 !supplierChosen -> {
+                                    if (scanMode && !isEditing) {
+                                        InvoiceScanPanel(
+                                            hasSupplier = false,
+                                            canScan = canScanCamera,
+                                            lines = emptyList(),
+                                            onScan = scanInvoice,
+                                            onEditLine = {},
+                                            onRemoveLine = {},
+                                            onExitScan = { scanMode = false }
+                                        )
+                                        Text(
+                                            "O elige el proveedor:",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else if (canScanCamera && !isEditing) {
+                                        OutlinedButton(
+                                            onClick = { scanMode = true },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Escanear la factura en vez de elegir")
+                                        }
+                                    }
                                     SupplierSelector(
                                         suppliers = state.suppliers,
                                         onSelect = { viewModel.selectSupplier(companyId, it) },
@@ -555,9 +649,42 @@ fun PurchaseFormScreen(
                                         )
                                     }
 
-                                    if (state.isLoadingIngredients) {
+                                    val scanActive = scanMode && state.selectedSupplier != null
+                                    if (scanActive) {
+                                        InvoiceScanPanel(
+                                            hasSupplier = true,
+                                            canScan = canScanCamera,
+                                            lines = state.draftLines.filter { it.lineKind != PurchaseLineKind.SERVICE },
+                                            onScan = scanInvoice,
+                                            onEditLine = { line ->
+                                                val product = (state.supplierResaleProducts + state.allResaleProducts)
+                                                    .firstOrNull { line.productId.isNotEmpty() && it.id == line.productId }
+                                                val ingredient = if (product != null) null else
+                                                    (state.supplierIngredients + state.supplierSupplies + state.allIngredients)
+                                                        .firstOrNull { it.id == line.ingredientId }
+                                                val formats = product?.purchaseFormats ?: ingredient?.purchaseFormats.orEmpty()
+                                                val fmt = formats.firstOrNull { it.id == line.formatId }
+                                                if (product != null || ingredient != null) {
+                                                    scanStep = ScanStep.Quantity(
+                                                        "", BarcodeHit(ingredient = ingredient, product = product, format = fmt),
+                                                        fmt, replace = true
+                                                    )
+                                                }
+                                            },
+                                            onRemoveLine = { viewModel.removeDraftLine(it) },
+                                            onExitScan = { scanMode = false }
+                                        )
+                                    } else if (canScanCamera && !isEditing && state.selectedSupplier != null) {
+                                        OutlinedButton(onClick = { scanMode = true }, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Escanear productos")
+                                        }
+                                    }
+                                    if (state.isLoadingIngredients && !scanActive) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     } else if (
+                                        !scanActive &&
                                         // Con servicios encendidos SIEMPRE hay algo que capturar:
                                         // una factura de mantenimiento no necesita catálogo. Sin
                                         // esta condición, el aviso de "proveedor sin insumos"
@@ -579,6 +706,7 @@ fun PurchaseFormScreen(
                                             "asígnale este proveedor a un producto de reventa."
                                         )
                                     } else {
+                                      if (!scanActive) {
                                       if (state.selectedSupplier == null) {
                                           // Proveedor ocasional: no hay catálogo que recorrer,
                                           // se agregan líneas sueltas una por una.
@@ -770,6 +898,8 @@ fun PurchaseFormScreen(
                                               }
                                           }
                                       }
+
+                                      } // fin catálogo (oculto en modo escaneo)
 
                                         // ── Servicios y gastos ────────────
                                         // Único tipo SIN catálogo: la ferretería vende algo
@@ -1045,6 +1175,193 @@ fun PurchaseFormScreen(
         )
     }
 
+    // ── Diálogos del escaneo ─────────────────────────────────────────────────
+    val scanSupplier = state.selectedSupplier
+    when (val step = scanStep) {
+        null -> Unit
+        is ScanStep.PickSupplier -> ScanSupplierPickerDialog(
+            itemName = step.options.first().hit.itemName,
+            options = step.options,
+            onPick = { opt ->
+                scanStep = null
+                state.suppliers.firstOrNull { it.id == opt.supplierId }?.let {
+                    viewModel.selectSupplier(companyId, it)
+                    resolveScan(step.code, it.id)
+                }
+            },
+            onDismiss = { scanStep = null }
+        )
+        is ScanStep.Quantity -> {
+            val hit = step.hit
+            val existing = existingLineFor(state.draftLines, hit)
+            val fmt = step.format
+            val linked = hit.product?.linkedIngredientId?.takeIf { it.isNotEmpty() }
+                ?.let { id -> state.allIngredients.firstOrNull { it.id == id } }
+            val sameFormat = existing != null && existing.formatId == fmt?.id.orEmpty()
+            val existingPackages = existing?.let { it.packagesReceived.takeIf { p -> p > 0.0 } ?: it.quantityReceived } ?: 0.0
+            val presentation = fmt?.label ?: (hit.product?.unit?.ifBlank { null } ?: "Unidad").replaceFirstChar { it.uppercase() }
+            val unitsNote = fmt?.takeIf { it.unitsPerPackage != 1.0 }
+                ?.let { "= ${formatPurchaseQty(it.unitsPerPackage)} ${it.unit.ifBlank { hit.product?.unit ?: "" }}".trim() }
+            val seedPrice = when {
+                sameFormat && existing!!.packageCost > 0.0 -> existing.packageCost
+                fmt != null -> fmt.packageCost
+                else -> hit.product?.purchaseCost
+                    ?: hit.product?.formatsForSupplier(scanSupplier?.id.orEmpty())?.firstOrNull()?.costPerUnit
+                    ?: 0.0
+            }
+            ScanQuantityDialog(
+                itemName = hit.itemName,
+                presentation = presentation,
+                unitsNote = unitsNote,
+                conflictNote = if (existing != null && !sameFormat && !step.replace)
+                    "Ya está en la factura como ${formatPurchaseQty(existingPackages)} × ${existing.packageDescription}. " +
+                        "Al agregar, esa línea se reemplaza por esta presentación."
+                    else null,
+                alreadyNote = if (sameFormat && !step.replace)
+                    "Ya llevas ${formatPurchaseQty(existingPackages)}: lo que anotes se suma."
+                    else null,
+                initialQty = if (step.replace) existingPackages else 1.0,
+                initialPrice = seedPrice,
+                replace = step.replace,
+                onConfirm = { qty, price, again ->
+                    val packages = if (step.replace) qty else scannedPackagesAfter(existing, fmt?.id.orEmpty(), qty)
+                    scannedLine(hit, fmt, packages, price, linked)?.let { viewModel.updateDraftLine(it) }
+                    scanStep = null
+                    if (again && canScanCamera) scanInvoice()
+                },
+                onDismiss = { scanStep = null }
+            )
+        }
+        is ScanStep.NewPresentation -> {
+            val hit = step.hit
+            val supplier = scanSupplier
+            if (supplier == null) { scanStep = null } else ScanNewPresentationDialog(
+                itemName = hit.itemName,
+                supplierName = supplier.company,
+                isProduct = hit.isProduct,
+                units = hit.product?.let { listOf(it.unit.ifBlank { "unidad" }) }
+                    ?: hit.ingredient?.allowedUnits?.ifEmpty { null }
+                    ?: listOfNotNull(hit.ingredient?.effectiveBaseUnit),
+                template = step.template,
+                isSaving = state.isProcessing,
+                onConfirm = { description, unit, unitsPerPackage, price, qty ->
+                    scanStep = null
+                    // El código va a la presentación nueva solo si era el código de una
+                    // presentación (la caja de otro proveedor); el del ítem ya lo resuelve el ítem.
+                    val formatCode = if (hit.format != null) step.code else ""
+                    val ing = hit.ingredient
+                    val prod = hit.product
+                    if (ing != null) {
+                        viewModel.addSupplierFormat(
+                            companyId, ing, description, unit, unitsPerPackage, price,
+                            barcode = formatCode,
+                            onSaved = { upd, f -> scannedLine(BarcodeHit(ingredient = upd, format = f), f, qty, price, null)?.let { viewModel.updateDraftLine(it) } }
+                        )
+                    } else if (prod != null) {
+                        val linked = state.allIngredients.firstOrNull { it.id == prod.linkedIngredientId }
+                        viewModel.addResaleSupplierFormat(
+                            companyId, prod, description, unitsPerPackage, price,
+                            barcode = formatCode,
+                            onSaved = { upd, f -> scannedLine(BarcodeHit(product = upd, format = f), f, qty, price, linked)?.let { viewModel.updateDraftLine(it) } }
+                        )
+                    }
+                },
+                onDismiss = { scanStep = null }
+            )
+        }
+        is ScanStep.Unknown -> ScanUnknownCodeDialog(
+            code = step.code,
+            usesResale = state.usesResale,
+            onIngredient = { scanStep = ScanStep.LinkIngredient(step.code) },
+            onProduct = { scanStep = ScanStep.LinkProduct(step.code) },
+            onDismiss = { scanStep = null }
+        )
+        is ScanStep.LinkIngredient -> {
+            val supplier = scanSupplier
+            if (supplier == null) { scanStep = null } else {
+                val code = step.code
+                val toQuantity: (Ingredient, PurchaseFormat) -> Unit = { i, f ->
+                    scanStep = ScanStep.Quantity(code, BarcodeHit(ingredient = i, format = f), f)
+                }
+                AddSupplierIngredientDialog(
+                    supplierName = supplier.company,
+                    // Todo el catálogo: el código nuevo puede ser de un insumo que este mismo
+                    // proveedor ya vende, solo que nadie le había puesto el código.
+                    candidates = remember(state.allIngredients) { state.allIngredients.sortedBy { it.name.lowercase() } },
+                    isSaving = state.isProcessing,
+                    usesSupplies = state.usesSupplies,
+                    onDismiss = { scanStep = null },
+                    onConfirm = { ingredient, description, unit, unitsPerPackage, packageCost ->
+                        scanStep = null
+                        // Si ya tiene esa misma presentación con este proveedor, solo se le
+                        // pone el código: crear otra igual la duplicaría en el catálogo.
+                        val same = ingredient.purchaseFormats.firstOrNull {
+                            it.supplierId == supplier.id && it.unit == unit &&
+                                kotlin.math.abs(it.unitsPerPackage - unitsPerPackage) < 0.0001
+                        }
+                        if (same != null) {
+                            viewModel.assignBarcode(companyId, ingredient, null, same.id, code) { i, _, f ->
+                                if (i != null && f != null) toQuantity(i, f)
+                            }
+                        } else {
+                            viewModel.addSupplierFormat(
+                                companyId, ingredient, description, unit, unitsPerPackage, packageCost,
+                                barcode = code, onSaved = toQuantity
+                            )
+                        }
+                    },
+                    onCreate = { name, usage, baseUnit, category, tracksStock, description, perPackage, cost ->
+                        scanStep = null
+                        viewModel.createSupplierIngredient(
+                            companyId, name, usage, baseUnit, category, tracksStock,
+                            description, perPackage, cost, barcode = code, onSaved = toQuantity
+                        )
+                    }
+                )
+            }
+        }
+        is ScanStep.LinkProduct -> {
+            val supplier = scanSupplier
+            if (supplier == null) { scanStep = null } else {
+                val code = step.code
+                val toQuantity: (Product, PurchaseFormat?) -> Unit = { prod, f ->
+                    scanStep = ScanStep.Quantity(code, BarcodeHit(product = prod, format = f), f)
+                }
+                AddSupplierResaleProductDialog(
+                    supplierName = supplier.company,
+                    candidates = state.allResaleProducts,
+                    preselected = null,
+                    isSaving = state.isProcessing,
+                    onDismiss = { scanStep = null },
+                    onConfirm = { product, description, unitsPerPackage, packageCost, invoiceName ->
+                        scanStep = null
+                        val same = product.purchaseFormats.firstOrNull {
+                            it.supplierId == supplier.id &&
+                                kotlin.math.abs(it.unitsPerPackage - unitsPerPackage) < 0.0001
+                        }
+                        if (same != null) {
+                            viewModel.assignBarcode(companyId, null, product, same.id, code) { _, prod, f ->
+                                if (prod != null) toQuantity(prod, f)
+                            }
+                        } else {
+                            viewModel.addResaleSupplierFormat(
+                                companyId, product, description, unitsPerPackage, packageCost, invoiceName,
+                                barcode = code, onSaved = toQuantity
+                            )
+                        }
+                    },
+                    onCreate = { name, saleUnit, salePrice, description, perPackage, cost, invoiceName ->
+                        scanStep = null
+                        viewModel.createSupplierResaleProduct(
+                            companyId, name, saleUnit, salePrice, description, perPackage, cost, invoiceName,
+                            barcode = code, onSaved = toQuantity
+                        )
+                    }
+                )
+            }
+        }
+    }
+
     if (showAddIngredient && state.selectedSupplier != null) {
         AddSupplierIngredientDialog(
             supplierName = state.selectedSupplier!!.company,
@@ -1157,27 +1474,20 @@ private fun IngredientTableRow(
     formKey: String,
     onLineChanged: (PurchaseLine) -> Unit
 ) {
-    val defaultFormat = ingredient.purchaseFormats.firstOrNull { it.isDefault && it.supplierId == supplierId }
-        ?: ingredient.purchaseFormats.firstOrNull { it.supplierId == supplierId }
-        ?: ingredient.purchaseFormats.firstOrNull()
-
-    val toBaseUnitFactor = if (defaultFormat != null) {
-        convertUnits(defaultFormat.unitsPerPackage, defaultFormat.unit, ingredient.effectiveBaseUnit)
-    } else {
-        convertUnits(1.0, largestUnit(ingredient.allowedUnits), ingredient.effectiveBaseUnit)
+    val formats = remember(ingredient, supplierId) { ingredient.formatsForSupplier(supplierId) }
+    var formatId by rememberSaveable(ingredient.id, formKey) {
+        mutableStateOf(initialFormatId(existingLine, formats))
     }
+    val selectedFormat = formats.firstOrNull { it.id == formatId } ?: formats.firstOrNull()
 
-    val originalPackageCost = defaultFormat?.packageCost ?: 0.0
-    val unitLabel = defaultFormat?.description?.split(" ")?.firstOrNull()?.lowercase()
+    val toBaseUnitFactor = ingredientPackageFactor(ingredient, selectedFormat)
+    val originalPackageCost = selectedFormat?.packageCost ?: 0.0
+    val unitLabel = selectedFormat?.description?.split(" ")?.firstOrNull()?.lowercase()
         ?: ingredient.effectiveBaseUnit
 
     var editingPrice by remember(ingredient.id, formKey) { mutableStateOf(false) }
     var packageCostStr by rememberSaveable(ingredient.id, formKey) {
-        // Se prefiere el precio de la línea: una compra vieja pudo registrarse a un precio
-        // distinto del que hoy tiene el formato, y reabrirla mostrando el precio del catálogo
-        // se lo cambiaría en silencio al guardar.
-        val seed = existingLine?.packageCost?.takeIf { it > 0 } ?: originalPackageCost
-        mutableStateOf(if (seed > 0) seed.fmt(2) else "")
+        mutableStateOf(seedIngredientPrice(existingLine, selectedFormat))
     }
     var showQtyDialog by remember { mutableStateOf(false) }
 
@@ -1188,24 +1498,13 @@ private fun IngredientTableRow(
     val lineTotal = currentQty * currentPackageCost
     val isSelected = existingLine != null && currentQty > 0
 
-    fun buildLine(packages: Double): PurchaseLine {
-        val cost = packageCostStr.toDoubleOrNull() ?: originalPackageCost
-        return PurchaseLine(
-            // Sin esto TODO suministro capturado desde el catálogo entraba como materia
-            // prima y su gasto del mes nunca se generaba. Ver `ingredientPurchaseLineKind`.
-            lineKind = ingredientPurchaseLineKind(ingredient),
-            ingredientId = ingredient.id,
-            ingredientName = ingredient.name,
-            ingredientUnit = ingredient.effectiveBaseUnit,
-            quantityReceived = packages * toBaseUnitFactor,
-            packagesReceived = if (defaultFormat != null) packages else 0.0,
-            packageDescription = defaultFormat?.description ?: largestUnit(ingredient.allowedUnits),
-            unitCost = if (defaultFormat != null && defaultFormat.unitsPerPackage > 0)
-                cost / defaultFormat.unitsPerPackage else 0.0,
-            packageCost = cost,
-            formatId = defaultFormat?.id ?: ""
-        )
-    }
+    fun buildLine(
+        packages: Double,
+        fmt: PurchaseFormat? = selectedFormat,
+        priceStr: String = packageCostStr
+    ): PurchaseLine = ingredientFormatLine(
+        ingredient, fmt, packages, priceStr.toDoubleOrNull() ?: fmt?.packageCost ?: 0.0
+    )
 
     Surface(color = if (isSelected) Color(0xFFFFF3DC) else MaterialTheme.colorScheme.surface) {
         Row(
@@ -1219,12 +1518,11 @@ private fun IngredientTableRow(
                     ingredient.purchaseFormats.supplierItemNamesFor(supplierId),
                     ingredient.name
                 )
-                if (defaultFormat != null) {
-                    Text(
-                        defaultFormat.description,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                IngredientFormatPicker(formats, selectedFormat) { next ->
+                    val nextPrice = seedIngredientPrice(existingLine, next)
+                    formatId = next.id
+                    packageCostStr = nextPrice
+                    if (existingLine != null) onLineChanged(buildLine(currentQty, next, nextPrice))
                 }
             }
 
@@ -1496,8 +1794,8 @@ private fun PurchaseReviewContent(
                     ) {
                         Column(modifier = Modifier.weight(2f)) {
                             Text(line.ingredientName.ifEmpty { line.productName }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                            if (line.packageDescription.isNotEmpty()) {
-                                Text(line.packageDescription, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (line.packageDescription.isNotEmpty() || line.brand.isNotEmpty()) {
+                                Text(listOf(line.brand, line.packageDescription).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         val qtyText = if (line.packagesReceived > 0 && line.packageDescription.isNotEmpty()) {
@@ -1708,17 +2006,14 @@ private fun IngredientPurchaseRow(
     formKey: String,
     onLineChanged: (PurchaseLine) -> Unit
 ) {
-    val defaultFormat = ingredient.purchaseFormats.firstOrNull { it.isDefault && it.supplierId == supplierId }
-        ?: ingredient.purchaseFormats.firstOrNull { it.supplierId == supplierId }
-        ?: ingredient.purchaseFormats.firstOrNull()
-
-    val toBaseUnitFactor = if (defaultFormat != null) {
-        convertUnits(defaultFormat.unitsPerPackage, defaultFormat.unit, ingredient.effectiveBaseUnit)
-    } else {
-        convertUnits(1.0, largestUnit(ingredient.allowedUnits), ingredient.effectiveBaseUnit)
+    val formats = remember(ingredient, supplierId) { ingredient.formatsForSupplier(supplierId) }
+    var formatId by rememberSaveable(ingredient.id, formKey) {
+        mutableStateOf(initialFormatId(existingLine, formats))
     }
+    val selectedFormat = formats.firstOrNull { it.id == formatId } ?: formats.firstOrNull()
 
-    val originalPackageCost = defaultFormat?.packageCost ?: 0.0
+    val toBaseUnitFactor = ingredientPackageFactor(ingredient, selectedFormat)
+    val originalPackageCost = selectedFormat?.packageCost ?: 0.0
 
     var qty by rememberSaveable(ingredient.id, formKey) {
         mutableStateOf(
@@ -1733,11 +2028,7 @@ private fun IngredientPurchaseRow(
 
     var editingPrice by remember(ingredient.id, formKey) { mutableStateOf(false) }
     var packageCostStr by rememberSaveable(ingredient.id, formKey) {
-        // Se prefiere el precio de la línea: una compra vieja pudo registrarse a un precio
-        // distinto del que hoy tiene el formato, y reabrirla mostrando el precio del catálogo
-        // se lo cambiaría en silencio al guardar.
-        val seed = existingLine?.packageCost?.takeIf { it > 0 } ?: originalPackageCost
-        mutableStateOf(if (seed > 0) seed.fmt(2) else "")
+        mutableStateOf(seedIngredientPrice(existingLine, selectedFormat))
     }
 
     val currentPackageCost = packageCostStr.toDoubleOrNull() ?: originalPackageCost
@@ -1745,22 +2036,12 @@ private fun IngredientPurchaseRow(
     val lineTotal = currentQty * currentPackageCost
     val priceChanged = currentPackageCost > 0 && currentPackageCost != originalPackageCost
 
-    fun buildLine(): PurchaseLine {
-        val packages = qty.toDoubleOrNull() ?: 0.0
-        return PurchaseLine(
-            lineKind = ingredientPurchaseLineKind(ingredient),
-            ingredientId = ingredient.id,
-            ingredientName = ingredient.name,
-            ingredientUnit = ingredient.effectiveBaseUnit,
-            quantityReceived = packages * toBaseUnitFactor,
-            packagesReceived = if (defaultFormat != null) packages else 0.0,
-            packageDescription = defaultFormat?.description ?: largestUnit(ingredient.allowedUnits),
-            unitCost = if (defaultFormat != null && defaultFormat.unitsPerPackage > 0)
-                currentPackageCost / defaultFormat.unitsPerPackage else 0.0,
-            packageCost = currentPackageCost,
-            formatId = defaultFormat?.id ?: ""
-        )
-    }
+    // Lee `qty`/`packageCostStr` en el momento de llamarse, no al componer: se llama desde
+    // el mismo onValueChange que acaba de asignarlos.
+    fun buildLine(fmt: PurchaseFormat? = selectedFormat): PurchaseLine = ingredientFormatLine(
+        ingredient, fmt, qty.toDoubleOrNull() ?: 0.0,
+        packageCostStr.toDoubleOrNull() ?: fmt?.packageCost ?: 0.0
+    )
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1781,12 +2062,10 @@ private fun IngredientPurchaseRow(
                         ingredient.purchaseFormats.supplierItemNamesFor(supplierId),
                         ingredient.name
                     )
-                    if (defaultFormat != null) {
-                        Text(
-                            text = defaultFormat.description,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    IngredientFormatPicker(formats, selectedFormat) { next ->
+                        formatId = next.id
+                        packageCostStr = seedIngredientPrice(existingLine, next)
+                        if (existingLine != null) onLineChanged(buildLine(next))
                     }
                 }
                 OutlinedTextField(
@@ -1794,7 +2073,7 @@ private fun IngredientPurchaseRow(
                     onValueChange = { raw -> qty = raw; onLineChanged(buildLine()) },
                     label = { Text("Cantidad") },
                     suffix = { Text(
-                        defaultFormat?.description?.split(" ")?.firstOrNull()?.lowercase()
+                        selectedFormat?.description?.split(" ")?.firstOrNull()?.lowercase()
                             ?: ingredient.effectiveBaseUnit,
                         style = MaterialTheme.typography.labelSmall
                     ) },
@@ -1804,7 +2083,7 @@ private fun IngredientPurchaseRow(
                 )
             }
 
-            if (defaultFormat != null || originalPackageCost > 0 || currentQty > 0) {
+            if (selectedFormat != null || originalPackageCost > 0 || currentQty > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 if (editingPrice) {
@@ -1833,7 +2112,7 @@ private fun IngredientPurchaseRow(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (currentPackageCost > 0)
-                                    "Q ${currentPackageCost.fmt(2)} / ${defaultFormat?.description ?: "paquete"}"
+                                    "Q ${currentPackageCost.fmt(2)} / ${selectedFormat?.label ?: "paquete"}"
                                 else "Sin precio",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (priceChanged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
@@ -1870,6 +2149,121 @@ private fun IngredientPurchaseRow(
                     }
                 }
             }
+        }
+    }
+}
+
+// ── Presentación de un insumo en la factura ──────────────────────────────────
+
+/**
+ * Al reabrir una compra manda la presentación de la línea, no la predeterminada de hoy: si no,
+ * corregir la factura cambiaría la marca que se compró. Un formatId que ya no existe (se borró
+ * la presentación) cae a la primera, igual que antes de que hubiera selector.
+ */
+private fun initialFormatId(existingLine: PurchaseLine?, formats: List<PurchaseFormat>): String =
+    existingLine?.formatId?.takeIf { id -> formats.any { it.id == id } }
+        ?: formats.firstOrNull()?.id.orEmpty()
+
+/**
+ * Precio con que arranca la fila. El de la línea solo si es de ESTA presentación: una compra
+ * vieja pudo registrarse a un precio distinto del que hoy tiene el formato, y reabrirla
+ * mostrando el del catálogo se lo cambiaría en silencio al guardar — pero el precio de una
+ * marca no sirve para otra.
+ */
+private fun seedIngredientPrice(existingLine: PurchaseLine?, fmt: PurchaseFormat?): String {
+    val fromLine = existingLine?.takeIf { it.formatId == fmt?.id.orEmpty() }?.packageCost
+    val seed = fromLine?.takeIf { it > 0 } ?: fmt?.packageCost ?: 0.0
+    return if (seed > 0) seed.fmt(2) else ""
+}
+
+/** Cuántas unidades base trae un empaque de [fmt] (sin presentación: la unidad mayor). */
+private fun ingredientPackageFactor(ingredient: Ingredient, fmt: PurchaseFormat?): Double =
+    if (fmt != null) convertUnits(fmt.unitsPerPackage, fmt.unit, ingredient.effectiveBaseUnit)
+    else convertUnits(1.0, largestUnit(ingredient.allowedUnits), ingredient.effectiveBaseUnit)
+
+/** La línea que ya hay en el borrador para el ítem de [hit] (por producto o por insumo). */
+private fun existingLineFor(lines: List<PurchaseLine>, hit: BarcodeHit): PurchaseLine? = when {
+    hit.product != null -> lines.firstOrNull { it.productId == hit.product.id }
+    hit.ingredient != null -> lines.firstOrNull { it.productId.isEmpty() && it.ingredientId == hit.ingredient.id }
+    else -> null
+}
+
+/**
+ * La línea de un código escaneado, con las MISMAS fórmulas que las filas del catálogo
+ * ([ingredientFormatLine] y `resalePurchaseLine`): escanear y teclear tienen que dar la misma
+ * factura, el mismo Kardex y el mismo precio de presentación.
+ */
+private fun scannedLine(
+    hit: BarcodeHit,
+    format: PurchaseFormat?,
+    packages: Double,
+    packageCost: Double,
+    linkedIngredient: Ingredient?
+): PurchaseLine? = when {
+    hit.ingredient != null -> ingredientFormatLine(hit.ingredient, format, packages, packageCost)
+    hit.product != null -> resalePurchaseLine(hit.product, format, packages, packageCost, linkedIngredient)
+    else -> null
+}
+
+/** La línea de insumo para [packages] empaques de [fmt]. Única fórmula de las dos filas. */
+private fun ingredientFormatLine(
+    ingredient: Ingredient,
+    fmt: PurchaseFormat?,
+    packages: Double,
+    packageCost: Double
+): PurchaseLine = PurchaseLine(
+    // Sin esto TODO suministro capturado desde el catálogo entraba como materia
+    // prima y su gasto del mes nunca se generaba. Ver `ingredientPurchaseLineKind`.
+    lineKind = ingredientPurchaseLineKind(ingredient),
+    ingredientId = ingredient.id,
+    ingredientName = ingredient.name,
+    ingredientUnit = ingredient.effectiveBaseUnit,
+    quantityReceived = packages * ingredientPackageFactor(ingredient, fmt),
+    packagesReceived = if (fmt != null) packages else 0.0,
+    packageDescription = fmt?.description ?: largestUnit(ingredient.allowedUnits),
+    unitCost = if (fmt != null && fmt.unitsPerPackage > 0) packageCost / fmt.unitsPerPackage else 0.0,
+    packageCost = packageCost,
+    formatId = fmt?.id ?: "",
+    brand = fmt?.brand.orEmpty()
+)
+
+/**
+ * Con una sola presentación es solo un texto, como siempre. Con varias del mismo proveedor
+ * (dos marcas, dos tamaños) son chips con su precio: antes la fila tomaba la predeterminada y
+ * las demás no había cómo escogerlas en la factura.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IngredientFormatPicker(
+    formats: List<PurchaseFormat>,
+    selected: PurchaseFormat?,
+    onSelect: (PurchaseFormat) -> Unit
+) {
+    if (formats.size <= 1) {
+        if (selected != null) {
+            Text(
+                selected.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        formats.forEach { fmt ->
+            FilterChip(
+                selected = fmt.id == selected?.id,
+                onClick = { if (fmt.id != selected?.id) onSelect(fmt) },
+                label = {
+                    Text(
+                        if (fmt.packageCost > 0) "${fmt.label} · Q ${fmt.packageCost.fmt(2)}" else fmt.label,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            )
         }
     }
 }

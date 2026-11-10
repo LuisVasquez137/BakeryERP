@@ -37,6 +37,11 @@ data class Recipe(
     val batchYield: Double = 0.0,
     /** Cómo se llama la tanda ("bandeja"). Vacío = "tanda". */
     val batchUnitName: String = "",
+    /**
+     * Por tanda pero escalable: de una receta que rinde 100 paches, para 160 se hace 1.6 veces.
+     * `false` = la tanda va siempre entera (la bandeja de torta). Ver [BatchSpec.factorFor].
+     */
+    val batchProportional: Boolean = false,
     val active: Boolean = true,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,

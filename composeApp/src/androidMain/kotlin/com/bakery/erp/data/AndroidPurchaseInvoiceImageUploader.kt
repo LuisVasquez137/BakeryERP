@@ -13,7 +13,7 @@ class AndroidPurchaseInvoiceImageUploader(
         purchaseId: String
     ): String {
         val ref = storage.reference.child("purchaseInvoices/$companyId/$purchaseId.jpg")
-        ref.putData(Data(bytes))
+        ref.putData(Data(ImageCompressor.compress(bytes, ImageCompressor.DOCUMENT_SIDE_PX, quality = 85)))
         return ref.getDownloadUrl()
     }
 }

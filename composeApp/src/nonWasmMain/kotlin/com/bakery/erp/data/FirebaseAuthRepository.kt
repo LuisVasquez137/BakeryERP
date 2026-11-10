@@ -267,7 +267,8 @@ class FirebaseAuthRepository(
             usesSupplyPurchases = runCatching { doc.get<Boolean?>("usesSupplyPurchases") }.getOrNull() ?: false,
             usesServicePurchases = runCatching { doc.get<Boolean?>("usesServicePurchases") }.getOrNull() ?: false,
             usesMadeForStock = runCatching { doc.get<Boolean?>("usesMadeForStock") }.getOrNull() ?: false,
-            usesBakedAhead = runCatching { doc.get<Boolean?>("usesBakedAhead") }.getOrNull() ?: false
+            usesBakedAhead = runCatching { doc.get<Boolean?>("usesBakedAhead") }.getOrNull() ?: false,
+            usesPacheria = runCatching { doc.get<Boolean?>("usesPacheria") }.getOrNull() ?: false
         )
     }
 
@@ -393,11 +394,13 @@ class FirebaseAuthRepository(
     override suspend fun setProductionOptions(
         orgId: String,
         usesMadeForStock: Boolean,
-        usesBakedAhead: Boolean
+        usesBakedAhead: Boolean,
+        usesPacheria: Boolean
     ): Result<Unit> = runCatching {
         orgsCol().document(orgId).update(
             "usesMadeForStock" to usesMadeForStock,
-            "usesBakedAhead" to usesBakedAhead
+            "usesBakedAhead" to usesBakedAhead,
+            "usesPacheria" to usesPacheria
         )
     }
 

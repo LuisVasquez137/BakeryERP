@@ -10,7 +10,7 @@ interface RestaurantDishRepository {
 
     /**
      * Escritura parcial: solo el pan. El nombre y la última vez que llegó los mantiene el
-     * servidor, y un `set()` completo los pisaría.
+     * servidor, y un `set()` completo los pisaría. Guardar (aunque sea sin pan) lo marca revisado.
      */
     suspend fun setBreads(companyId: String, externalItemId: String, breads: List<RestaurantDishBread>)
 }

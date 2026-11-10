@@ -419,6 +419,7 @@ private fun RecipeFormContent(
         mutableStateOf(existing?.batchYield?.takeIf { it > 0.0 }?.asInputText() ?: "")
     }
     var batchUnitName by rememberSaveable { mutableStateOf(existing?.batchUnitName ?: "") }
+    var batchProportional by rememberSaveable { mutableStateOf(existing?.batchProportional ?: false) }
     var showProductComponentPicker by remember { mutableStateOf(false) }
     var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
     // Mínimo de la amasadora, en libras (internamente gramos). Vacío = sin mínimo.
@@ -510,6 +511,7 @@ private fun RecipeFormContent(
             batchYield = if (inputMode == RECIPE_MODE_BATCH)
                 batchYield.replace(',', '.').toDoubleOrNull() ?: 0.0 else 0.0,
             batchUnitName = if (inputMode == RECIPE_MODE_BATCH) batchUnitName.trim() else "",
+            batchProportional = inputMode == RECIPE_MODE_BATCH && batchProportional,
             active = active,
             components = builtComponents,
             steps = builtSteps,
@@ -800,7 +802,9 @@ private fun RecipeFormContent(
                     fullYield = batchYield,
                     onFullYieldChange = { batchYield = it },
                     unitName = batchUnitName,
-                    onUnitNameChange = { batchUnitName = it }
+                    onUnitNameChange = { batchUnitName = it },
+                    proportional = batchProportional,
+                    onProportionalChange = { batchProportional = it }
                 )
             }
 
@@ -1223,7 +1227,9 @@ private fun BatchYieldSection(
     fullYield: String,
     onFullYieldChange: (String) -> Unit,
     unitName: String,
-    onUnitNameChange: (String) -> Unit
+    onUnitNameChange: (String) -> Unit,
+    proportional: Boolean,
+    onProportionalChange: (Boolean) -> Unit
 ) {
     val decimal = Regex("^\\d*[.,]?\\d*$")
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1249,8 +1255,24 @@ private fun BatchYieldSection(
             modifier = Modifier.fillMaxWidth(),
             colors = recipeFieldColors()
         )
+        Row(
+            Modifier.fillMaxWidth().clickable { onProportionalChange(!proportional) },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = proportional, onCheckedChange = onProportionalChange)
+            Column(Modifier.weight(1f)) {
+                Text("Se escala a lo que pidan", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Para 160 de una receta de 100 se hace 1.6 veces (paches). Sin marcar, la " +
+                        "$unit se hace siempre entera (bandeja de torta).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Text(
-            "Siempre se hace la $unit entera. Las sucursales piden los que quieran; al armar el " +
+            if (proportional) "La receta se multiplica por lo que pidan las sucursales; no sobra nada que repartir."
+            else "Siempre se hace la $unit entera. Las sucursales piden los que quieran; al armar el " +
                 "lote, si lo pedido no completa la $unit, la encargada reparte lo que sobra " +
                 "o lo deja en la planta.",
             style = MaterialTheme.typography.bodySmall,

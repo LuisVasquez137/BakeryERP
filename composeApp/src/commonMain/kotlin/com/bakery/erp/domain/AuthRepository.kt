@@ -101,7 +101,8 @@ interface AuthRepository {
     suspend fun setProductionOptions(
         orgId: String,
         usesMadeForStock: Boolean,
-        usesBakedAhead: Boolean
+        usesBakedAhead: Boolean,
+        usesPacheria: Boolean
     ): Result<Unit>
 
     /** Regenera el código de invitación de la organización. Invalida el código viejo. */
