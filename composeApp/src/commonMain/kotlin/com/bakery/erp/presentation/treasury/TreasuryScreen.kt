@@ -1,6 +1,8 @@
 package com.bakery.erp.presentation.treasury
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import com.bakery.erp.domain.StatementMonth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -99,9 +101,10 @@ private sealed interface TreasuryDialog {
     data class PayFixed(val payable: com.bakery.erp.model.FixedPayable) : TreasuryDialog
     data object AdminAccount : TreasuryDialog
     data class CardCharge(val entry: com.bakery.erp.domain.StatementEntry) : TreasuryDialog
+    data class DaySummary(val date: kotlinx.datetime.LocalDate) : TreasuryDialog
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TreasuryScreen(
     user: User?,
@@ -114,6 +117,13 @@ fun TreasuryScreen(
     var dialog by remember { mutableStateOf<TreasuryDialog?>(null) }
     // Cuenta del estado de cuenta; null = todas juntas.
     var statementAccount by rememberSaveable { mutableStateOf<String?>(null) }
+    // Mes que se ve en Movimientos (de uno en uno) y la búsqueda dentro de él.
+    val tz = TimeZone.currentSystemDefault()
+    val thisMonth = remember { StatementMonth.of(Clock.System.now().toEpochMilliseconds(), tz) }
+    var monthYear by rememberSaveable { mutableStateOf(thisMonth.year) }
+    var monthNumber by rememberSaveable { mutableStateOf(thisMonth.month) }
+    val shownMonth = StatementMonth(monthYear, monthNumber)
+    var query by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(user?.orgId) { user?.orgId?.let { viewModel.start(it) } }
     LaunchedEffect(state.message, state.error) {
@@ -155,9 +165,13 @@ fun TreasuryScreen(
             val isWide = maxWidth >= 600.dp
             // Una cuenta archivada o borrada deja de ser filtro.
             val accountFilter = statementAccount?.takeIf { id -> state.activeAccounts.any { it.account.id == id } }
-            val statement = remember(state.accounts, state.movements, accountFilter) {
-                treasuryStatement(state.accounts.map { it.account }, state.movements, accountFilter, TimeZone.currentSystemDefault())
+            val monthStatement = remember(state.accounts, state.movements, accountFilter, shownMonth) {
+                treasuryStatement(state.accounts.map { it.account }, state.movements, accountFilter, tz, month = shownMonth)
             }
+            val statement = remember(monthStatement, query) { monthStatement.filtered(query, state::accountName) }
+            // Hasta el mes en que se abrió la primera cuenta: antes no hay nada que ver.
+            val firstMonth = state.activeAccounts.minOfOrNull { it.account.openingDate }
+                ?.let { StatementMonth.of(it, tz) } ?: thisMonth
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -239,13 +253,30 @@ fun TreasuryScreen(
                             "del banco. \"Quedó\" es el saldo después de cada renglón.",
                         color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
                     )
-                    if (state.activeAccounts.size > 1) {
-                        Spacer(Modifier.height(8.dp))
-                        AccountFilterRow(state.activeAccounts, accountFilter) { statementAccount = it }
-                    }
+                }
+                // Se queda clavado arriba al bajar por la lista; sube con ella al volver arriba.
+                stickyHeader(key = "st_toolbar") {
+                    StatementToolbar(
+                        month = shownMonth,
+                        canGoBack = shownMonth > firstMonth,
+                        canGoForward = shownMonth < thisMonth,
+                        onMonth = { monthYear = it.year; monthNumber = it.month },
+                        query = query,
+                        onQuery = { query = it },
+                        accounts = state.activeAccounts,
+                        selectedAccount = accountFilter,
+                        onAccount = { statementAccount = it },
+                        shown = statement
+                    )
                 }
                 if (statement.days.isEmpty()) {
-                    item { Text("Todavía no hay movimientos.", color = BrandColors.MutedSlate) }
+                    item {
+                        Text(
+                            if (query.isNotBlank()) "Nada en ${shownMonth.label().lowercase()} coincide con \"$query\"."
+                            else "No hay movimientos en ${shownMonth.label().lowercase()}.",
+                            color = BrandColors.MutedSlate
+                        )
+                    }
                 }
                 statementItems(
                     statement = statement,
@@ -254,7 +285,8 @@ fun TreasuryScreen(
                     accountName = state::accountName,
                     onOpen = { e ->
                         dialog = if (e.isGroup) TreasuryDialog.CardCharge(e) else TreasuryDialog.Movement(e.main)
-                    }
+                    },
+                    onDaySummary = { day -> dialog = TreasuryDialog.DaySummary(day.date) }
                 )
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -319,6 +351,13 @@ fun TreasuryScreen(
             viewModel.deleteMovement(d.movement)
         }
         TreasuryDialog.AdminAccount -> AdminAccountDialog(state.adminAccount, onDismiss = { dialog = null })
+        is TreasuryDialog.DaySummary -> {
+            // Todas las cuentas aunque el estado de cuenta esté filtrado: el cuadre es del día entero.
+            val summary = remember(state.movements, d.date) {
+                com.bakery.erp.domain.treasuryDaySummary(state.movements, d.date, TimeZone.currentSystemDefault())
+            }
+            DaySummaryDialog(summary, state::accountName, onDismiss = { dialog = null })
+        }
         is TreasuryDialog.CardCharge -> CardChargeDialog(d.entry, state.accountName(d.entry.accountId), onDismiss = { dialog = null })
         is TreasuryDialog.PayFixed -> PayFixedDialog(d.payable, state.activeAccounts, onDismiss = { dialog = null }) { accountId, amount ->
             viewModel.payFixed(d.payable, accountId, amount)
@@ -932,7 +971,12 @@ private fun MovementDialog(m: TreasuryMovement, state: TreasuryUiState, onDismis
     var confirming by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(TreasuryMovementType.label(m.type)) },
+        title = {
+            Text(
+                if (m.type == TreasuryMovementType.PURCHASE_PAYMENT && m.sourceLabel.isNotBlank()) "Pago a ${m.sourceLabel}"
+                else TreasuryMovementType.label(m.type)
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${if (m.amount >= 0) "Entró" else "Salió"} Q${abs(m.amount).fmtMoney()} · ${state.accountName(m.accountId)}")
@@ -946,7 +990,8 @@ private fun MovementDialog(m: TreasuryMovement, state: TreasuryUiState, onDismis
                 if (m.type == TreasuryMovementType.DRAWER_PICKUP && abs(m.amount - m.expectedAmount) >= 0.01) {
                     Text("La caja dijo Q${m.expectedAmount.fmtMoney()}", color = BrandColors.Danger)
                 }
-                if (m.sourceLabel.isNotBlank()) Text(m.sourceLabel, color = BrandColors.MutedSlate)
+                if (m.sourceLabel.isNotBlank() && m.type != TreasuryMovementType.PURCHASE_PAYMENT)
+                    Text(m.sourceLabel, color = BrandColors.MutedSlate)
                 if (m.description.isNotBlank()) Text(m.description)
                 if (m.isAutomatic) Text(
                     "Automático: sale de ${automaticSource(m.type)}. Si está mal, se corrige allá y aquí se recalcula solo.",

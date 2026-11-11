@@ -13,9 +13,6 @@ import com.bakery.erp.model.effectiveBranchId
 import com.bakery.erp.model.effectiveBranchName
 import com.bakery.erp.model.itemName
 import com.bakery.erp.model.purchaseLineIsExpense
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Instant
 
 /**
  * Lo que una factura de compra deja fuera del inventario: gastos del mes y eventos en el
@@ -29,8 +26,9 @@ import kotlin.time.Instant
 
 /** Período "YYYY-MM" al que pertenece la factura, en la zona del dispositivo. */
 internal fun purchasePeriodOf(dateMillis: Long): String {
-    val date = Instant.fromEpochMilliseconds(dateMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault()).date
+    // calendarDayOf: una compra vieja del 1 de mes guardada desde el picker (medianoche UTC)
+    // caía en el mes anterior.
+    val date = com.bakery.erp.util.calendarDayOf(dateMillis)
     return "${date.year}-${date.monthNumber.toString().padStart(2, '0')}"
 }
 

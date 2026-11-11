@@ -97,4 +97,24 @@ class TreasuryStatementTest {
         assertTrue(s.truncated)
         assertEquals(listOf("m_x5", "m_x4", "m_x3"), entries(s).map { it.key })
     }
+
+    @Test
+    fun monthShowsOnlyItsRowsButBalanceCountsEverything() {
+        // Día 20 = 21 ene 1970; día 40 = 10 feb 1970 (UTC).
+        val moves = listOf(m("ene", "caja", -200.0, 20 * day), m("feb", "caja", 50.0, 40 * day))
+        val feb = treasuryStatement(listOf(cash), moves, "caja", TimeZone.UTC, month = StatementMonth(1970, 2))
+        val row = entries(feb).single()
+        assertEquals("m_feb", row.key)
+        assertEquals(850.0, row.balanceAfter, 0.001)
+        val jan = treasuryStatement(listOf(cash), moves, "caja", TimeZone.UTC, month = StatementMonth(1970, 1))
+        assertEquals(800.0, entries(jan).single().balanceAfter, 0.001)
+        assertTrue(!feb.truncated)
+    }
+
+    @Test
+    fun monthStepsAcrossYears() {
+        assertEquals(StatementMonth(2025, 12), StatementMonth(2026, 1).previous())
+        assertEquals(StatementMonth(2027, 1), StatementMonth(2026, 12).next())
+        assertTrue(StatementMonth(2026, 10) < StatementMonth(2026, 11))
+    }
 }

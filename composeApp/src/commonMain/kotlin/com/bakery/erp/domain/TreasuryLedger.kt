@@ -17,6 +17,7 @@ import com.bakery.erp.model.Sale
 import com.bakery.erp.model.SalePaymentMethod
 import com.bakery.erp.model.SaleStatus
 import com.bakery.erp.model.effectivePaymentBreakdown
+import com.bakery.erp.model.listTitle
 import com.bakery.erp.model.TreasuryMovement
 import com.bakery.erp.model.TREASURY_CASH_GENERAL
 import com.bakery.erp.model.TreasuryMovementType
@@ -29,6 +30,7 @@ import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
+import com.bakery.erp.util.pickerDayAsLocalInstant
 
 /**
  * Lo que la tesorería lee de los documentos de siempre. Nada de esto se escribe dos veces: el
@@ -207,22 +209,24 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
     }
 
     // ── Compras: pagadas al registrarlas y abonos ────────────────────────────
-    s.purchases.forEach { p ->
+    // Compras y abonos con fecha del picker vieja (medianoche UTC = 6 p. m. del día anterior en
+    // Guatemala) se leen al mediodía de su día: el gas del 3 de noviembre salía el 2.
+    s.purchases.map { it.copy(date = pickerDayAsLocalInstant(it.date, s.timeZone)) }.forEach { p ->
         if (p.paidFrom == ExpensePaidFrom.CASH_DRAWER) return@forEach
-        val payments = s.payments[p.id].orEmpty()
+        val payments = s.payments[p.id].orEmpty().map { it.copy(date = pickerDayAsLocalInstant(it.date, s.timeZone)) }
         val paidFrom = account(p.paidFromAccountId)
         if (paidFrom != null && p.date >= s.since) {
             // Lo pagado al registrarla = lo pagado menos los abonos que vinieron después.
             val upfront = p.paidAmount - payments.sumOf { it.amount }
             if (upfront > 0.009) out += auto("compra_${p.id}", paidFrom, -upfront, p.date,
-                TreasuryMovementType.PURCHASE_PAYMENT, p.supplierName.ifBlank { "Compra" },
-                p.invoiceNumber?.let { "Factura $it" }.orEmpty())
+                TreasuryMovementType.PURCHASE_PAYMENT, p.paymentPayee(),
+                p.paymentDetail())
         }
         payments.filter { it.date >= s.since }.forEach { pay ->
             val from = account(pay.accountId) ?: return@forEach
             out += auto("abono_${p.id}_${pay.id}", from, -pay.amount, pay.date,
-                TreasuryMovementType.PURCHASE_PAYMENT, p.supplierName.ifBlank { "Compra" },
-                listOfNotNull(p.invoiceNumber?.let { "Factura $it" }, pay.reference.takeIf { it.isNotBlank() }).joinToString(" · "))
+                TreasuryMovementType.PURCHASE_PAYMENT, p.paymentPayee(),
+                p.paymentDetail(pay.reference))
         }
     }
 
@@ -248,6 +252,20 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
 
     return TreasuryLedger(out, gaps)
 }
+
+/**
+ * A quién se le pagó, para el renglón de la tesorería: el proveedor; en una compra rápida (no
+ * tiene), lo que trajo. Antes decía "Compra" y no se sabía qué se pagó sin abrirla.
+ */
+internal fun Purchase.paymentPayee(): String = listTitle()
+
+/** Sucursal que recibió la compra, número de factura y referencia del abono. */
+internal fun Purchase.paymentDetail(reference: String = ""): String =
+    listOfNotNull(
+        branchName.takeIf { it.isNotBlank() },
+        invoiceNumber?.takeIf { it.isNotBlank() }?.let { "Factura $it" },
+        reference.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
 
 /**
  * Comisión y renta del POS de un mes, como gastos de la tienda que cobró. Así "Por sucursal" las

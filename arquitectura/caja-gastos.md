@@ -398,3 +398,18 @@ anotó ahí ventas de producto con existencia en 0 ("magdalena de almendra" Q30,
 la gaveta cuadraba, pero la tesorería las leyó como "Fondo a una gaveta" (−caja general) y ventas e
 inventario no se enteraron. Ahora el origen arranca en null y no deja guardar sin elegir, y arriba
 hay un aviso "¿Vendiste algo? Cóbralo en la caja…". La caja sí deja vender sin existencia (solo avisa).
+
+### "Un gasto" simplificado: una cosa, para quién y de dónde (nov 2026)
+El editor se pensó para salir con una lista de compras y anotar todo junto; en la práctica cada
+gasto se anota solo. Cambios en `QuickPurchaseFormScreen`:
+- **"¿Para quién es el gasto?" obligatorio y arriba** (`ExpenseTargetPicker`, `ExpenseTarget` =
+  sucursal + `CostCenter`). Antes la sucursal caía sola en la primera accesible (Bombero) y el
+  "de quién es" se elegía por renglón. Ahora: "Planta X" / "Tienda X" / "Local X" para plantas
+  con tienda, el nombre para las demás, y Generales / Reparto. Desde caja general arranca sin
+  elegir; desde una gaveta solo ofrece su sucursal y arranca en ella. Al guardar, las líneas de
+  gasto toman `branch = null` y ese `costCenter`.
+- Sin "Agregar otra cosa", sin proveedor, sin número de recibo, sin "La mayoría va a", sin
+  "Otra sucursal o lugar". Al corregir una compra vieja, proveedor/recibo/lugar se conservan
+  aunque no se muestren, y los renglones múltiples se siguen mostrando.
+- **"¿De dónde salió?" obligatorio** sin gaveta, aunque no haya bancos (queda solo "Caja
+  general", pero hay que tocarlo). Se movió de la barra inferior al cuerpo del formulario.

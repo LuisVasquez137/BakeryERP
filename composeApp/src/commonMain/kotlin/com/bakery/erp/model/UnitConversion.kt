@@ -109,23 +109,57 @@ fun convertUnits(value: Double, fromUnit: String, toUnit: String): Double {
 
 private fun formatOneDecimal(value: Double): String {
     val r = (value * 10).roundToLong()
-    return "${r / 10}.${r % 10}"
+    val a = kotlin.math.abs(r)
+    // Con el signo aparte: -0.5 salía "0.-5" porque r % 10 conserva el signo.
+    return "${if (r < 0) "-" else ""}${a / 10}.${a % 10}"
 }
 
-/** Muestra el stock en presentaciones (ej: "5 × Saco 100 lb") o en unidad mayor (ej: "2.0 lb"). */
+/** Cuánto vale UNA [unit] en la unidad de referencia de su familia (gr, ml o unidad suelta). */
+private fun unitSizeOrNull(unit: String): Double? = when (unitFamily(unit)) {
+    UnitFamily.WEIGHT, UnitFamily.VOLUME -> toBaseUnit(1.0, unit)
+    UnitFamily.COUNT -> countUnitsPer(unit)
+    null -> null
+}
+
+private fun formatQuantity(value: Double): String =
+    if (value == value.toLong().toDouble()) value.toLong().toString() else formatOneDecimal(value)
+
+/**
+ * Muestra el stock en la unidad más grande en que hay al menos 1.
+ *
+ * Primero la presentación predeterminada ("5 × Saco 100 lb"); si no alcanza ni a un saco,
+ * baja a las unidades del insumo de mayor a menor (lb → oz → gr, docena → unidad) y usa la
+ * primera en que hay 1 o más. "0.1 × Saco 100 lb" o "0.2 lb" no le dice nada a quien va a
+ * la bodega; "10 lb" o "3 oz" sí. Solo se usan las unidades configuradas en el insumo
+ * ([Ingredient.allowedUnits]) y de la misma familia que la del stock, porque son las que
+ * se sabe convertir sin inventar.
+ */
 fun formatStockDisplay(currentStock: Double, ingredient: Ingredient): String {
+    val baseUnit = ingredient.effectiveBaseUnit
     val defaultFormat = ingredient.purchaseFormats.firstOrNull { it.isDefault }
         ?: ingredient.purchaseFormats.firstOrNull()
+    val magnitude = kotlin.math.abs(currentStock)
 
-    return if (defaultFormat != null && defaultFormat.unitsPerPackage > 0) {
-        val factor = convertUnits(defaultFormat.unitsPerPackage, defaultFormat.unit, ingredient.effectiveBaseUnit)
+    if (defaultFormat != null && defaultFormat.unitsPerPackage > 0) {
+        val factor = convertUnits(defaultFormat.unitsPerPackage, defaultFormat.unit, baseUnit)
         val packages = if (factor > 0) currentStock / factor else 0.0
-        val pkgStr = if (packages == packages.toLong().toDouble()) packages.toLong().toString()
-                     else formatOneDecimal(packages)
-        "$pkgStr × ${defaultFormat.description}"
-    } else {
-        val largest = largestUnit(ingredient.allowedUnits)
-        val converted = convertUnits(currentStock, ingredient.effectiveBaseUnit, largest)
-        "${formatOneDecimal(converted)} $largest"
+        if (kotlin.math.abs(packages) >= 1.0) return "${formatQuantity(packages)} × ${defaultFormat.description}"
     }
+
+    val baseSize = unitSizeOrNull(baseUnit)
+    val family = unitFamily(baseUnit)
+    // De mayor a menor, solo las que convierten con la del stock.
+    val ladder = (ingredient.allowedUnits + baseUnit).distinct()
+        .filter { family != null && unitFamily(it) == family && unitSizeOrNull(it) != null }
+        .sortedByDescending { unitSizeOrNull(it)!! }
+
+    if (baseSize == null || ladder.isEmpty()) {
+        // Unidad sin conversión conocida: se muestra tal cual se guarda.
+        return "${formatOneDecimal(currentStock)} $baseUnit"
+    }
+    val toUnit = { u: String -> currentStock * baseSize / unitSizeOrNull(u)!! }
+    // La más grande con al menos 1; si ni la más chica llega a 1 (o es cero), la más chica.
+    val unit = ladder.firstOrNull { kotlin.math.abs(toUnit(it)) >= 1.0 - 1e-9 }
+        ?: if (magnitude == 0.0) ladder.first() else ladder.last()
+    return "${formatOneDecimal(toUnit(unit))} $unit"
 }

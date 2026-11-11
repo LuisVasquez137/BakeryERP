@@ -194,3 +194,19 @@ galletas y espumillas con `soldOnlyInPacks` (no salen sueltos en caja). Quedaron
 (dudas): toritos y faltantes de Democracia, torito grande/piedras de Bombero, 2 hamburguesas
 sueltas de Calvario. Ojo: el conteo de Calvario del 7 nov registró 489 chiquiadores de merma
 falsa (contó bolsas contra unidades, Q1,173).
+
+## Ajustar stock de un insumo en cualquier unidad (nov 2026)
+
+`ManualStockAdjustDialog` (`IngredientDetailScreen.kt`) ya no obliga a teclear en la unidad base.
+Ofrece como chips las unidades sueltas que convierten (`looseUnitOptions`) y las presentaciones
+de compra que convierten (`packagesToBaseUnitOrNull`); las que no tienen conversión no se
+ofrecen. Lo tecleado se pasa a la unidad base **antes** de calcular el delta (ingreso, egreso o
+cantidad exacta), así el resto del camino (`updateBranchStock` + Kardex) no cambió. Se muestra
+"= X base" en vivo y la nota del Kardex guarda lo tecleado ("Ingreso manual (2 Saco 50 lb)").
+Son las mismas funciones del vale de planta y del traslado: "8 oz" vale lo mismo en todas.
+
+**Cómo se muestra el stock (`formatStockDisplay`, nov 2026):** presentación predeterminada si hay
+1 o más ("5 × Saco 100 lb"); si no, baja por las unidades configuradas del insumo, de la misma
+familia que la base, de mayor a menor (lb → oz → gr, docena → unidad), y usa la primera en que hay
+al menos 1. Solo `allowedUnits`: si el insumo solo tiene "lb", 0.5 lb se queda en "0.5 lb".
+Pruebas en `StockDisplayTest`.

@@ -680,6 +680,10 @@ class CashSessionViewModel(
             }
             return
         }
+        // Segundo toque mientras el primero corre: el botón se deshabilita con isLoading, pero
+        // isLoading se ponía dentro del launch y un doble toque rápido entraba dos veces.
+        if (_uiState.value.isLoading) return
+        _uiState.update { it.copy(isLoading = true, error = null) }
         var verifiedReceiver: com.bakery.erp.domain.VerifiedEmployee? = null
         viewModelScope.launch {
             // En un equipo compartido, quien recibe la gaveta confirma con SU PIN: así la
@@ -733,6 +737,13 @@ class CashSessionViewModel(
             }
             var nextSessionId: String? = null
             runCatching {
+                // Ya la cerró otro toque, un reintento u otro equipo: no se repite la entrega.
+                // Repetirla abría un SEGUNDO turno siguiente con el mismo fondo (7 nov, Democracia
+                // caja 1: dos turnos de Glendy desde el mismo cierre, y la tesorería contó el
+                // fondo dos veces en los retiros).
+                sessionRepository.getSession(companyId, sessionId)
+                    ?.takeIf { it.status == CashSessionStatus.CLOSED }
+                    ?.let { return@runCatching it }
                 val closed = sessionRepository.closeSession(
                     companyId, sessionId, countedCash, notes,
                     receivedByEmployeeId = receivedBy?.id.orEmpty(),

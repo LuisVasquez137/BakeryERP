@@ -1102,12 +1102,12 @@ fun PurchaseFormScreen(
     }
 
     if (showDatePicker) {
-        val dpState = rememberDatePickerState(initialSelectedDateMillis = purchaseDate)
+        val dpState = rememberDatePickerState(initialSelectedDateMillis = com.bakery.erp.util.localMillisToPickerDay(purchaseDate))
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    purchaseDate = dpState.selectedDateMillis ?: purchaseDate
+                    purchaseDate = dpState.selectedDateMillis?.let { com.bakery.erp.util.pickerDayToLocalMillis(it) } ?: purchaseDate
                     showDatePicker = false
                 }) { Text("Aceptar") }
             },

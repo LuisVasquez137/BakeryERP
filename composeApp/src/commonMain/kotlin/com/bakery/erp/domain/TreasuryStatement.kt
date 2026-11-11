@@ -40,6 +40,21 @@ data class TreasuryStatement(
     val truncated: Boolean
 )
 
+/** Un mes del estado de cuenta (la lista se ve de mes en mes). [month] va de 1 a 12. */
+data class StatementMonth(val year: Int, val month: Int) {
+    fun previous(): StatementMonth = if (month == 1) StatementMonth(year - 1, 12) else StatementMonth(year, month - 1)
+    fun next(): StatementMonth = if (month == 12) StatementMonth(year + 1, 1) else StatementMonth(year, month + 1)
+    operator fun compareTo(other: StatementMonth): Int = compareValuesBy(this, other, { it.year }, { it.month })
+    fun contains(date: LocalDate): Boolean = date.year == year && date.monthNumber == month
+
+    companion object {
+        fun of(millis: Long, timeZone: TimeZone): StatementMonth {
+            val d = Instant.fromEpochMilliseconds(millis).toLocalDateTime(timeZone).date
+            return StatementMonth(d.year, d.monthNumber)
+        }
+    }
+}
+
 private val CARD_FAMILY = setOf(
     TreasuryMovementType.CARD_SALES,
     TreasuryMovementType.POS_COMMISSION,
@@ -58,7 +73,9 @@ fun treasuryStatement(
     movements: List<TreasuryMovement>,
     accountId: String?,
     timeZone: TimeZone,
-    limit: Int = 150
+    limit: Int = 150,
+    /** Solo los renglones de este mes, sin tope; el "Quedó" sigue contando todo lo anterior. */
+    month: StatementMonth? = null
 ): TreasuryStatement {
     val scope = accounts.filter { if (accountId == null) it.active else it.id == accountId }.associateBy { it.id }
     val counted = movements.filter { m -> scope[m.accountId]?.let { m.date >= it.openingDate } == true }
@@ -89,10 +106,12 @@ fun treasuryStatement(
         e.copy(balanceAfter = after)
     }
 
-    val shown = withBalance.take(limit)
+    val shown = if (month != null) {
+        withBalance.filter { month.contains(Instant.fromEpochMilliseconds(it.date).toLocalDateTime(timeZone).date) }
+    } else withBalance.take(limit)
     val days = shown
         .groupBy { Instant.fromEpochMilliseconds(it.date).toLocalDateTime(timeZone).date }
         .map { (date, list) -> StatementDay(date, list.sumOf { it.amount }, list) }
         .sortedByDescending { it.date }
-    return TreasuryStatement(days, truncated = withBalance.size > limit)
+    return TreasuryStatement(days, truncated = month == null && withBalance.size > limit)
 }

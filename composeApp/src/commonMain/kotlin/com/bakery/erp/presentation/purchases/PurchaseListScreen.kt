@@ -941,18 +941,8 @@ private fun PurchaseEmptyState(hasFilters: Boolean, modifier: Modifier = Modifie
 
 internal fun formatPurchaseDate(millis: Long): String {
     if (millis == 0L) return "Sin fecha"
-    var days = millis / 86_400_000L
-    var year = 1970; var month = 1
-    while (true) {
-        val leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-        val diy = if (leap) 366L else 365L
-        if (days < diy) break
-        days -= diy; year++
-    }
-    val daysInMonth = intArrayOf(31, if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
-    while (month <= 12 && days >= daysInMonth[month - 1]) {
-        days -= daysInMonth[month - 1]; month++
-    }
-    val day = (days + 1).toInt()
-    return "${day.toString().padStart(2, '0')}/${month.toString().padStart(2, '0')}/$year"
+    // Día local para instantes reales (una compra de las 8 p. m. salía con fecha de mañana) y
+    // día UTC para lo que viene del picker (vencimientos y compras viejas). Ver calendarDayOf.
+    val d = com.bakery.erp.util.calendarDayOf(millis)
+    return "${d.dayOfMonth.toString().padStart(2, '0')}/${d.monthNumber.toString().padStart(2, '0')}/${d.year}"
 }

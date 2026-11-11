@@ -45,11 +45,17 @@ class FirebaseCashSessionRepository(
         firestore.collection("companies/$companyId/cashSessions/$sessionId/${stage.subcollection()}")
 
     override suspend fun openSession(companyId: String, session: CashSession): CashSession {
+        // El turno que nace de una entrega tiene id fijo: un turno anterior tiene UN siguiente.
+        // Dos cierres a la vez (doble toque, reintento, dos equipos) escriben el mismo documento
+        // en vez de abrir dos turnos con el mismo fondo, que la tesorería contaba dos veces.
+        val handoverRef = session.previousSessionId.takeIf { it.isNotEmpty() }
+            ?.let { sessionsCol(companyId).document("${it}_siguiente") }
+        handoverRef?.get()?.takeIf { it.exists }?.let { return it.toSession() }
         val existing = getOpenSessionForRegister(companyId, session.registerId)
         if (existing != null) {
             throw IllegalStateException("La caja ${session.registerName} ya tiene una sesión abierta por ${existing.cashierName}.")
         }
-        val docRef = sessionsCol(companyId).document
+        val docRef = handoverRef ?: sessionsCol(companyId).document
         val now = Clock.System.now().toEpochMilliseconds()
         val toSave = session.copy(
             id = docRef.id,

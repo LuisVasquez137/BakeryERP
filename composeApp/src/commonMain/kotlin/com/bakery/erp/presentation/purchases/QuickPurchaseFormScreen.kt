@@ -27,10 +27,12 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -208,7 +210,10 @@ fun QuickPurchaseFormScreen(
     LaunchedEffect(state.editingPurchase?.id) {
         state.editingPurchase?.takeIf { it.id == purchaseId }?.let { paidFromAccountId = it.paidFromAccountId }
     }
-    val paidFromMissing = sessionId == null && paymentSourceMissing(state.paymentAccounts, paidFromAccountId)
+    // De dónde salió el dinero se elige SIEMPRE que no venga de una gaveta, aunque la empresa
+    // no tenga bancos dados de alta (entonces la única opción es caja general, pero se toca):
+    // un gasto que no dice de dónde salió no cuadra contra nada.
+    val paidFromMissing = sessionId == null && paidFromAccountId.isEmpty()
 
     // Qué se está anotando. Se pregunta ANTES de mostrar campos porque la respuesta cambia
     // qué hay que llenar: un taxi son tres datos, y una entrega de gaseosas es una factura
@@ -239,13 +244,31 @@ fun QuickPurchaseFormScreen(
     var showDatePicker by remember { mutableStateOf(false) }
 
     val branches = state.accessibleBranches
-    var defaultBranch by remember(branches) {
-        mutableStateOf(state.selectedBranch ?: branches.firstOrNull())
-    }
-    // Con caja fija, la sucursal es la de esa caja: elegir otra pondría el gasto en el
-    // reporte de una sucursal y el faltante en la gaveta de otra.
+    // Para quién es el gasto: sucursal (o su planta / su tienda) + centro de costo, en UNA
+    // sola selección. Antes la sucursal venía puesta sola (la primera accesible, Bombero) y
+    // el "de quién es" se elegía aparte en cada renglón, así que quien tiene todas las
+    // sucursales terminaba anotando en Bombero lo que era de Democracia sin verlo.
+    // Desde la caja general arranca SIN elegir y no deja guardar; desde una gaveta, la
+    // sucursal es la de esa caja (elegir otra pondría el gasto en el reporte de una sucursal
+    // y el faltante en la gaveta de otra) y arranca en ella.
+    var target by remember { mutableStateOf<ExpenseTarget?>(null) }
     LaunchedEffect(session?.id, branches) {
-        session?.let { s -> branches.firstOrNull { it.id == s.branchId }?.let { defaultBranch = it } }
+        val s = session ?: return@LaunchedEffect
+        if (target == null) {
+            branches.firstOrNull { it.id == s.branchId }?.let { target = ExpenseTarget(it, CostCenter.BRANCH) }
+        }
+    }
+    // Generales y Reparto no son de ninguna sucursal, pero el documento necesita una donde
+    // colgar (inventario, permisos): la de la caja, la de la compra que se corrige, o la
+    // primera accesible. No cambia a qué renglón del resultado va el monto.
+    val fallbackBranch = session?.let { s -> branches.firstOrNull { it.id == s.branchId } }
+        ?: editingPurchase?.let { p -> branches.firstOrNull { it.id == p.branchId } }
+        ?: branches.firstOrNull()
+    val defaultBranch = target?.branch ?: fallbackBranch.takeIf { target != null }
+    val targetOptions = remember(branches, session?.branchId) {
+        expenseTargetOptions(
+            if (session != null) branches.filter { it.id == session.branchId } else branches
+        )
     }
 
     // Se siembra una sola vez por compra —la clave es el id, no la lista— para no pisar lo
@@ -259,10 +282,15 @@ fun QuickPurchaseFormScreen(
             )
         }
         notes = p.notes.orEmpty()
+        // Proveedor y recibo ya no se piden, pero lo que traiga una compra vieja se conserva
+        // al corregirla en vez de borrarse en silencio.
         invoiceNumber = p.invoiceNumber.orEmpty()
         supplierName = p.supplierName
         supplierId = p.supplierId
         date = p.date
+        val cc = CostCenter.normalize(state.editingOriginalLines.firstOrNull()?.costCenter)
+        target = if (CostCenter.isShared(cc)) ExpenseTarget(null, cc)
+        else branches.firstOrNull { it.id == p.branchId }?.let { ExpenseTarget(it, cc) }
     }
 
     // Un renglón cuenta cuando tiene nombre y monto. Los vacíos se descartan al guardar en vez
@@ -281,10 +309,7 @@ fun QuickPurchaseFormScreen(
     // presentaciones ni de IVA, y `saveQuickPurchase` la trataría como alta —creando una
     // compra nueva y dejando la vieja intacta, con el inventario contado dos veces.
     val wrongKind = state.editingPurchase?.let { !it.isQuick } == true
-    // Desde la caja general se anotan las facturas de todos: ahí hay que decir de quién es cada
-    // gasto. Desde la gaveta de una tienda casi siempre es de esa tienda y se asume.
-    val requireCostCenter = session == null
-    val missingCostCenter = requireCostCenter && filled.any { it.isExpense && it.costCenter == null }
+    val missingTarget = target == null
 
     fun update(line: QuickPurchaseDraftLine) {
         lines = lines.map { if (it.id == line.id) line else it }
@@ -326,7 +351,7 @@ fun QuickPurchaseFormScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "${filled.size} ${if (filled.size == 1) "cosa" else "cosas"}",
+                            "Total",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -344,9 +369,12 @@ fun QuickPurchaseFormScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    if (missingCostCenter) {
+                    if (missingTarget || paidFromMissing) {
                         Text(
-                            "Falta decir de quién es cada gasto: de una sucursal, Generales o Reparto.",
+                            listOfNotNull(
+                                "para quién es el gasto".takeIf { missingTarget },
+                                "de dónde salió el dinero".takeIf { paidFromMissing }
+                            ).joinToString(" y ", prefix = "Falta elegir ", postfix = "."),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -360,19 +388,22 @@ fun QuickPurchaseFormScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    if (sessionId == null && state.paymentAccounts.isNotEmpty()) {
-                        PaidFromChips(state.paymentAccounts, paidFromAccountId) { paidFromAccountId = it }
-                    }
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
                             val branch = defaultBranch ?: return@Button
+                            val picked = target ?: return@Button
                             val user = currentUser ?: return@Button
                             viewModel.saveQuickPurchase(
                                 companyId = companyId,
                                 currentUser = user,
                                 defaultBranch = branch,
-                                lines = filled,
+                                // La selección de arriba manda sobre todo lo que se gasta: va
+                                // a la sucursal elegida y al centro de costo elegido. Lo que
+                                // mueve inventario (solo compras viejas) conserva lo suyo.
+                                lines = filled.map {
+                                    if (it.isExpense) it.copy(branch = null, costCenter = picked.costCenter) else it
+                                },
                                 date = date,
                                 notes = notes.ifBlank { null },
                                 photoBytes = photoBytes,
@@ -385,7 +416,7 @@ fun QuickPurchaseFormScreen(
                             )
                         },
                         enabled = filled.isNotEmpty() && defaultBranch != null &&
-                            !state.isLoading && !overCash && !wrongKind && !missingCostCenter && !paidFromMissing,
+                            !state.isLoading && !overCash && !wrongKind && !missingTarget && !paidFromMissing,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -410,7 +441,9 @@ fun QuickPurchaseFormScreen(
         AdaptiveContainer(modifier = Modifier.padding(padding).fillMaxSize()) {
             if (!chose) CaptureKindStep(
                 session = session,
-                branchName = defaultBranch?.name.orEmpty(),
+                // Solo con caja fija se sabe la sucursal antes de elegir: sin caja, nombrar
+                // una acá (siempre salía Bombero) se leía como que ya estaba decidida.
+                branchName = if (session != null) defaultBranch?.name.orEmpty() else "",
                 // Comprar inventario es ingresar mercadería: quien no puede recibir stock
                 // tampoco puede registrar una compra que lo mueve. Se esconden en vez de
                 // fallar después, que es peor: ya habría capturado la factura entera.
@@ -427,17 +460,23 @@ fun QuickPurchaseFormScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                CashOriginNotice(session = session, branchName = defaultBranch?.name.orEmpty())
+                CashOriginNotice(session = session, branchName = session?.let { defaultBranch?.name }.orEmpty())
 
+                // Primero para quién es: sin esto el gasto caía solo en la primera sucursal.
+                ExpenseTargetPicker(
+                    options = targetOptions,
+                    selected = target,
+                    onSelect = { target = it }
+                )
+
+                // Una cosa por gasto. El formulario se pensó para salir con una lista de
+                // compras y anotar todo junto, pero en la práctica cada gasto se anota solo;
+                // varios renglones solo aparecen al corregir una compra rápida vieja.
                 lines.forEachIndexed { index, line ->
                     QuickPurchaseLineEditor(
                         line = line,
                         position = index + 1,
                         showPosition = lines.size > 1,
-                        branches = branches,
-                        defaultBranchName = defaultBranch?.name.orEmpty(),
-                        defaultBranchSplitsStore = defaultBranch?.splitsStore == true,
-                        requireCostCenter = requireCostCenter,
                         canRemove = lines.size > 1,
                         onChange = ::update,
                         onRemove = { lines = lines.filterNot { it.id == line.id } },
@@ -445,47 +484,7 @@ fun QuickPurchaseFormScreen(
                     )
                 }
 
-                OutlinedButton(
-                    onClick = { lines = lines + QuickPurchaseDraftLine(id = newDraftLineId()) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Agregar otra cosa")
-                }
-
                 HorizontalDivider()
-
-                // ── El papel y el resto ─────────────────────────────────────────
-                // Va abajo porque casi siempre sobra: la ferretería no da factura y el
-                // mercado tampoco. Cuando llega el de gaseosas sí, y entonces está acá.
-                SupplierField(
-                    name = supplierName,
-                    suppliers = state.suppliers,
-                    linked = supplierId.isNotEmpty(),
-                    onNameChange = { typed ->
-                        supplierName = typed
-                        // Si lo tecleado ES un proveedor del catálogo, se engancha solo. Sin
-                        // esto, escribir el nombre completo y correcto hacía DESAPARECER la
-                        // sugerencia (solo se ofrecen coincidencias parciales) y la compra
-                        // quedaba con el nombre suelto y sin id: no entraba a su ficha, que es
-                        // justo lo que quien lo escribió estaba buscando.
-                        supplierId = state.suppliers
-                            .firstOrNull {
-                                normalizeForSearch(it.company) == normalizeForSearch(typed.trim())
-                            }
-                            ?.id.orEmpty()
-                    },
-                    onPickSupplier = { supplierName = it.company; supplierId = it.id }
-                )
-
-                OutlinedTextField(
-                    value = invoiceNumber,
-                    onValueChange = { invoiceNumber = it },
-                    label = { Text("Número de factura o recibo (opcional)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
 
                 // Con caja fija el desembolso es de ahora: la fecha es la del turno abierto
                 // y moverla desprendería el gasto del cuadre que lo explica.
@@ -512,15 +511,16 @@ fun QuickPurchaseFormScreen(
                     }
                 }
 
-                // La sucursal del encabezado es solo el default de los renglones. Con una sola
-                // accesible, o con caja fija, no hay nada que elegir y el selector sobra.
-                if (branches.size > 1 && session == null) {
-                    BranchDropdown(
-                        label = "La mayoría va a",
-                        branches = branches,
-                        selected = defaultBranch,
-                        onSelect = { defaultBranch = it }
-                    )
+                // Sin gaveta, de dónde salió el dinero es obligatorio: caja general o un banco.
+                if (sessionId == null) {
+                    PaidFromChips(state.paymentAccounts, paidFromAccountId) { paidFromAccountId = it }
+                    if (paidFromMissing) {
+                        Text(
+                            "Elegí de dónde salió el dinero. Sin esto no se puede guardar.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -552,12 +552,12 @@ fun QuickPurchaseFormScreen(
     )
 
     if (showDatePicker) {
-        val dpState = rememberDatePickerState(initialSelectedDateMillis = date)
+        val dpState = rememberDatePickerState(initialSelectedDateMillis = com.bakery.erp.util.localMillisToPickerDay(date))
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    dpState.selectedDateMillis?.let { date = it }
+                    dpState.selectedDateMillis?.let { date = com.bakery.erp.util.pickerDayToLocalMillis(it) }
                     showDatePicker = false
                 }) { Text("Aceptar") }
             },
@@ -635,8 +635,8 @@ private fun CaptureKindStep(
 
         CaptureKindCard(
             title = "Un gasto",
-            detail = "Escoba, taxi, garrafón, limpieza. Solo qué fue y cuánto costó. Podés " +
-                "anotar varias cosas de una vez.",
+            detail = "Escoba, taxi, garrafón, limpieza. Qué fue, cuánto costó, para qué " +
+                "sucursal y de dónde salió el dinero.",
             onClick = onExpense
         )
         // Las opciones de inventario salen JUNTAS o no salen: cuál hay depende de la
@@ -733,10 +733,6 @@ private fun QuickPurchaseLineEditor(
     line: QuickPurchaseDraftLine,
     position: Int,
     showPosition: Boolean,
-    branches: List<Branch>,
-    defaultBranchName: String,
-    defaultBranchSplitsStore: Boolean,
-    requireCostCenter: Boolean,
     canRemove: Boolean,
     onChange: (QuickPurchaseDraftLine) -> Unit,
     onRemove: () -> Unit,
@@ -751,7 +747,6 @@ private fun QuickPurchaseLineEditor(
     var qtyText by remember(line.id) {
         mutableStateOf(if (line.quantity > 0.0) line.quantity.fmt(2) else "1")
     }
-    var showMore by remember(line.id) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -889,13 +884,6 @@ private fun QuickPurchaseLineEditor(
                     selected = line.expenseCategory,
                     onSelect = { onChange(line.copy(expenseCategory = it)) }
                 )
-                CostCenterPicker(
-                    selected = line.costCenter ?: CostCenter.BRANCH.takeIf { !requireCostCenter },
-                    branchLabel = line.branch?.name ?: defaultBranchName,
-                    splitsStore = line.branch?.splitsStore ?: defaultBranchSplitsStore,
-                    onSelect = { onChange(line.copy(costCenter = it)) },
-                    required = requireCostCenter
-                )
             }
 
             // El vencimiento solo se pide para lo que de verdad caduca. Sin este campo, la
@@ -923,37 +911,6 @@ private fun QuickPurchaseLineEditor(
                     )
                 }
             }
-
-            // ── Lo que casi nunca cambia ────────────────────────────────────
-            // Un gasto de Generales o Reparto no es de ninguna sucursal: preguntar a cuál va
-            // sería pedir un dato que el resultado no usa.
-            val sharedCost = line.isExpense && CostCenter.isShared(line.costCenter.orEmpty())
-            if (showMore) {
-                if (branches.size > 1 && !sharedCost) {
-                    BranchDropdown(
-                        label = "Va para",
-                        branches = branches,
-                        selected = line.branch,
-                        onSelect = { onChange(line.copy(branch = it)) },
-                        // Se nombra la sucursal en vez de decir "la de siempre": el usuario no
-                        // tiene por qué acordarse de cuál eligió arriba, y una opción que no
-                        // dice qué hace se lee como un error.
-                        noneLabel = defaultBranchName.ifEmpty { "La del encabezado" }
-                    )
-                }
-                OutlinedTextField(
-                    value = line.placeName,
-                    onValueChange = { onChange(line.copy(placeName = it)) },
-                    label = { Text("Dónde lo compraste") },
-                    placeholder = { Text("Ej: mercado, la tienda de la esquina") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-            } else if ((branches.size > 1 && !sharedCost) || line.placeName.isNotEmpty()) {
-                TextButton(onClick = { showMore = true }) { Text("Otra sucursal o lugar") }
-            } else if (sharedCost) {
-                TextButton(onClick = { showMore = true }) { Text("Dónde lo compraste") }
-            }
         }
     }
 }
@@ -972,7 +929,7 @@ private fun CashOriginNotice(session: CashSession?, branchName: String) {
         )
     } else {
         Triple(
-            "Caja general / del dueño",
+            "No sale de ninguna gaveta",
             // El riesgo que queda: alguien que cobra anota acá algo que sí salió de su
             // gaveta, y al cuadrar le falta. Decirlo es lo único que lo evita.
             "No sale de ninguna gaveta. Si el dinero salió de una caja, anotalo desde el " +
@@ -1003,81 +960,6 @@ private fun CashOriginNotice(session: CashSession?, branchName: String) {
                     Text(branchName, style = MaterialTheme.typography.labelSmall, color = BrandColors.Primary)
                 }
             }
-        }
-    }
-}
-
-/**
- * A quién se le compró.
- *
- * Se escribe libre y, si coincide con alguien del catálogo, se ofrece para pegarlo: al de
- * gaseosas conviene atribuirle la compra —vuelve todas las semanas— y a la ferretería de una
- * sola vez no, porque el catálogo de proveedores termina lleno de nombres que nadie vuelve a
- * tocar. Es el mismo criterio del proveedor ocasional de la factura (`supplierId` vacío con
- * `supplierName` lleno).
- */
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun SupplierField(
-    name: String,
-    suppliers: List<Supplier>,
-    /** `true` si quedó pegado a una ficha del catálogo, y no como texto suelto. */
-    linked: Boolean,
-    onNameChange: (String) -> Unit,
-    onPickSupplier: (Supplier) -> Unit
-) {
-    // Sin tildes: en el catálogo está "Plásticos" y nadie teclea la tilde con el teléfono en
-    // una mano. Mientras la comparación las distinguió, escribir "Plasticos" no ofrecía nada
-    // y el proveedor terminaba guardado como texto suelto sin que se viera por qué.
-    val matches = remember(name, suppliers) {
-        val q = normalizeForSearch(name.trim())
-        if (q.isEmpty()) emptyList()
-        else suppliers
-            .filter { val n = normalizeForSearch(it.company); n.contains(q) && n != q }
-            .take(4)
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(
-            value = name,
-            onValueChange = onNameChange,
-            label = { Text("¿A quién le compraste? (opcional)") },
-            placeholder = { Text("Ej: Distribuidora de gaseosas, ferretería") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        // Chips y no texto azul: lo anterior SÍ era tocable, pero no lo PARECÍA — se lee como
-        // una explicación, no como una opción, y el proveedor terminaba guardado como texto
-        // suelto teniendo su ficha a un toque. Mismo patrón que las sugerencias de concepto.
-        if (matches.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                matches.forEach { s ->
-                    AssistChip(
-                        onClick = { onPickSupplier(s) },
-                        label = { Text(s.company, style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Business,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    )
-                }
-            }
-        }
-        // La diferencia entre las dos cosas se DICE, porque decide algo que no se ve hasta
-        // mucho después: solo lo que quedó pegado al catálogo entra al historial de esa
-        // ficha. Con el nombre suelto el gasto se guarda igual y sale en el reporte del mes.
-        if (name.isNotBlank()) {
-            Text(
-                if (linked) "Queda en el historial de este proveedor."
-                else "Se guarda como texto: no va a aparecer en la ficha de ningún proveedor.",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (linked) BrandColors.Primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -1126,39 +1008,77 @@ private fun CategoryDropdown(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+
+/**
+ * Para quién es el gasto: la sucursal y su centro de costo en UNA sola elección. Ver [CostCenter].
+ *
+ * [branch] `null` = un gasto compartido (Generales, Reparto), que no es de ninguna sucursal.
+ */
+internal data class ExpenseTarget(val branch: Branch?, val costCenter: String)
+
+/**
+ * Las opciones en el orden en que se ofrecen. Una planta con tienda ([splitsStore]) se ofrece
+ * partida —"Planta Bombero", "Tienda Bombero" y su local compartido— porque el panadero es
+ * costo del pan y la cajera no; una sucursal que solo vende o solo produce, con su nombre.
+ * Al final Generales y Reparto.
+ */
+internal fun expenseTargetOptions(branches: List<Branch>): List<Pair<ExpenseTarget, String>> =
+    branches.flatMap { b ->
+        if (b.splitsStore) listOf(
+            ExpenseTarget(b, CostCenter.BRANCH) to "Planta ${b.name}",
+            ExpenseTarget(b, CostCenter.STORE) to "Tienda ${b.name}",
+            ExpenseTarget(b, CostCenter.SITE) to "Local ${b.name} (renta, luz, agua)"
+        ) else listOf(ExpenseTarget(b, CostCenter.BRANCH) to b.name)
+    } + CostCenter.SHARED.map { ExpenseTarget(null, it) to CostCenter.label(it) }
+
+/**
+ * Selector de [ExpenseTarget]. Chips y no un desplegable: quien tiene todas las sucursales ve
+ * de un vistazo a cuál va, y ninguna viene marcada sola — antes caía en la primera accesible
+ * (Bombero) sin que nadie la eligiera.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BranchDropdown(
-    label: String,
-    branches: List<Branch>,
-    selected: Branch?,
-    onSelect: (Branch?) -> Unit,
-    /** Texto de "sin elegir". Vacío = no se ofrece esa opción. */
-    noneLabel: String = ""
+private fun ExpenseTargetPicker(
+    options: List<Pair<ExpenseTarget, String>>,
+    selected: ExpenseTarget?,
+    onSelect: (ExpenseTarget) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-        OutlinedTextField(
-            value = selected?.name ?: noneLabel,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "¿Para quién es el gasto? *",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            if (noneLabel.isNotEmpty()) {
-                DropdownMenuItem(
-                    text = { Text(noneLabel) },
-                    onClick = { onSelect(null); expanded = false }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEach { (option, label) ->
+                val isSelected = option.costCenter == selected?.costCenter &&
+                    option.branch?.id == selected?.branch?.id
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelect(option) },
+                    label = { Text(label) },
+                    leadingIcon = if (isSelected) ({
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }) else null
                 )
             }
-            branches.forEach { b ->
-                DropdownMenuItem(
-                    text = { Text(b.name) },
-                    onClick = { onSelect(b); expanded = false }
-                )
-            }
+        }
+        val hint = when {
+            selected == null -> ""
+            selected.branch?.splitsStore == true && selected.costCenter == CostCenter.BRANCH ->
+                "Panaderos, gas del horno, mantenimiento de la planta: entra al costo del pan."
+            else -> CostCenter.hint(selected.costCenter)
+        }
+        when {
+            selected == null -> Text(
+                "Elegí la sucursal (o Generales / Reparto). Sin esto no se puede guardar.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            hint.isNotEmpty() -> Text(hint, style = MaterialTheme.typography.labelSmall, color = BrandColors.Primary)
         }
     }
 }

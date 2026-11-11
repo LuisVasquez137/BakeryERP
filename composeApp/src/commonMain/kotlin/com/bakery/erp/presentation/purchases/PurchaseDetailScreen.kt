@@ -814,12 +814,12 @@ private fun AddPaymentDialog(
     )
 
     if (showDatePicker) {
-        val dpState = rememberDatePickerState(initialSelectedDateMillis = date)
+        val dpState = rememberDatePickerState(initialSelectedDateMillis = com.bakery.erp.util.localMillisToPickerDay(date))
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    date = dpState.selectedDateMillis ?: date
+                    date = dpState.selectedDateMillis?.let { com.bakery.erp.util.pickerDayToLocalMillis(it) } ?: date
                     showDatePicker = false
                 }) { Text("Aceptar") }
             },
@@ -885,12 +885,12 @@ private fun SettleInFullDialog(
     )
 
     if (showDatePicker) {
-        val dpState = rememberDatePickerState(initialSelectedDateMillis = date)
+        val dpState = rememberDatePickerState(initialSelectedDateMillis = com.bakery.erp.util.localMillisToPickerDay(date))
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    date = dpState.selectedDateMillis ?: date
+                    date = dpState.selectedDateMillis?.let { com.bakery.erp.util.pickerDayToLocalMillis(it) } ?: date
                     showDatePicker = false
                 }) { Text("Aceptar") }
             },

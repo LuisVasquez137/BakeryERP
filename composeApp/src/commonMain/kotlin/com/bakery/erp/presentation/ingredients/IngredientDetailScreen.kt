@@ -87,6 +87,11 @@ import com.bakery.erp.model.convertUnits
 import com.bakery.erp.model.formatStockDisplay
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.model.largestUnit
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import com.bakery.erp.model.looseToBaseUnitOrNull
+import com.bakery.erp.model.looseUnitOptions
+import com.bakery.erp.model.packagesToBaseUnitOrNull
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.purchases.formatPurchaseDate
 
@@ -969,6 +974,40 @@ private fun PurchaseFormatCard(format: PurchaseFormat) {
 
 private enum class StockAdjustMode { ENTRY, EXIT, EXACT }
 
+/**
+ * Una forma de teclear la cantidad del ajuste: una unidad suelta (lb, oz, unidad…) o una
+ * presentación de compra ("Saco 50 lb"). [toBase] pasa lo tecleado a la unidad del stock y
+ * devuelve null si no hay conversión; por eso solo se ofrecen las que sí convierten.
+ */
+private class AdjustUnitChoice(
+    val key: String,
+    val label: String,
+    val toBase: (Double) -> Double?
+)
+
+/**
+ * Las unidades en que se puede contar este insumo: primero las sueltas (la del stock al
+ * frente) y después las presentaciones de compra que convierten. Mismas reglas que el vale
+ * de planta y el traslado, para que "8 oz" signifique lo mismo en todas las pantallas.
+ */
+private fun Ingredient.adjustUnitChoices(): List<AdjustUnitChoice> {
+    val loose = looseUnitOptions().map { u ->
+        AdjustUnitChoice("u:$u", u) { q ->
+            // 0 vale en "cantidad exacta" (se acabó); la conversión de 0 es 0.
+            if (q == 0.0) 0.0 else looseToBaseUnitOrNull(q, u, this)
+        }
+    }
+    val formats = purchaseFormats
+        .filter { packagesToBaseUnitOrNull(1.0, it, this) != null }
+        .distinctBy { it.label.lowercase() to it.unitsPerPackage }
+        .map { fmt ->
+            AdjustUnitChoice("f:${fmt.id}", fmt.label) { q ->
+                if (q == 0.0) 0.0 else packagesToBaseUnitOrNull(q, fmt, this)
+            }
+        }
+    return loose + formats
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ManualStockAdjustDialog(
@@ -986,8 +1025,23 @@ private fun ManualStockAdjustDialog(
     var mode by remember { mutableStateOf(StockAdjustMode.ENTRY) }
     var quantityText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
+    val unitChoices = remember(ingredient.id, ingredient.purchaseFormats, ingredient.allowedUnits) {
+        ingredient.adjustUnitChoices()
+    }
+    // Arranca en la unidad del stock: es la que se lee en el inventario.
+    var unitKey by remember { mutableStateOf(unitChoices.firstOrNull()?.key) }
+    val selectedUnit = unitChoices.firstOrNull { it.key == unitKey } ?: unitChoices.firstOrNull()
+    val baseUnit = ingredient.effectiveBaseUnit
+    val inBaseUnit = selectedUnit == null || selectedUnit.key == "u:$baseUnit"
 
-    val enteredValue = quantityText.replace(",", ".").toDoubleOrNull()
+    val typedValue = quantityText.replace(",", ".").toDoubleOrNull()
+    // Lo tecleado ya pasado a la unidad del stock. Todo lo que sigue (delta, Kardex)
+    // trabaja en la base, igual que antes; la unidad elegida solo cambia cómo se teclea.
+    val enteredValue: Double? = when {
+        typedValue == null -> null
+        selectedUnit == null -> typedValue
+        else -> selectedUnit.toBase(typedValue)
+    }
     val currentStock = selectedBranch?.let { stocksByBranch[it.id] } ?: 0.0
 
     // Delta con signo listo para escribir en el Kardex: en modo "cantidad exacta"
@@ -1061,18 +1115,45 @@ private fun ManualStockAdjustDialog(
                         label = { Text("Cantidad exacta") }
                     )
                 }
+                val unitLabel = selectedUnit?.label ?: baseUnit
                 OutlinedTextField(
                     value = quantityText,
                     onValueChange = { input -> quantityText = input.filter { it.isDigit() || it == '.' || it == ',' } },
                     label = {
                         Text(
-                            if (mode == StockAdjustMode.EXACT) "Lo que hay ahora (${ingredient.effectiveBaseUnit})"
-                            else "Cantidad (${ingredient.effectiveBaseUnit})"
+                            if (mode == StockAdjustMode.EXACT) "Lo que hay ahora ($unitLabel)"
+                            else "Cantidad ($unitLabel)"
                         )
                     },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                // Las unidades y presentaciones que ya tiene el insumo. Solo se ofrecen las
+                // que convierten a la del stock: una que después no se puede guardar no sirve.
+                if (unitChoices.size > 1) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        unitChoices.forEach { choice ->
+                            FilterChip(
+                                selected = selectedUnit?.key == choice.key,
+                                onClick = { unitKey = choice.key },
+                                label = { Text(choice.label) }
+                            )
+                        }
+                    }
+                }
+                // Equivalencia en vivo: quien cuenta 2 sacos ve cuánto entra en la unidad
+                // en que después va a leer su inventario.
+                if (!inBaseUnit && enteredValue != null && typedValue != null && typedValue > 0.0) {
+                    Text(
+                        text = "= ${enteredValue.fmt(2)} $baseUnit",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (mode == StockAdjustMode.EXACT && delta != null && delta != 0.0) {
                     Text(
                         text = "Se registrará como ${if (delta > 0) "+" else ""}${formatStockDisplay(delta, ingredient)}",
@@ -1095,12 +1176,15 @@ private fun ManualStockAdjustDialog(
                 onClick = {
                     val branch = selectedBranch ?: return@TextButton
                     val d = delta ?: return@TextButton
+                    // Lo que se tecleó, tal cual, para que el Kardex diga "2 Saco 50 lb" y no
+                    // solo el número ya convertido que nadie contó así.
+                    val typedNote = if (inBaseUnit) "" else " (${typedValue?.fmt(2)} ${selectedUnit?.label})"
                     val notes = buildString {
                         append(
                             when (mode) {
-                                StockAdjustMode.ENTRY -> "Ingreso manual"
-                                StockAdjustMode.EXIT -> "Egreso manual"
-                                StockAdjustMode.EXACT -> "Conteo físico (ajustado a ${formatStockDisplay(enteredValue ?: 0.0, ingredient)})"
+                                StockAdjustMode.ENTRY -> "Ingreso manual$typedNote"
+                                StockAdjustMode.EXIT -> "Egreso manual$typedNote"
+                                StockAdjustMode.EXACT -> "Conteo físico (ajustado a ${formatStockDisplay(enteredValue ?: 0.0, ingredient)})$typedNote"
                             }
                         )
                         if (reason.isNotBlank()) append(" — $reason")

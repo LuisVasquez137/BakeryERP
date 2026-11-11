@@ -609,3 +609,16 @@ retención), todas las cuentas mezcladas y sin saldo. `domain/TreasuryStatement.
   (≥ apertura de su cuenta), así el último "Quedó" siempre es el saldo de la tarjeta de la cuenta.
 - **Agrupado por día** con neto del día. Tabla (Hora/Movimiento/Cuenta/Entró/Salió/Quedó) con
   ≥ 600 dp; tarjetas en teléfono (`TreasuryStatementUi.kt`). Tope 150 renglones.
+
+## Renglones con nombre y resumen del día (10 nov 2026)
+
+- **Pago a proveedor**: el renglón dice "Pago a {proveedor}" (compra rápida: lo que trajo, `Purchase.listTitle()`); el detalle lleva sucursal · factura · referencia del abono (`paymentPayee`/`paymentDetail` en `TreasuryLedger.kt`). Se arma al leer, así que aplica también a lo viejo.
+- **Retiro de caja recibido**: la sucursal va en un `BrandChip` sólido junto al título; la caja queda en el detalle. La sucursal sale de `sourceLabel` ("Sucursal · Caja", `splitWhere`).
+- **Resumen del día** (botón en cada encabezado de día del estado de cuenta, `DaySummaryDialog`): `treasuryDaySummary` en `domain/TreasuryDaySummary.kt` junta, de TODAS las cuentas aunque haya filtro: retiros recibidos por sucursal con total y diferencia contra lo que dijo la caja; tarjeta por terminal POS (bruto = cifra del cierre de lote, comisión+IVA, retención, neto); transferencias; depósitos; pagos a proveedores. La tarjeta cuenta por fecha de cierre del turno (abiertos = hoy), igual que el ledger.
+
+### Lista de movimientos por mes + búsqueda (11 nov 2026)
+
+- La lista se ve **de mes en mes** (`treasuryStatement(month = StatementMonth)`), del mes de la primera apertura al actual. El "Quedó" se sigue calculando con todo lo anterior, así cuadra igual.
+- **Lo que se lee de Firestore no cambió**: los saldos se derivan sumando todo desde la apertura, así que la lectura tiene que ser completa. Para leer solo un mes haría falta un saldo de cierre de mes guardado (pendiente si las lecturas crecen).
+- Mes, búsqueda (sin tildes, por palabras: título, detalle, cuenta, monto) y filtro de cuenta van en un `stickyHeader` (`StatementToolbar`) que queda clavado arriba al bajar.
+- Ingreso/egreso: flecha en círculo pálido (verde que entra / roja que sale) y monto de egreso en `Danger`. Chip de sucursal en `INFO` sólido (azul con letra blanca).
