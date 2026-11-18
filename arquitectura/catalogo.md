@@ -210,3 +210,10 @@ Son las mismas funciones del vale de planta y del traslado: "8 oz" vale lo mismo
 familia que la base, de mayor a menor (lb → oz → gr, docena → unidad), y usa la primera en que hay
 al menos 1. Solo `allowedUnits`: si el insumo solo tiene "lb", 0.5 lb se queda en "0.5 lb".
 Pruebas en `StockDisplayTest`.
+
+### Adorno de insumo por unidad (13 nov 2026)
+Pasas, ciruelas, chile en los paches se ponen contados, nunca pesados. `ProductDecoration.piecesPerUnit` (Firestore `decorationPiecesPerUnit`; en el lote `decoPiecesPerUnit`): en el form, chips "Por unidad / Por peso" en cada adorno de insumo. Por unidad, `gramsPerUnit` = piezas × `Ingredient.pieceGrams()` (peso por unidad, o el nominal de lo que solo se cuenta) y se pone al día al abrir el form si cambió el peso del insumo; descuento y costo siguen en gramos sin cambios. Sin peso por unidad en el insumo avisa que no se descuenta ni costea. Panel del lote y detalle muestran "2 unidades por pieza".
+
+### Unidades no reconocidas en el insumo (13 nov 2026)
+
+`unitFamily` solo reconoce gr/oz/lb/kg/ml/lt/unidad/docena/saco. Insumos viejos con la unidad escrita a mano ("Libra", "libras") no se convertían: no se descontaban ni costeaban. El form solo pintaba chips de las conocidas, así que la unidad mala ni se veía ni se podía quitar (y la primera de `allowedUnits` es la del inventario). Ahora el form muestra "No reconocidas" en rojo, con chip para quitarla. Pollo filete de cadera y Chuleta Inyectada se pasaron a `lb` con `functions/tools/fix-meat-units-and-platano-2026-11-13.js` (con respaldo); los números ya estaban en libras.

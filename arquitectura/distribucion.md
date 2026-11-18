@@ -37,6 +37,43 @@ DRAFT → READY (empaque cerró) → IN_TRANSIT (salió a reparto)
 
 Acepta `confirmReception` también desde IN_TRANSIT (flujo rápido).
 
+**El ingreso de la recepción no se puede perder ni duplicar (18 nov 2026).** Caso real: Calvario →
+Bombero el 17 nov quedó DELIVERED con 0 de 30 ingresos (y 3 notas viejas a medias): el encabezado
+se guardaba y después cada producto iba con `applyMovement` (transacción, id al azar); si la app
+se cerraba o fallaba en medio, la guarda de estado impedía reintentar y el error se iba en un
+snackbar. La sucursal vendía en negativo hasta que el conteo de la noche lo tapaba como AJUSTE.
+- El encabezado sale con **`stockPending = true`**; `applyReceptionStock` lo apaga con escritura
+  parcial cuando el último ingreso quedó.
+- Un ingreso **por producto** con id fijo `recepcion_{nota}_{producto}` vía `applyMovementOnce`:
+  reintentar desde cualquier lado no duplica. Ingresos viejos (id al azar) se restan y solo entra
+  lo que falta.
+- **Verificación antes del acuse**: al final `applyReceptionStock` vuelve a leer los RECEPCION de la
+  nota y compara por producto contra lo contado; si falta algo lanza error y `stockPending` sigue
+  prendido. El `LoadingOverlay` se queda hasta ese punto: "Conteo registrado" solo sale verificado.
+- `confirmReception` sobre una nota ya DELIVERED* no toca el conteo: solo completa ingresos. El VM
+  reintenta una vez en silencio; si sigue fallando, `receptionFailure` abre un diálogo fijo
+  "No se cargó todo el inventario" con **Reintentar** (`retryReception`, reusa las líneas contadas)
+  y "Después". El mensaje distingue si el conteo alcanzó a guardarse (no volver a contar) o no.
+- Si la app se cerró a medias, al reabrir la nota `ClosedNoteSection` muestra "Falta cargar el
+  inventario" con Reintentar en vez del acuse verde. Decisión del dueño: la empleada no tiene que
+  ir a otra pantalla.
+- **Ingresos en paralelo** (`async` por producto): cada producto es su propio doc de stock, así
+  que las transacciones no se pisan. Una nota de 30 productos bajó de ~10 s a ~2-3 s de overlay.
+- **Franja global** `PendingReceptionsStrip` bajo el encabezado de toda la app: `BrandTopAppBar`
+  dibuja `LocalAppTopStrip` (lo provee `AppNavigation`), así sale en las 136 pantallas sin
+  tocarlas. Escucha `observePendingReceptions` (query `stockPending == true`, ~1 lectura al abrir
+  si está vacía), filtra por `canAccessBranch` del destino y oculta las de menos de 60 s
+  (la caja que recibe aún las está cargando; si no, parpadearía en todas las tablets) salvo las
+  que fallaron en esta misma tablet. Un tic de 15 s re-evalúa el plazo sin leer Firestore.
+  Reintentar completa todas las que ve.
+- **Por qué no la franja durante la carga normal** (decisión 18 nov): dejar a la encargada irse a
+  la caja mientras sube el pan era vender en negativo justo lo que no entró, y cambiar de app a
+  media carga es lo que corta el proceso. El overlay corto bloquea; la franja es solo para fallas.
+- Respaldo silencioso: `completePendingReceptions` corre al abrir el tablero de Reparto, solo
+  sobre notas con más de 2 min (`PENDING_GRACE_MS`).
+- Datos: `functions/tools/fix-missing-dispatch-receptions-2026-11-18.js` escribe la RECEPCION con
+  el id fijo + AJUSTE igual en negativo (el conteo ya lo había cubierto; saldo intacto).
+
 **Cerrar el conteo se acusa con diálogo, y ése es el que navega.** Al cerrarlo la nota pasa
 a DELIVERED y `DispatchNoteReceiveScreen` vuelve a dibujar **el mismo formulario de conteo**
 (su rama `else` cubre todo lo que no es IN_TRANSIT), así que quien contó no tenía señal de
@@ -502,3 +539,13 @@ Arreglos:
   cierre a medias que lleva 30 min sin cerrarse → notificación `COUNT_SHORTAGE` con permiso
   `VIEW_COUNT_SHORTAGES`, una vez por conteo (`unclosedNotifiedAt`). Los de más de 18 h no
   avisan (los anula el conteo siguiente). Lógica pura en `countUnclosed.js` con pruebas.
+
+### Notas a clientes que no son sucursal (13 nov 2026)
+Paches de Jardines y La Esperanza: los lleva el dueño o el repartidor, **fuera de la ruta**, y se les da crédito.
+- `DispatchNote.isForCustomer` (destino CUSTOMER). En el empaque salen como una columna más con su nombre. Al cerrar el empaque quedan READY (no son de la planta ni se reciben en tienda).
+- **Reparto**: no cuentan en "listas para cargar", no se ofrecen en el despacho del viaje ni en el form de hoja (`getNotesForRunForm`). La tarjeta dice "Cliente · …", el monto y "se entrega aparte". Tocarla (dueño, o con acceso a la planta y `MANAGE_DELIVERY_RUNS`/`DRIVE_DELIVERY`) abre "Entregar a X" con "¿Quién recibió?".
+- **Entregar** (`DeliveryViewModel.deliverToCustomer`): primero `chargeCustomerDelivery` (domain): cargo SALE a la cuenta de crédito del cliente con id fijo `despacho_{nota}` (reintento = mismo cargo); la cuenta es `creditAccountId`, si no la del mismo nombre, si no se crea. Después `DispatchRepository.deliverToCustomer`: DELIVERED, recibido = empacado, "Recibió: X" en notas. No mueve inventario de tienda (lo producido nunca entró a la planta).
+- **Resultado por sucursal**: `PlantResult.customerSales` ("Entregado a clientes (a crédito)") suma a la planta y a `companyCheck`.
+- **Cobro**: en la cuenta de crédito, "Registrar pago" ahora pregunta "¿A dónde entra el dinero?" (caja general primero, bancos, o "a ninguna"). Con cuenta elegida escribe además un `TreasuryMovement` `CREDIT_COLLECTION` ("Cobro de crédito", id `cobro_{movimiento}`): entra directo a caja general sin pasar por una gaveta. Requiere `MANAGE_TREASURY` (reglas); sin acceso a tesorería el diálogo no muestra la opción.
+- Datos: lista "Paches mayoreo" (escalón Q11→Q9, Q16→Q14), revendedores y cuentas creados con `functions/tools/create-paches-wholesale-clients-2026-11-13.js` y marcados con `flag-paches-customers-2026-11-13.js`.
+

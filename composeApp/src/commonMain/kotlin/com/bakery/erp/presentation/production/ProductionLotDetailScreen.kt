@@ -1614,7 +1614,7 @@ private fun LateOrderCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        order.sellingBranchName.ifBlank { "Sucursal —" },
+                        order.destinationLabel.ifBlank { "Sucursal —" },
                         fontWeight = FontWeight.SemiBold,
                         color = BrandColors.Primary
                     )

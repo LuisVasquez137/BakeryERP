@@ -306,8 +306,14 @@ class FirebaseProductionRepository(
 
     override suspend fun updateOrderStatus(companyId: String, orderId: String, newStatus: String) {
         val order = getOrder(companyId, orderId) ?: return
-        ordersCol(companyId).document(orderId).set(
-            order.copy(status = newStatus, updatedAt = Clock.System.now().toEpochMilliseconds()).toOrderMap()
+        // Escritura parcial: reescribir el pedido entero con set() borraba los campos que el
+        // teléfono que cambia el estado no conoce (así perdieron su cliente los pedidos de paches
+        // de Jardines y La Esperanza el 14 nov y su nota salió como Bombero).
+        ordersCol(companyId).document(orderId).update(
+            firestoreSafeOf(
+                "status" to newStatus,
+                "updatedAt" to Clock.System.now().toEpochMilliseconds()
+            )
         )
         // Un pedido cancelado no debe seguir alimentando las cantidades sugeridas.
         if (newStatus == ProductionOrderStatus.CANCELLED) {
@@ -1055,7 +1061,9 @@ class FirebaseProductionRepository(
         "createdAt" to createdAt,
         "updatedAt" to updatedAt,
         "lineCount" to lineCount,
-        "includedCustomerLineIds" to includedCustomerLineIds
+        "includedCustomerLineIds" to includedCustomerLineIds,
+        "customerId" to customerId,
+        "customerName" to customerName
     )
 
     private fun ProductionOrderLine.toOrderLineMap(): Map<String, Any?> = firestoreSafeOf(
@@ -1107,7 +1115,11 @@ class FirebaseProductionRepository(
         lineCount = runCatching { get<Long?>("lineCount")?.toInt() }.getOrNull() ?: 0,
         includedCustomerLineIds = runCatching {
             get<List<String>?>("includedCustomerLineIds")
-        }.getOrNull() ?: emptyList()
+        }.getOrNull() ?: emptyList(),
+        // Sin el campo (pedido escrito por una versión vieja) el id dice de qué cliente es.
+        customerId = runCatching { get<String?>("customerId") }.getOrNull()?.ifEmpty { null }
+            ?: com.bakery.erp.model.customerIdFromPacheriaOrderId(id) ?: "",
+        customerName = runCatching { get<String?>("customerName") }.getOrNull() ?: ""
     )
 
     private fun DocumentSnapshot.toOrderLine() = ProductionOrderLine(
@@ -1210,6 +1222,7 @@ class FirebaseProductionRepository(
         "decoBatchIds" to decorationsSnapshot.map { it.batchId },
         "decoBatchNames" to decorationsSnapshot.map { it.batchName },
         "decoUnitsPerProduct" to decorationsSnapshot.map { it.unitsPerProduct },
+        "decoPiecesPerUnit" to decorationsSnapshot.map { it.piecesPerUnit },
         "doughFillingRecipeIds" to doughFillingsSnapshot.map { it.recipeId },
         "doughFillingRecipeNames" to doughFillingsSnapshot.map { it.recipeName },
         "doughFillingRawWeightGrams" to doughFillingsSnapshot.map { it.rawWeightGrams },
@@ -1291,6 +1304,7 @@ class FirebaseProductionRepository(
             val batchIds = get<List<String>?>("decoBatchIds") ?: emptyList()
             val batchNames = get<List<String>?>("decoBatchNames") ?: emptyList()
             val unitsPerProduct = runCatching { get<List<Double>?>("decoUnitsPerProduct") }.getOrNull() ?: emptyList()
+            val pieces = runCatching { get<List<Double>?>("decoPiecesPerUnit") }.getOrNull() ?: emptyList()
             preparationIds.indices.map { i ->
                 ProductionLotDecoration(
                     preparationId = preparationIds[i],
@@ -1300,7 +1314,8 @@ class FirebaseProductionRepository(
                     gramsPerUnit = gramsPerUnit.getOrElse(i) { 0.0 },
                     batchId = batchIds.getOrElse(i) { "" },
                     batchName = batchNames.getOrElse(i) { "" },
-                    unitsPerProduct = unitsPerProduct.getOrElse(i) { 0.0 }
+                    unitsPerProduct = unitsPerProduct.getOrElse(i) { 0.0 },
+                    piecesPerUnit = pieces.getOrElse(i) { 0.0 }
                 )
             }
         }.getOrElse { emptyList() },

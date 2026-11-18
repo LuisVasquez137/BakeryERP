@@ -2,6 +2,8 @@ package com.bakery.erp.presentation.employees
 
 import com.bakery.erp.ui.BrandTopAppBar
 
+import com.bakery.erp.model.PayFrequency
+import com.bakery.erp.util.fmt
 import com.bakery.erp.model.splitsStore
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
@@ -142,6 +144,7 @@ fun EmployeeFormScreen(
     val companyId = authState.user?.orgId ?: ""
     val isNew = employeeId == null
 
+    LaunchedEffect(companyId) { viewModel.loadPayrollSettings(companyId) }
     LaunchedEffect(companyId) {
         if (companyId.isNotEmpty() && state.branches.isEmpty()) {
             viewModel.loadEmployees(companyId, authState.user)
@@ -207,6 +210,8 @@ fun EmployeeFormScreen(
         jobPositions = state.jobPositions,
         employees = state.employees,
         canSeeSalary = authState.user?.hasPermission(com.bakery.erp.model.Permission.VIEW_EMPLOYEE_SALARY) == true,
+        usesPacheria = authState.usesPacheria,
+        payrollSettings = state.payrollSettings,
         isLoading = state.isLoading,
         error = state.error,
         onNavigateBack = onNavigateBack,
@@ -237,6 +242,10 @@ private fun EmployeeFormContent(
     employees: List<Employee>,
     /** Sin VIEW_EMPLOYEE_SALARY el salario ni se muestra ni se cambia (se guarda el que había). */
     canSeeSalary: Boolean,
+    /** La empresa tiene pachería: su sueldo se puede cargar a la Pachería de una planta. */
+    usesPacheria: Boolean = false,
+    /** Datos de planilla de la empresa: la ficha muestra qué toma de ahí. */
+    payrollSettings: com.bakery.erp.model.PayrollSettings? = null,
     isLoading: Boolean,
     error: String?,
     onNavigateBack: () -> Unit,
@@ -300,6 +309,13 @@ private fun EmployeeFormContent(
     var baseSalaryStr by rememberSaveable { mutableStateOf(if ((existing?.baseSalary ?: 0.0) > 0) existing!!.baseSalary.toString() else "") }
     var igssAffiliated by rememberSaveable { mutableStateOf(existing?.igssAffiliated ?: false) }
     var monthlyBenefitsStr by rememberSaveable { mutableStateOf(if ((existing?.monthlyBenefits ?: 0.0) > 0) existing!!.monthlyBenefits.toString() else "") }
+    // Desglose del recibo y prestaciones (aguinaldo, Bono 14, vacaciones). Vacío = lo de la empresa.
+    fun Double?.txt() = this?.takeIf { it > 0.0 }?.toString() ?: ""
+    var receiptSalaryStr by rememberSaveable { mutableStateOf(existing?.receiptSalary.txt()) }
+    var incentiveBonusStr by rememberSaveable { mutableStateOf(existing?.incentiveBonus.txt()) }
+    var receivesBenefits by rememberSaveable { mutableStateOf(existing?.receivesBenefits ?: true) }
+    var aguinaldoAgreedStr by rememberSaveable { mutableStateOf(existing?.aguinaldoAgreed.txt()) }
+    var bono14AgreedStr by rememberSaveable { mutableStateOf(existing?.bono14Agreed.txt()) }
 
     // ── Sección 6: Estado ─────────────────────────────────────────────────────
     var selectedStatus by rememberSaveable { mutableStateOf(existing?.status ?: EmployeeStatus.ACTIVE) }
@@ -496,6 +512,11 @@ private fun EmployeeFormContent(
                 monthlyBenefits = if (canSeeSalary) monthlyBenefitsStr.toDoubleOrNull() ?: 0.0
                                   else existing?.monthlyBenefits ?: 0.0,
                 igssAffiliated = if (canSeeSalary) igssAffiliated else existing?.igssAffiliated ?: false,
+                receiptSalary = if (canSeeSalary) receiptSalaryStr.toDoubleOrNull() ?: 0.0 else existing?.receiptSalary ?: 0.0,
+                incentiveBonus = if (canSeeSalary) incentiveBonusStr.toDoubleOrNull() ?: 0.0 else existing?.incentiveBonus ?: 0.0,
+                receivesBenefits = if (canSeeSalary) receivesBenefits else existing?.receivesBenefits ?: true,
+                aguinaldoAgreed = if (canSeeSalary) aguinaldoAgreedStr.toDoubleOrNull() ?: 0.0 else existing?.aguinaldoAgreed ?: 0.0,
+                bono14Agreed = if (canSeeSalary) bono14AgreedStr.toDoubleOrNull() ?: 0.0 else existing?.bono14Agreed ?: 0.0,
                 status = selectedStatus,
                 hireDate = hireDateMillis ?: 0L,
                 endDate = endDateMillis ?: 0L,
@@ -762,6 +783,8 @@ private fun EmployeeFormContent(
                     selected = costCenter,
                     branchLabel = branch?.name.orEmpty(),
                     splitsStore = branch?.splitsStore == true,
+                    hasPacheria = usesPacheria && branch?.capabilities?.contains(com.bakery.erp.model.BranchCapability.CAN_PRODUCE) == true,
+                    hasRestaurant = branch?.capabilities?.contains(com.bakery.erp.model.BranchCapability.HAS_RESTAURANT) == true,
                     onSelect = { costCenter = it },
                     label = "¿A quién se le carga su sueldo?"
                 )
@@ -988,7 +1011,10 @@ private fun EmployeeFormContent(
                     OutlinedTextField(
                         value = baseSalaryStr,
                         onValueChange = { baseSalaryStr = it },
-                        label = { Text("Salario base (Q)") },
+                        label = { Text(if (PayFrequency.of(selectedPaymentType) == PayFrequency.DAILY) "Pago por día (Q)" else "Salario base (Q)") },
+                        supportingText = if (PayFrequency.of(selectedPaymentType) == PayFrequency.DAILY) ({
+                            Text("Lo de un día. El costo del mes sale de los días que marcó en el kiosko.")
+                        }) else null,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         prefix = { Text("Q") },
@@ -998,11 +1024,22 @@ private fun EmployeeFormContent(
                         value = monthlyBenefitsStr,
                         onValueChange = { monthlyBenefitsStr = it },
                         label = { Text("Prestaciones al mes (Q)") },
-                        supportingText = { Text("Lo que le das aparte del salario: bonificación, aguinaldo y bono 14 repartidos al mes, alimentación. Se suma a su costo.") },
+                        supportingText = { Text("Otros beneficios fijos al mes (alimentación…). El aguinaldo y el Bono 14 ya se apartan solos: no los pongas aquí.") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         prefix = { Text("Q") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    // ── Cómo va en el recibo y prestaciones (lo de la empresa vs. lo propio) ──
+                    ReceiptBreakdownSection(
+                        totalSalary = (baseSalaryStr.toDoubleOrNull() ?: 0.0),
+                        isDaily = PayFrequency.of(selectedPaymentType) == PayFrequency.DAILY,
+                        settings = payrollSettings ?: existing?.payrollSettings,
+                        receiptSalary = receiptSalaryStr, onReceiptSalary = { receiptSalaryStr = it },
+                        incentiveBonus = incentiveBonusStr, onIncentiveBonus = { incentiveBonusStr = it },
+                        receivesBenefits = receivesBenefits, onReceivesBenefits = { receivesBenefits = it },
+                        aguinaldo = aguinaldoAgreedStr, onAguinaldo = { aguinaldoAgreedStr = it },
+                        bono14 = bono14AgreedStr, onBono14 = { bono14AgreedStr = it }
                     )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

@@ -20,7 +20,9 @@ data class ProductionLotDecoration(
     val gramsPerUnit: Double = 0.0,
     val batchId: String = "",
     val batchName: String = "",
-    val unitsPerProduct: Double = 0.0
+    val unitsPerProduct: Double = 0.0,
+    /** Piezas del insumo por producto (2 pasas). Solo para mostrar: se descuenta por [gramsPerUnit]. */
+    val piecesPerUnit: Double = 0.0
 ) {
     val isIngredientSourced: Boolean get() = ingredientId.isNotEmpty()
     val isCounted: Boolean get() = unitsPerProduct > 0.0

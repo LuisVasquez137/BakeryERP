@@ -693,6 +693,9 @@ class FirebaseSaleRepository(
                 depositId = checkout.depositId.takeIf { checkout.depositAmount > 0.004 }.orEmpty(),
                 depositFolio = checkout.depositFolio.takeIf { checkout.depositAmount > 0.004 }.orEmpty(),
                 depositAmount = checkout.depositAmount,
+                creditAccountId = checkout.creditAccountId,
+                creditAccountName = checkout.creditAccountName,
+                creditPersonName = checkout.creditPersonName,
                 // Con anticipo, el desglose separa lo que paga el anticipo del saldo cobrado hoy.
                 // En un pago dividido, la parte de esta cuenta por método (ya repartida).
                 paymentBreakdown = if (checkout.parts.isNotEmpty()) buildMap {

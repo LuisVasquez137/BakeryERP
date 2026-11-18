@@ -352,6 +352,15 @@ fun BranchFormScreen(
                         else capabilities - BranchCapability.IS_WAREHOUSE
                     }
                 )
+                CapabilityCheckRow(
+                    label = "Restaurante",
+                    description = "Tiene cocina en el local: sus gastos y ventas salen aparte en la rentabilidad",
+                    checked = BranchCapability.HAS_RESTAURANT in capabilities,
+                    onCheckedChange = { checked ->
+                        capabilities = if (checked) capabilities + BranchCapability.HAS_RESTAURANT
+                        else capabilities - BranchCapability.HAS_RESTAURANT
+                    }
+                )
 
                 // ── Planta con tienda: qué parte del local es de la tienda ────
                 if (BranchCapability.CAN_PRODUCE in capabilities && BranchCapability.CAN_SELL in capabilities) {

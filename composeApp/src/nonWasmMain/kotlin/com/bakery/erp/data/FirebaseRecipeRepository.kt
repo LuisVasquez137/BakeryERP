@@ -240,6 +240,8 @@ class FirebaseRecipeRepository(
         "inputQuantity" to inputQuantity,
         "productId" to productId,
         "productName" to productName,
+        "section" to section,
+        "deductsFromStock" to deductsFromStock,
         "isBase" to isBase,
         "order" to order
     )
@@ -255,7 +257,8 @@ class FirebaseRecipeRepository(
     private fun RecipeYield.toMap(): Map<String, Any?> = firestoreSafeOf(
         "id" to id,
         "productId" to productId,
-        "productName" to productName
+        "productName" to productName,
+        "unitsPerBatch" to unitsPerBatch
     )
 
     // ── Deserialización ← Firestore ──────────────────────────────────────────
@@ -303,6 +306,9 @@ class FirebaseRecipeRepository(
         inputQuantity = runCatching { get<Double?>("inputQuantity") }.getOrNull() ?: 0.0,
         productId = runCatching { get<String?>("productId") }.getOrNull() ?: "",
         productName = runCatching { get<String?>("productName") }.getOrNull() ?: "",
+        section = runCatching { get<String?>("section") }.getOrNull() ?: "",
+        // Sin el campo (recetas de antes) = se descuenta, como siempre.
+        deductsFromStock = runCatching { get<Boolean?>("deductsFromStock") }.getOrNull() ?: true,
         isBase = get<Boolean?>("isBase") ?: false,
         order = get<Long?>("order")?.toInt() ?: 0
     )
@@ -318,7 +324,8 @@ class FirebaseRecipeRepository(
     private fun DocumentSnapshot.toRecipeYield() = RecipeYield(
         id = id,
         productId = get<String?>("productId") ?: "",
-        productName = get<String?>("productName") ?: ""
+        productName = get<String?>("productName") ?: "",
+        unitsPerBatch = runCatching { get<Double?>("unitsPerBatch") }.getOrNull() ?: 0.0
     )
 
     private fun DocumentSnapshot.readTimestampAsMillis(field: String): Long =

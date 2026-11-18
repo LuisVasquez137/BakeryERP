@@ -138,12 +138,17 @@ fun BranchResultScreen(
                         items(r.stores, key = { "s_${it.branchId}" }) { StoreCard(it) }
                         item { SectionTitle("Plantas") }
                         items(r.plants, key = { "p_${it.branchId}" }) { PlantCard(it) }
+                        if (r.restaurants.isNotEmpty()) {
+                            item { SectionTitle("Restaurantes") }
+                            items(r.restaurants, key = { "r_${it.branchId}" }) { RestaurantCard(it) }
+                        }
                         item { GeneralsCard(r) }
                         item {
                             Text(
                                 "Las compras de insumos y reventa cuentan el mes en que se recibieron, no cuando se " +
                                     "usaron: un mes que se llenó la bodega la planta sale más cara. Los generales no se " +
-                                    "reparten: lo que aporta cada tienda es lo que deja para pagarlos.",
+                                    "reparten: lo que aporta cada tienda es lo que deja para pagarlos. Lo que compra el " +
+                                    "restaurante para su cocina solo es suyo si se anotó como Restaurante.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -162,6 +167,7 @@ private fun SummaryCard(r: BranchResultsMonth) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             r.stores.forEach { Line(storeLabel(it), it.contribution, signed = true) }
             r.plants.forEach { Line("Planta ${it.name}", it.result, signed = true) }
+            r.restaurants.forEach { Line("Restaurante ${it.name}", it.result, signed = true) }
             Line("Generales", -r.generals.total, signed = true)
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Line("Ganancia de la empresa", r.total, signed = true, bold = true)
@@ -176,6 +182,8 @@ private fun StoreCard(s: StoreResult) {
         Line("Pan recibido", -s.bread)
         if (s.resale != 0.0) Line("Reventa comprada", -s.resale)
         if (s.ingredients != 0.0) Line("Insumos comprados", -s.ingredients)
+        if (s.ingredientsFromPlant != 0.0) Line("Huevo y leche vendidos (de la planta)", -s.ingredientsFromPlant)
+        if (s.toRestaurant != 0.0) Line("Pasado al restaurante (a costo)", s.toRestaurant)
         if (s.transfers != 0.0) Line("Traslados (recibido − enviado)", -s.transfers)
         Line("Margen", s.grossMargin, bold = true)
         Line("Gastos", -s.expenses)
@@ -188,10 +196,25 @@ private fun StoreCard(s: StoreResult) {
 private fun PlantCard(p: PlantResult) {
     DetailCard("Planta ${p.name}", p.result, "Resultado") {
         Line("Despachado a las tiendas", p.shipped)
+        if (p.customerSales != 0.0) Line("Entregado a clientes (a crédito)", p.customerSales)
         Line("Insumos comprados", -p.material)
+        if (p.toStore != 0.0) Line("Huevo y leche que vendió la tienda", p.toStore)
+        if (p.toRestaurant != 0.0) Line("Huevo para el restaurante", p.toRestaurant)
         if (p.transfers != 0.0) Line("Traslados (recibido − enviado)", -p.transfers)
         Line("Gastos", -p.expenses)
         Line("Planilla", -p.payroll)
+    }
+}
+
+@Composable
+private fun RestaurantCard(r: com.bakery.erp.domain.RestaurantResult) {
+    DetailCard("Restaurante ${r.name}", r.result, "Resultado") {
+        Line("Ventas de caja (restaurante)", r.sales)
+        Line("Pan de los platillos", -r.bread)
+        if (r.ingredients != 0.0) Line("Huevo de la cocina", -r.ingredients)
+        Line("Gastos", -r.expenses)
+        Line("Planilla", -r.payroll)
+        if (r.gas != 0.0) Line("Gas de la cocina", -r.gas)
     }
 }
 
@@ -201,6 +224,7 @@ private fun GeneralsCard(r: BranchResultsMonth) {
     DetailCard("Generales", -g.total, "Total") {
         Line("Gastos generales", -g.expenses)
         Line("Planilla general", -g.payroll)
+        if (g.restaurantGas != 0.0) Line("Gas de la cocina del restaurante", -g.restaurantGas)
         if (g.undistributedDelivery != 0.0) Line("Reparto sin entregas", -g.undistributedDelivery)
         if (g.orphan != 0.0) Line("De sucursales que ya no existen", -g.orphan)
     }

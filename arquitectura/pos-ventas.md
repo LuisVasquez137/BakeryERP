@@ -277,7 +277,15 @@ dispositivo):
 - **Vender fiado** (`SalePaymentMethod.CREDIT`, permiso `SELL_ON_CREDIT`): el POS pide cuenta y,
   si es institución, quién se lo lleva. La venta mueve inventario igual; en la sesión suma a
   `totalCreditSales` y NO a `expectedCashNow`. El cargo se escribe después de la venta con
-  `saleId`. No se ofrece con una cuenta del restaurante en el carrito.
+  `saleId`. **Desde 11 nov 2026 también las cuentas del restaurante** (antes se bloqueaba: se
+  pensaba que ya venían cobradas, pero desde octubre todas pasan por este cobro). La cuenta se
+  recibe con método CREDIT (`CheckoutPayment.creditAccount*` → `collectPendingSale`) y lleva
+  **un cargo por venta** (`chargeCredit` en `confirmSale`): uno por cada cuenta del restaurante y
+  otro por el pan, cada uno con su `saleId`.
+- **Cobro anticipado en ComandaYa** (11 nov 2026): una orden saldada antes de que cocina la termine
+  sigue en "Pendiente" allá. El puente (`OrderApp/functions/sabreopanBridge.js`, `isPrepaidSettled`)
+  ahora la manda igual, así la cajera la recibe sin esperar a cocina. Al pasar a "Pagado" no se
+  reenvía si nada cambió (`syncFingerprint`); si cambió y ya se recibió, entra como adicional.
 - **Cobrar crédito en caja** (`COLLECT_CREDIT_PAYMENT`): abono PAYMENT + si es efectivo un
   `CashMovement` DEPOSIT ligado por `sourceCreditMovementId`; queda en "Último cobro".
 - **Adelanto desde la gaveta** (`GIVE_EMPLOYEE_ADVANCE`): ADVANCE en la cuenta del colaborador +

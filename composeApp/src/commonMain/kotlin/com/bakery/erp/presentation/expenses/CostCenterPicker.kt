@@ -45,7 +45,11 @@ fun CostCenterPicker(
     required: Boolean = false,
     splitsStore: Boolean = false,
     /** false = solo las partes de la sucursal (cuando Generales/Reparto se eligen en otro lado). */
-    includeShared: Boolean = true
+    includeShared: Boolean = true,
+    /** La sucursal produce y la empresa tiene pachería: se ofrece "Pachería". */
+    hasPacheria: Boolean = false,
+    /** La sucursal tiene cocina de restaurante: se ofrece "Restaurante". */
+    hasRestaurant: Boolean = false
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -57,7 +61,9 @@ fun CostCenterPicker(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            val own = if (splitsStore) CostCenter.SPLIT else listOf(CostCenter.BRANCH)
+            val own = (if (splitsStore) CostCenter.SPLIT else listOf(CostCenter.BRANCH)) +
+                (if (hasPacheria) listOf(CostCenter.PACHERIA) else emptyList()) +
+                (if (hasRestaurant) listOf(CostCenter.RESTAURANT) else emptyList())
             (own + if (includeShared) CostCenter.SHARED else emptyList()).forEach { option ->
                 val isSelected = selected == option
                 FilterChip(

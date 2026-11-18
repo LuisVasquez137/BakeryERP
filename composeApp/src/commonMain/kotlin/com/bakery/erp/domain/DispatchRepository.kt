@@ -50,6 +50,16 @@ interface DispatchRepository {
         currentUser: User
     ): List<DispatchNote>
 
+    /**
+     * Entrega a un cliente que no es sucursal ([com.bakery.erp.model.isForCustomer]): la nota
+     * empacada pasa a DELIVERED con lo empacado como recibido. No mueve inventario de ninguna
+     * tienda (lo producido nunca entró a la planta). El cargo a crédito lo hace quien llama.
+     * Devuelve la nota con sus líneas; una ya entregada se devuelve igual, sin tocarla.
+     */
+    suspend fun deliverToCustomer(
+        companyId: String, noteId: String, receivedBy: String, currentUser: User
+    ): DispatchNote
+
     /** Guarda las cantidades empacadas de una nota. No cambia el status (lo hace markReady). */
     suspend fun savePackedLines(
         companyId: String,
@@ -244,13 +254,23 @@ interface DispatchRepository {
 
     /** Confirma recepción: actualiza líneas con receivedQty + reason, ajusta status, dispara
      *  movimientos de stock terminado a través del [FinishedStockRepository] inyectado.
-     *  Acepta IN_TRANSIT o ARRIVED como estado de entrada. */
+     *  Acepta IN_TRANSIT o ARRIVED como estado de entrada. Sobre una nota ya recibida no
+     *  cambia el conteo: solo completa los ingresos que le falten (reintento seguro). */
     suspend fun confirmReception(
         companyId: String,
         noteId: String,
         lines: List<DispatchNoteLine>,
         currentUser: User
     )
+
+    /** Termina de subir al inventario las notas recibidas que quedaron con `stockPending`
+     *  (la app se cerró o falló después de guardar el encabezado). Devuelve las completadas. */
+    suspend fun completePendingReceptions(companyId: String): List<DispatchNote>
+
+    /** En vivo: notas recibidas con el pan todavía sin entrar (`stockPending`), para la franja
+     *  global con "Reintentar". Normalmente vacía (1 lectura al abrir). Sin filtrar sucursal ni
+     *  tiempo de gracia: eso lo decide quien la muestra. */
+    fun observePendingReceptions(companyId: String): kotlinx.coroutines.flow.Flow<List<DispatchNote>>
 
     /**
      * Cancela una nota DRAFT o READY sin borrarla: queda en `CANCELLED`, visible en su

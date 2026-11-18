@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Checkbox
 import kotlin.time.Clock
@@ -203,7 +204,13 @@ fun DispatchNoteReceiveScreen(
                             // detrás del acuse se leía como si nada hubiera pasado, y
                             // volver acá por el historial ofrecía contar de nuevo algo
                             // que ya movió inventario.
-                            ClosedNoteSection(note)
+                            ClosedNoteSection(
+                                note = note,
+                                isLoading = state.isLoading,
+                                onRetryStock = {
+                                    if (user != null) viewModel.retryReception(companyId, note.id, user)
+                                }
+                            )
                         } else if (note.status == DispatchStatus.IN_TRANSIT) {
                             var basketsArrived by remember(note.id) { mutableStateOf("") }
                             ArrivalChecklistSection(
@@ -266,6 +273,28 @@ fun DispatchNoteReceiveScreen(
     LoadingOverlay(visible = state.isLoading)
     }
 
+    val failure = state.receptionFailure
+    if (failure != null && failure.noteId == noteId && !state.isLoading) {
+        AlertDialog(
+            // Sin descarte por fuera: el pan todavía no está en el inventario y eso no se
+            // puede perder de vista tocando al lado, como pasaba con el snackbar.
+            onDismissRequest = {},
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = BrandColors.Danger) },
+            title = { Text("No se cargó todo el inventario") },
+            text = { Text(failure.message) },
+            confirmButton = {
+                Button(onClick = {
+                    if (user != null) viewModel.retryReception(companyId, noteId, user)
+                }) { Text("Reintentar") }
+            },
+            dismissButton = {
+                // Salir no pierde nada: la nota queda marcada y la franja roja bajo el
+                // encabezado la sigue ofreciendo en toda la app hasta que se complete.
+                TextButton(onClick = { viewModel.clearReceptionFailure() }) { Text("Después") }
+            }
+        )
+    }
+
     val result = state.receptionResult
     if (result != null && result.noteId == noteId) {
         val close = {
@@ -309,7 +338,48 @@ fun DispatchNoteReceiveScreen(
 }
 
 @Composable
-private fun ClosedNoteSection(note: com.bakery.erp.model.DispatchNote) {
+private fun ClosedNoteSection(
+    note: com.bakery.erp.model.DispatchNote,
+    isLoading: Boolean,
+    onRetryStock: () -> Unit
+) {
+    if (note.stockPending) {
+        // Recibida pero con el pan a medio entrar (la app se cerró o se fue el internet):
+        // el reintento vive acá mismo, sin mandar a nadie a otra pantalla.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = BrandColors.DangerSoft)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, null, tint = BrandColors.Danger)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Falta cargar el inventario",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BrandColors.Danger
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "El conteo ya quedó guardado, pero el pan no terminó de entrar al inventario de " +
+                        note.destinationBranchName.ifEmpty { "la sucursal" } + ". No lo vuelvas a " +
+                        "contar: toca Reintentar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BrandColors.TextSlate
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onRetryStock,
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Reintentar") }
+            }
+        }
+        return
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),

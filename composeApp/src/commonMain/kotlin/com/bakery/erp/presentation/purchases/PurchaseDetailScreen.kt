@@ -161,6 +161,7 @@ fun PurchaseDetailScreen(
                     lines = state.selectedPurchaseLines,
                     payments = state.selectedPurchasePayments,
                     paymentAccounts = state.paymentAccounts,
+                    supplier = state.suppliers.firstOrNull { it.id == state.selectedPurchase?.supplierId },
                     imageByProductId = remember(state.allResaleProducts) {
                         resaleImagesByProductId(state.allResaleProducts)
                     },
@@ -252,6 +253,8 @@ internal fun PurchaseDetailContent(
     payments: List<PurchasePayment> = emptyList(),
     /** Cuentas de banco para "¿De dónde salió?". Vacío = forma de pago de siempre. */
     paymentAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
+    /** Ficha del proveedor: su cuenta aparece al pagarle por transferencia. */
+    supplier: com.bakery.erp.model.Supplier? = null,
     currentUser: User? = null,
     isProcessing: Boolean = false,
     onStatusChange: ((String) -> Unit)? = null,
@@ -459,19 +462,20 @@ internal fun PurchaseDetailContent(
                     ) {
                         // Pagar la factura entera es el caso normal; el abono parcial es la
                         // excepción. Por eso el primero es el botón lleno y el otro va outline.
-                        if (onSettleInFull != null) {
-                            Button(
-                                onClick = { showSettleDialog = true },
-                                enabled = !isProcessing,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Saldar Q${balance.fmtMoney()}") }
-                        }
+                        // Abonar a la izquierda y Saldar a la derecha (pedido del dueño, nov 2026).
                         if (onAddPayment != null) {
                             OutlinedButton(
                                 onClick = { showPaymentDialog = true },
                                 enabled = !isProcessing,
                                 modifier = Modifier.weight(1f)
                             ) { Text("Abonar") }
+                        }
+                        if (onSettleInFull != null) {
+                            Button(
+                                onClick = { showSettleDialog = true },
+                                enabled = !isProcessing,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Saldar Q${balance.fmtMoney()}") }
                         }
                     }
                 }
@@ -663,6 +667,7 @@ internal fun PurchaseDetailContent(
         SettleInFullDialog(
             balance = balance,
             supplierName = purchase.supplierName,
+            supplier = supplier,
             accounts = paymentAccounts,
             onDismiss = { showSettleDialog = false },
             onConfirm = { date, method, reference, accountId ->
@@ -675,6 +680,7 @@ internal fun PurchaseDetailContent(
     if (showPaymentDialog && onAddPayment != null) {
         AddPaymentDialog(
             balance = balance,
+            supplier = supplier,
             accounts = paymentAccounts,
             onDismiss = { showPaymentDialog = false },
             onConfirm = { amount, date, method, reference, note, accountId ->
@@ -727,6 +733,7 @@ internal fun PurchaseDetailContent(
 @Composable
 private fun AddPaymentDialog(
     balance: Double,
+    supplier: com.bakery.erp.model.Supplier?,
     accounts: List<com.bakery.erp.model.BankAccount>,
     onDismiss: () -> Unit,
     onConfirm: (Double, Long, String, String, String?, String) -> Unit
@@ -790,6 +797,7 @@ private fun AddPaymentDialog(
                     reference = reference, onReference = { reference = it },
                     referenceMissing = referenceMissing
                 )
+                SupplierBankCard(supplier, method)
 
                 OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Fecha del pago: ${formatPurchaseDate(date)}")
@@ -840,6 +848,7 @@ private fun AddPaymentDialog(
 private fun SettleInFullDialog(
     balance: Double,
     supplierName: String,
+    supplier: com.bakery.erp.model.Supplier?,
     accounts: List<com.bakery.erp.model.BankAccount>,
     onDismiss: () -> Unit,
     onConfirm: (Long, String, String, String) -> Unit
@@ -870,6 +879,7 @@ private fun SettleInFullDialog(
                     reference = reference, onReference = { reference = it },
                     referenceMissing = referenceMissing
                 )
+                SupplierBankCard(supplier, method)
                 OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Fecha del pago: ${formatPurchaseDate(date)}")
                 }

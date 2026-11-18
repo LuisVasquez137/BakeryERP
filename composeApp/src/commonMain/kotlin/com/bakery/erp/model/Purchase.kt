@@ -326,8 +326,30 @@ data class PurchaseLine(
  * elige una vez para todo el papel y lo estampa al guardar, así una línea que se agrega después
  * de elegir no se queda sin él.
  */
-fun List<PurchaseLine>.withExpenseCostCenter(costCenter: String): List<PurchaseLine> = map {
-    it.copy(costCenter = if (purchaseLineIsExpense(it.lineKind)) costCenter else CostCenter.BRANCH)
+fun List<PurchaseLine>.withExpenseCostCenter(
+    costCenter: String,
+    /**
+     * Excepciones por línea ([draftKey] → centro de costo), nov 2026: una misma factura trae
+     * el cloro de la planta y los vasos del restaurante. Lo que no está aquí lleva [costCenter].
+     */
+    perLine: Map<String, String> = emptyMap()
+): List<PurchaseLine> = map {
+    it.copy(
+        costCenter = if (purchaseLineIsExpense(it.lineKind)) perLine[it.draftKey()] ?: costCenter
+        else CostCenter.BRANCH
+    )
+}
+
+/**
+ * Identidad de una línea dentro de la factura en captura. Por producto siempre que la línea
+ * salga de una fila de producto —incluida la redirigida al insumo (la leche), que se guarda
+ * como línea de insumo—: si compartiera clave con la fila del insumo, capturar las dos
+ * reemplazaría una por otra en silencio en vez de sumarlas.
+ */
+fun PurchaseLine.draftKey(): String = when {
+    lineKind == PurchaseLineKind.SERVICE -> "S:$id"
+    productId.isNotEmpty() -> "P:$productId"
+    else -> "I:$ingredientId"
 }
 
 /** Sucursal efectiva de la línea: la suya si la declaró, si no la del encabezado. */

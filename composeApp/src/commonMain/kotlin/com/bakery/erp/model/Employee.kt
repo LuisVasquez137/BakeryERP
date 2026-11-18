@@ -61,6 +61,24 @@ data class Employee(
     val monthlyBenefits: Double = 0.0,
     /** Afiliado al IGSS: la planilla le descuenta 4.83 % y carga el 12.67 % patronal. */
     val igssAffiliated: Boolean = false,
+    /**
+     * Cómo se reparte [baseSalary] en el recibo: "Salario" ([receiptSalary]) + bonificación
+     * incentivo ([incentiveBonus]) + el resto como horas extra. 0 = toma los de la empresa
+     * ([PayrollSettings]). El "Salario" es la base legal de aguinaldo, Bono 14 y vacaciones.
+     */
+    val receiptSalary: Double = 0.0,
+    val incentiveBonus: Double = 0.0,
+    /** Aguinaldo, Bono 14 y vacaciones. Las pacheras por día no los reciben (decisión del dueño). */
+    val receivesBenefits: Boolean = true,
+    /** Acordado con esta persona por año completo; 0 = el de la empresa. */
+    val aguinaldoAgreed: Double = 0.0,
+    val bono14Agreed: Double = 0.0,
+    /**
+     * Los de la empresa, puestos por el repositorio al leer la parte de pago. NO se guarda: así el
+     * costo del mes ([com.bakery.erp.domain.monthlyCost]) sabe cuánto apartar sin que cada reporte
+     * tenga que leer la configuración.
+     */
+    val payrollSettings: PayrollSettings? = null,
     // Status & Dates
     val status: EmployeeStatus = EmployeeStatus.ACTIVE,
     val hireDate: Long = 0L,
@@ -82,7 +100,12 @@ data class Employee(
      * Guardar solo escribe esas: una ficha cargada sin la parte de pago no la pisa con ceros.
      * Ver `EmployeeRepository`.
      */
-    val privatePartsLoaded: Set<String> = emptySet()
+    val privatePartsLoaded: Set<String> = emptySet(),
+    /**
+     * No se guarda: días que marcó en el kiosko en el mes que se está costeando (medio día = 0.5).
+     * Lo llena el reporte antes de calcular, solo para quien cobra por día ([PayFrequency.DAILY]).
+     */
+    val workedDays: Double = 0.0
 )
 
 enum class EmployeePinStatus {

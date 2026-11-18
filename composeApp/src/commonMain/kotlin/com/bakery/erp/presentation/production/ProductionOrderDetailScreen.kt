@@ -268,7 +268,7 @@ fun ProductionOrderDetailContent(
                         }
                     }
                     HorizontalDivider()
-                    InfoRow("Sucursal solicitante", order.sellingBranchName)
+                    InfoRow(if (order.isForCustomer) "Cliente" else "Sucursal solicitante", order.destinationLabel)
                     InfoRow("Planta destino", order.producingBranchName)
                     InfoRow("Turno", order.shiftName.ifBlank { "—" })
                     InfoRow("Para el día", formatProductionDate(order.requestedDate))

@@ -45,16 +45,15 @@ class PacheriaTest {
 
     @Test
     fun accesoPorDia() {
+        // Desde el 13 nov: cualquiera cambia hasta que se arma el lote, aunque pasó el cierre o la hora.
         assertEquals(PacheriaDayAccess.EDITABLE, pacheriaDayAccess(s, d(10), d(12), isPlant = false, lotExists = false))
-        assertEquals(PacheriaDayAccess.LOCKED_BY_CUTOFF, pacheriaDayAccess(s, d(11), d(12), isPlant = false, lotExists = false))
-        // La planta sigue pudiendo después del cierre, hasta que se arma el lote.
-        assertEquals(PacheriaDayAccess.EDITABLE, pacheriaDayAccess(s, d(11), d(12), isPlant = true, lotExists = false))
-        assertEquals(PacheriaDayAccess.LOCKED_IN_PRODUCTION, pacheriaDayAccess(s, d(11), d(12), isPlant = true, lotExists = true))
-        // Ya entraron las pacheras (miércoles 5 p. m.): ni la planta cambia la hoja.
-        assertEquals(PacheriaDayAccess.LOCKED_BY_CUTOFF,
-            pacheriaDayAccess(s, d(11), d(12), isPlant = true, lotExists = false, productionStarted = true))
+        assertEquals(PacheriaDayAccess.EDITABLE, pacheriaDayAccess(s, d(11), d(12), isPlant = false, lotExists = false))
+        assertEquals(PacheriaDayAccess.EDITABLE,
+            pacheriaDayAccess(s, d(12), d(12), isPlant = false, lotExists = false, productionStarted = true))
+        assertEquals(PacheriaDayAccess.LOCKED_IN_PRODUCTION, pacheriaDayAccess(s, d(11), d(12), isPlant = false, lotExists = true))
         // Un día que ya pasó no se toca.
         assertEquals(PacheriaDayAccess.LOCKED_BY_CUTOFF, pacheriaDayAccess(s, d(13), d(12), isPlant = true, lotExists = false))
+        assertEquals("pache_c_jardines_2026-11-14", pacheriaCustomerOrderId("jardines", d(14)))
     }
 
     @Test
@@ -71,6 +70,14 @@ class PacheriaTest {
     fun idsFijos() {
         assertEquals("pache_dem_2026-11-12", pacheriaOrderId("dem", d(12)))
         assertEquals("pache_bom_2026-11-14", pacheriaLotId("bom", d(14)))
+    }
+
+    @Test
+    fun clienteSaleDelIdDelPedido() {
+        val id = pacheriaCustomerOrderId("ulIVxGcza4sEpkWxNUoR", d(14))
+        assertEquals("ulIVxGcza4sEpkWxNUoR", customerIdFromPacheriaOrderId(id))
+        assertNull(customerIdFromPacheriaOrderId(pacheriaOrderId("bom", d(14))))
+        assertNull(customerIdFromPacheriaOrderId("pache_c_"))
     }
 
     @Test

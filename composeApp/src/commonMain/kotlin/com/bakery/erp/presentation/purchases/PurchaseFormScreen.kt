@@ -112,6 +112,11 @@ import com.bakery.erp.model.lineTotal
 import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.PurchaseLineKind
 import com.bakery.erp.model.CostCenter
+import com.bakery.erp.model.ExpensePaidFrom
+import androidx.compose.material3.Switch
+import com.bakery.erp.model.draftKey
+import com.bakery.erp.model.hasRestaurant
+import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.purchaseLineIsExpense
 import com.bakery.erp.model.PurchaseStatus
 import com.bakery.erp.model.expectedCashNow
@@ -194,6 +199,10 @@ fun PurchaseFormScreen(
     // vez para todo el papel: la factura de la luz es toda de una sucursal, la del contador es
     // toda de Generales. `null` = no se eligió todavía. Ver `CostCenter`.
     var expenseCostCenter by rememberSaveable { mutableStateOf<String?>(null) }
+    // Las líneas que van a otro lado que el resto (nov 2026): el cloro de la planta y los vasos
+    // del restaurante en la misma factura. Clave = `draftKey()` de la línea. Mapa: `remember`.
+    var lineCostCenters by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var showPerLine by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(companyId, sessionId) { viewModel.loadPinnedSession(companyId, sessionId) }
     val cashSession = state.pinnedSession?.takeIf { it.id == sessionId }
@@ -248,9 +257,26 @@ fun PurchaseFormScreen(
     // Los servicios son los que no se sabe de quién son (la luz, el contador, la gasolina del
     // camión): ahí se pregunta siempre que se paga de la caja general. Un suministro (cloro,
     // bolsas) es casi siempre de la sucursal que lo recibe y no se obliga.
-    val requireCostCenter = cashSession == null &&
-        state.draftLines.any { it.lineKind == PurchaseLineKind.SERVICE }
+    // En una planta con tienda o con restaurante el suministro tampoco se sabe solo: las bolsas
+    // pueden ser de la tienda y los vasos del restaurante, y si nadie elige caían a la planta y
+    // encarecían el pan (nov 2026).
+    val branchHasParts = state.selectedBranch?.let { it.splitsStore || it.hasRestaurant } == true
+    val requireCostCenter = (cashSession == null &&
+        state.draftLines.any { it.lineKind == PurchaseLineKind.SERVICE }) ||
+        (hasExpenseLines && branchHasParts)
     val missingCostCenter = requireCostCenter && expenseCostCenter == null
+    // Pagada y no de una gaveta: SIEMPRE se dice de dónde salió (nov 2026). Antes el selector solo
+    // aparecía si ya habían cargado las cuentas de banco y nunca al editar, y las compras quedaban
+    // pagadas sin descontar de la caja general ni del banco.
+    val editingPurchase = state.editingPurchase
+    val paidFromDrawer = editingPurchase?.paidFrom == ExpensePaidFrom.CASH_DRAWER
+    // Lo que ya cubren los abonos no sale de la cuenta que se elija aquí.
+    val coveredByPayments = editingPurchase?.takeIf {
+        it.paidFromAccountId.isEmpty() && (it.status != PurchaseStatus.PAID || it.lastPaymentAt > 0L)
+    }?.paidAmount ?: 0.0
+    val asksPaidFrom = cashSession == null && !paidFromDrawer && purchaseStatus == PurchaseStatus.PAID &&
+        grandTotal - coveredByPayments > 0.01
+    val missingPaidFrom = asksPaidFrom && paidFromAccountId.isEmpty()
     val hasSupplier = state.selectedSupplier != null || state.occasionalSupplierName.isNotBlank()
     // Vacío en alta (estable), y pasa a ser el id de la compra en cuanto la edición termina
     // de cargar — ese cambio es el que hace que las filas se re-inicialicen con sus valores.
@@ -276,14 +302,19 @@ fun PurchaseFormScreen(
         invoiceNumber = editing.invoiceNumber.orEmpty()
         notes = editing.notes.orEmpty()
         purchaseStatus = editing.status
+        paidFromAccountId = editing.paidFromAccountId
         purchaseDate = editing.date
         creditDaysStr = editing.paymentTermsDays.toString()
         creditTouched = true
         applyTax = editing.taxRatePercent > 0.0
         declaredTotalStr = if (editing.declaredTotal > 0.0) editing.declaredTotal.fmt(2) else ""
         // Una factura vieja sin el campo era de su sucursal: eso ya es una elección.
-        expenseCostCenter = state.draftLines
-            .firstOrNull { purchaseLineIsExpense(it.lineKind) }?.costCenter
+        val expenseLines = state.draftLines.filter { purchaseLineIsExpense(it.lineKind) }
+        expenseCostCenter = expenseLines.firstOrNull()?.costCenter
+        // Las que no coinciden con la primera se eligieron línea por línea.
+        lineCostCenters = expenseLines.filter { it.costCenter != expenseCostCenter }
+            .associate { it.draftKey() to it.costCenter }
+        showPerLine = lineCostCenters.isNotEmpty()
     }
     // La factura ya está guardada, pero si subió algún costo hay una decisión de precio que
     // tomar y esta pantalla es la que la tiene enfrente. Se espera a resolverla antes de
@@ -419,6 +450,10 @@ fun PurchaseFormScreen(
 
     fun doSave() {
         if (currentUser == null) return
+        if (missingPaidFrom) {
+            paidFromMissing = true
+            return
+        }
         if (isEditing) {
             viewModel.updatePurchase(
                 companyId = companyId,
@@ -432,14 +467,10 @@ fun PurchaseFormScreen(
                 taxRatePercent = taxRate,
                 declaredTotal = declaredTotal,
                 invoicePhotoBytes = invoicePhotoBytes,
-                expenseCostCenter = expenseCostCenter ?: CostCenter.BRANCH
+                expenseCostCenter = expenseCostCenter ?: CostCenter.BRANCH,
+                lineCostCenters = if (showPerLine) lineCostCenters else emptyMap(),
+                paidFromAccountId = if (asksPaidFrom) paidFromAccountId else ""
             )
-            return
-        }
-        if (cashSession == null && purchaseStatus == PurchaseStatus.PAID &&
-            paymentSourceMissing(state.paymentAccounts, paidFromAccountId)
-        ) {
-            paidFromMissing = true
             return
         }
         run {
@@ -457,6 +488,7 @@ fun PurchaseFormScreen(
                 invoicePhotoBytes = invoicePhotoBytes,
                 session = cashSession,
                 expenseCostCenter = expenseCostCenter ?: CostCenter.BRANCH,
+                lineCostCenters = if (showPerLine) lineCostCenters else emptyMap(),
                 paidFromAccountId = paidFromAccountId
             )
         }
@@ -922,15 +954,39 @@ fun PurchaseFormScreen(
                                         }
 
                                         if (hasExpenseLines) {
+                                            val branch = state.selectedBranch
+                                            val hasPacheria = authState.usesPacheria &&
+                                                branch?.capabilities?.contains(BranchCapability.CAN_PRODUCE) == true
                                             CostCenterPicker(
                                                 selected = expenseCostCenter
                                                     ?: CostCenter.BRANCH.takeIf { !requireCostCenter },
-                                                branchLabel = state.selectedBranch?.name.orEmpty(),
-                                                splitsStore = state.selectedBranch?.splitsStore == true,
+                                                branchLabel = branch?.name.orEmpty(),
+                                                splitsStore = branch?.splitsStore == true,
+                                                hasPacheria = hasPacheria,
+                                                hasRestaurant = branch?.hasRestaurant == true,
                                                 onSelect = { expenseCostCenter = it },
-                                                label = "¿De quién es el gasto de esta factura?",
+                                                label = if (showPerLine) "¿De quién es el resto de la factura?"
+                                                    else "¿De quién es el gasto de esta factura?",
                                                 required = requireCostCenter
                                             )
+                                            val expenseLines = state.draftLines.filter { purchaseLineIsExpense(it.lineKind) }
+                                            if (expenseLines.size > 1 && (branchHasParts || hasPacheria)) {
+                                                PerLineCostCenters(
+                                                    lines = expenseLines,
+                                                    open = showPerLine,
+                                                    onToggle = { showPerLine = it },
+                                                    overrides = lineCostCenters,
+                                                    fallback = expenseCostCenter,
+                                                    branchLabel = branch?.name.orEmpty(),
+                                                    splitsStore = branch?.splitsStore == true,
+                                                    hasPacheria = hasPacheria,
+                                                    hasRestaurant = branch?.hasRestaurant == true,
+                                                    onSelect = { key, cc ->
+                                                        lineCostCenters = if (cc == expenseCostCenter) lineCostCenters - key
+                                                        else lineCostCenters + (key to cc)
+                                                    }
+                                                )
+                                            }
                                         }
 
                                         if (perishableLines.isNotEmpty()) {
@@ -1007,14 +1063,13 @@ fun PurchaseFormScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (cashSession == null && purchaseStatus == PurchaseStatus.PAID &&
-                                            state.paymentAccounts.isNotEmpty() && !isEditing
-                                        ) {
+                                        if (asksPaidFrom) {
+                                            // Caja general siempre está; los bancos, si ya cargaron.
                                             PaidFromChips(state.paymentAccounts, paidFromAccountId) {
                                                 paidFromAccountId = it; paidFromMissing = false
                                             }
-                                            if (paidFromMissing) Text(
-                                                "Elige de dónde salió el dinero.",
+                                            if (paidFromMissing || missingPaidFrom) Text(
+                                                "Elige de dónde salió el dinero: sin esto no se descuenta de la caja general ni del banco.",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.error
                                             )
@@ -1072,9 +1127,11 @@ fun PurchaseFormScreen(
                                         "Q ${grandTotal.fmt(2)}. No se puede pagar de la caja " +
                                         "más de lo que hay en ella."
                                 } else null
-                            } ?: if (missingCostCenter) {
-                                "Falta decir de quién es el gasto de esta factura: de una " +
-                                    "sucursal, Generales o Reparto."
+                            } ?: if (missingPaidFrom) {
+                                "Falta decir de dónde salió el dinero (caja general o banco)."
+                            } else if (missingCostCenter) {
+                                "Falta decir de quién es el gasto de esta factura: planta, " +
+                                    "tienda, restaurante, Generales o Reparto."
                             } else null,
                             lineCount = state.draftLines.size,
                             breakdown = breakdown,
@@ -2529,3 +2586,55 @@ private fun ResaleProductRow(
     }
 }
 
+
+/**
+ * "Repartir por línea": cada suministro o servicio de la factura con su propio dueño. Cerrado,
+ * toda la factura va a lo elegido arriba; abierto, cada línea arranca con eso y se cambia sola.
+ */
+@Composable
+private fun PerLineCostCenters(
+    lines: List<PurchaseLine>,
+    open: Boolean,
+    onToggle: (Boolean) -> Unit,
+    overrides: Map<String, String>,
+    fallback: String?,
+    branchLabel: String,
+    splitsStore: Boolean,
+    hasPacheria: Boolean,
+    hasRestaurant: Boolean,
+    onSelect: (key: String, costCenter: String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "¿Alguna línea es de otro lado?",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(checked = open, onCheckedChange = onToggle)
+        }
+        if (open) {
+            lines.forEach { line ->
+                val key = line.draftKey()
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    )
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                        CostCenterPicker(
+                            selected = overrides[key] ?: fallback,
+                            branchLabel = branchLabel,
+                            splitsStore = splitsStore,
+                            hasPacheria = hasPacheria,
+                            hasRestaurant = hasRestaurant,
+                            onSelect = { onSelect(key, it) },
+                            label = line.itemName.ifEmpty { "Línea" } + " · Q ${line.lineTotal.fmt(2)}"
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -198,7 +198,8 @@ actual fun createAppViewModels(): AppViewModels {
         dispatch = DispatchViewModel(dispatchRepo, deliveryRepo, branchRepo, productionRepo, notificationRepo, finishedStockRepo, productRepoJs),
         delivery = DeliveryViewModel(
             deliveryRepo, dispatchRepo, authRepo, fixedAssetRepo, branchRepo, productionRepo,
-            com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo)
+            com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo),
+            creditRepo, externalCustomerRepo
         ),
         finishedStock = FinishedStockViewModel(finishedStockRepo, branchRepo, productRepoJs, ingredientRepo),
         pos = POSViewModel(
@@ -240,7 +241,9 @@ actual fun createAppViewModels(): AppViewModels {
             com.bakery.erp.data.FirebaseRestaurantDishRepository(firestore), productRepoJs, posCategoryRepo
         ),
         cardRules = com.bakery.erp.presentation.pos.admin.CardRulesViewModel(paymentRulesRepo),
-        credit = com.bakery.erp.presentation.credit.CreditViewModel(creditRepo, employeeRepo),
+        credit = com.bakery.erp.presentation.credit.CreditViewModel(
+            creditRepo, employeeRepo, com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo)
+        ),
         breadCount = BreadCountViewModel(breadCountRepo, branchRepo, productRepoJs, notificationRepo),
         countShortage = com.bakery.erp.presentation.reports.shortages.CountShortageViewModel(breadCountRepo),
         dailyCashClose = DailyCashCloseViewModel(dailyCloseRepo, branchRepo, breadCountRepo, spotCheckRepo),
@@ -264,7 +267,8 @@ actual fun createAppViewModels(): AppViewModels {
         productCost = com.bakery.erp.presentation.reports.productcost.ProductCostViewModel(materialCostLoader),
         standardCost = com.bakery.erp.presentation.reports.productcost.StandardCostViewModel(
             materialCostLoader, branchRepo, expenseRepo, employeeRepo, payrollRepo, productionRepo,
-            com.bakery.erp.data.FirebaseStandardCostRepository(firestore)
+            com.bakery.erp.data.FirebaseStandardCostRepository(firestore),
+            com.bakery.erp.data.FirebaseCostSplitRepository(firestore), attendanceRepo
         ),
         deliveryCost = com.bakery.erp.presentation.reports.productcost.DeliveryCostViewModel(
             expenseRepo, employeeRepo, payrollRepo, dispatchRepo
@@ -274,9 +278,11 @@ actual fun createAppViewModels(): AppViewModels {
             com.bakery.erp.data.FirebaseStandardCostRepository(firestore),
             com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo),
             cashSessionRepo, bankAccountRepo, fixedBudgetRepo,
-            com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo)
+            com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo),
+            com.bakery.erp.data.FirebaseCostSplitRepository(firestore), attendanceRepo,
+            productRepoJs, ingredientRepo, counterRemovalRepo, finishedStockRepo
         ),
-        pacheria = com.bakery.erp.presentation.pacheria.PacheriaViewModel(productionRepo, productRepoJs, branchRepo),
+        pacheria = com.bakery.erp.presentation.pacheria.PacheriaViewModel(productionRepo, productRepoJs, branchRepo, externalCustomerRepo),
         treasury = com.bakery.erp.presentation.treasury.TreasuryViewModel(
             com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo), cashSessionRepo, branchRepo,
             bankAccountRepo, bankDepositRepo, purchaseRepo, expenseRepo, authRepo, saleRepo, fixedBudgetRepo, payrollRepo,

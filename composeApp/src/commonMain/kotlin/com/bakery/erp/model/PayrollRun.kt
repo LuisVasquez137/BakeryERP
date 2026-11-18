@@ -15,12 +15,19 @@ import kotlin.math.round
  * semana; vacío se toma como mensual.
  */
 enum class PayFrequency(val label: String) {
-    MONTHLY("Mensual"), BIWEEKLY("Quincenal"), WEEKLY("Semanal");
+    MONTHLY("Mensual"), BIWEEKLY("Quincenal"), WEEKLY("Semanal"),
+    /**
+     * Jornal: el salario de la ficha es lo de UN día (pachera Q275). El costo del mes es días
+     * marcados en el kiosko × eso (12 nov 2026). No entra a las corridas de planilla: se le paga
+     * por los días que vino.
+     */
+    DAILY("Por día");
 
     companion object {
         fun of(paymentType: String): PayFrequency = when (paymentType.trim().lowercase()) {
             "quincenal" -> BIWEEKLY
-            "semanal", "jornal" -> WEEKLY
+            "semanal" -> WEEKLY
+            "jornal", "por día", "por dia" -> DAILY
             else -> MONTHLY
         }
     }
@@ -96,6 +103,7 @@ fun ordinaryPayFor(employee: Employee, run: PayrollRun): Double {
         PayFrequency.MONTHLY -> employee.baseSalary
         PayFrequency.BIWEEKLY -> employee.baseSalary / 2
         PayFrequency.WEEKLY -> employee.baseSalary * 12 / 52
+        PayFrequency.DAILY -> 0.0
     })
 }
 

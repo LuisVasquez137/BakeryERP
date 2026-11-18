@@ -224,6 +224,7 @@ internal fun CapabilityChip(capability: BranchCapability) {
         BranchCapability.CAN_PRODUCE -> "Producción" to Color(0xFF1B5E20)
         BranchCapability.CAN_SELL -> "Venta" to Color(0xFF0D47A1)
         BranchCapability.IS_WAREHOUSE -> "Almacén" to Color(0xFF4A148C)
+        BranchCapability.HAS_RESTAURANT -> "Restaurante" to com.bakery.erp.ui.theme.BrandColors.AccentDeep
     }
     Surface(
         color = color.copy(alpha = 0.12f),

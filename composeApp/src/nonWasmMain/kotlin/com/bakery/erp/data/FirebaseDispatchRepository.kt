@@ -24,6 +24,8 @@ import com.bakery.erp.model.ProductionLotLine
 import com.bakery.erp.model.User
 import com.bakery.erp.model.counterPullError
 import com.bakery.erp.model.isSelfDispatch
+import com.bakery.erp.model.isForCustomer
+import com.bakery.erp.model.listRulePrice
 import com.bakery.erp.model.stockStillToEnter
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
@@ -138,7 +140,13 @@ class FirebaseDispatchRepository(
         val created = mutableListOf<DispatchNote>()
         for (orderId in lot.sourceOrderIds) {
             if (existingByOrder.containsKey(orderId)) continue
-            val order = productionRepository.getOrder(companyId, orderId) ?: continue
+            // Pedido de cliente sin nombre guardado (versión vieja, ver
+            // `customerIdFromPacheriaOrderId`): se lee de su ficha, si no la nota diría "Bombero".
+            val order = productionRepository.getOrder(companyId, orderId)
+                ?.let { o ->
+                    if (!o.isForCustomer || o.customerName.isNotEmpty()) o
+                    else o.copy(customerName = customerNameOf(companyId, o.customerId))
+                } ?: continue
             val orderLines = productionRepository.getOrderLines(companyId, orderId)
             if (orderLines.isEmpty()) continue
 
@@ -179,11 +187,17 @@ class FirebaseDispatchRepository(
             // corre desde `startLot`, en la pantalla del panadero, cualquier corte en esa
             // ventana (tablet dormida, app cerrada, red caída) dejaba sin nota a las
             // sucursales que faltaban del arreglo. Ver `ensureNotesForStartedLots`.
+            // Pedido de un cliente (Jardines): su lista, no la de la sucursal.
+            val customerPrices = if (order.isForCustomer)
+                customerListPrices(companyId, order.customerId, orderLinesForNote.map { it.productId })
+            else null
             val resolutions: List<Pair<com.bakery.erp.model.ProductionOrderLine, ResolvedPrice?>> =
                 coroutineScope {
                     orderLinesForNote.map { line ->
                         async {
                             if (line.isSpecial) line to null
+                            else if (customerPrices != null) line to (customerPrices[line.productId]
+                                ?: ResolvedPrice(0.0, "", "", found = false, source = PriceSource.NONE))
                             else line to priceListRepository.resolveWholesalePrice(
                                 companyId, order.sellingBranchId, line.productId
                             )
@@ -203,8 +217,13 @@ class FirebaseDispatchRepository(
                 sourceOrderId = orderId,
                 originBranchId = lot.producingBranchId,
                 originBranchName = lot.producingBranchName,
-                destinationBranchId = order.sellingBranchId,
-                destinationBranchName = order.sellingBranchName,
+                destinationType = if (order.isForCustomer) com.bakery.erp.model.DispatchDestinationType.CUSTOMER
+                    else com.bakery.erp.model.DispatchDestinationType.BRANCH,
+                destinationBranchId = if (order.isForCustomer) com.bakery.erp.model.customerDestinationId(order.customerId)
+                    else order.sellingBranchId,
+                destinationBranchName = order.destinationLabel,
+                destinationCustomerId = order.customerId,
+                destinationCustomerName = order.customerName,
                 productionDate = lot.productionDate,
                 shiftId = lot.shiftId,
                 shiftName = lot.shiftName,
@@ -257,6 +276,78 @@ class FirebaseDispatchRepository(
             )
         }
         return created
+    }
+
+    /**
+     * Precio de cada producto en la lista del cliente: precio fijo del producto en la lista, si
+     * no la regla de la lista sobre su precio al público. Sin lista = vacío (la nota queda sin
+     * precio y no se cierra hasta asignársela).
+     */
+    /** Nombre del cliente en su ficha; vacío si no se puede leer (la nota cae al de la planta). */
+    private suspend fun customerNameOf(companyId: String, customerId: String): String = runCatching {
+        firestore.document("companies/$companyId/externalCustomers/$customerId").get()
+            .get<String?>("name").orEmpty()
+    }.getOrDefault("")
+
+    private suspend fun customerListPrices(
+        companyId: String, customerId: String, productIds: List<String>
+    ): Map<String, ResolvedPrice> = coroutineScope {
+        val customer = firestore.document("companies/$companyId/externalCustomers/$customerId").get()
+        val listId = runCatching { customer.get<String?>("priceListId") }.getOrNull().orEmpty()
+        if (listId.isEmpty()) return@coroutineScope emptyMap()
+        val list = priceListRepository.getList(companyId, listId) ?: return@coroutineScope emptyMap()
+        val overrides = runCatching { priceListRepository.getPricesForList(companyId, listId) }.getOrElse { emptyList() }
+            .associateBy { it.productId }
+        productIds.distinct().map { id ->
+            async {
+                val public = runCatching {
+                    val doc = firestore.document("companies/$companyId/products/$id").get()
+                    runCatching { doc.get<Double?>("salePrice") }.getOrNull()
+                        ?: runCatching { doc.get<Long?>("salePrice")?.toDouble() }.getOrNull() ?: 0.0
+                }.getOrElse { 0.0 }
+                val override = overrides[id]?.unitPrice?.takeIf { it > 0.0 }
+                val rule = list.listRulePrice(public)
+                id to when {
+                    override != null -> ResolvedPrice(com.bakery.erp.model.roundToCents(override), list.id, list.name,
+                        found = true, source = PriceSource.PRODUCT_OVERRIDE)
+                    rule != null -> ResolvedPrice(rule, list.id, list.name, found = true, source = PriceSource.LIST_FACTOR)
+                    else -> ResolvedPrice(0.0, list.id, list.name, found = false, source = PriceSource.NONE)
+                }
+            }
+        }.awaitAll().toMap()
+    }
+
+    override suspend fun deliverToCustomer(
+        companyId: String, noteId: String, receivedBy: String, currentUser: User
+    ): DispatchNote {
+        val note = getNoteHeader(companyId, noteId) ?: error("No se encontró la nota")
+        if (!note.isForCustomer) error("Esta nota no es de un cliente")
+        if (note.status in setOf(DispatchStatus.DELIVERED, DispatchStatus.DELIVERED_WITH_DISCREPANCY)) return note
+        if (note.status !in setOf(DispatchStatus.READY, DispatchStatus.IN_TRANSIT, DispatchStatus.ARRIVED)) {
+            error("Primero hay que terminar de empacarla")
+        }
+        val lines = linesCol(companyId, noteId).get().documents.map { it.toLine() }
+        val now = Clock.System.now().toEpochMilliseconds()
+        lines.filter { it.id.isNotEmpty() }.forEach { line ->
+            linesCol(companyId, noteId).document(line.id).set(line.copy(receivedQuantity = line.packedQuantity).toMap())
+        }
+        val delivered = note.copy(
+            status = DispatchStatus.DELIVERED,
+            totalValueWholesale = lines.sumOf { it.packedQuantity * it.unitWholesalePrice },
+            dispatchedAt = note.dispatchedAt ?: now,
+            arrivedAt = now,
+            arrivedByUserId = currentUser.id,
+            arrivedByUserName = currentUser.displayName,
+            receivedByUserId = currentUser.id,
+            receivedByUserName = currentUser.displayName,
+            receivedAt = now,
+            hasDiscrepancy = false,
+            notes = listOfNotNull(note.notes?.ifBlank { null }, receivedBy.trim().ifBlank { null }?.let { "Recibió: $it" })
+                .joinToString(" · ").ifBlank { null },
+            updatedAt = now
+        )
+        notesCol(companyId).document(noteId).set(delivered.toMap())
+        return delivered.copy(lines = lines)
     }
 
     private fun com.bakery.erp.model.ProductionOrderLine.toDispatchLine(unitPrice: Double) =
@@ -524,7 +615,7 @@ class FirebaseDispatchRepository(
             // exige que TODAS las paradas estén entregadas. Sigue apareciendo si ya
             // está en ESTA hoja, para que se pueda quitar de ahí.
             .filter {
-                it.originBranchId != it.destinationBranchId ||
+                (it.originBranchId != it.destinationBranchId && !it.isForCustomer) ||
                     (it.status == DispatchStatus.IN_TRANSIT && it.deliveryRunId == currentRunId)
             }
             .sortedBy { it.destinationBranchName }
@@ -733,6 +824,13 @@ class FirebaseDispatchRepository(
         companyId: String, noteId: String, lines: List<DispatchNoteLine>, currentUser: User
     ) {
         val note = getNoteHeader(companyId, noteId) ?: return
+        // Ya recibida: el conteo quedó cerrado y no se reescribe; lo único que puede
+        // faltar es que su pan termine de entrar (reintento después de una falla).
+        if (note.status == DispatchStatus.DELIVERED ||
+            note.status == DispatchStatus.DELIVERED_WITH_DISCREPANCY) {
+            applyReceptionStock(companyId, note)
+            return
+        }
         if (note.status != DispatchStatus.IN_TRANSIT && note.status != DispatchStatus.ARRIVED) {
             error("La nota no está en tránsito ni en estado de llegada")
         }
@@ -746,40 +844,134 @@ class FirebaseDispatchRepository(
         val hasDiscrepancy = lines.any { it.receivedQuantity != it.packedQuantity }
         val newStatus = if (hasDiscrepancy) DispatchStatus.DELIVERED_WITH_DISCREPANCY
                         else DispatchStatus.DELIVERED
-        notesCol(companyId).document(noteId).set(
-            note.copy(
-                status = newStatus,
-                hasDiscrepancy = hasDiscrepancy,
-                receivedByUserId = currentUser.id,
-                receivedByUserName = currentUser.displayName,
-                receivedAt = now,
-                updatedAt = now
-            ).toMap()
+        // Encabezado antes que stock (un reintento choca con la guarda de estado), pero con
+        // `stockPending` prendido: si el ingreso no termina, la nota no queda "recibida" a
+        // secas sino marcada para que `completePendingReceptions` la termine.
+        val received = note.copy(
+            status = newStatus,
+            hasDiscrepancy = hasDiscrepancy,
+            receivedByUserId = currentUser.id,
+            receivedByUserName = currentUser.displayName,
+            receivedAt = now,
+            updatedAt = now,
+            stockPending = true
         )
+        notesCol(companyId).document(noteId).set(received.toMap())
         // Flujo rápido (se contó sin firmar antes la llegada): la llegada es ahora.
         if (note.status == DispatchStatus.IN_TRANSIT) recordLegSample(companyId, note, now)
 
-        // Aplicar movimientos al stock terminado de la sucursal destino.
-        lines.filter { it.receivedQuantity > 0 }.forEach { line ->
-            finishedStockRepository.applyMovement(
+        applyReceptionStock(companyId, received, lines)
+    }
+
+    override suspend fun completePendingReceptions(companyId: String): List<DispatchNote> {
+        // Las de hace un momento probablemente se están cargando en la caja que las recibió:
+        // no se tocan (sería seguro por los ids fijos, pero el aviso "había quedado a
+        // medias" sería falso).
+        val cutoff = Clock.System.now().toEpochMilliseconds() - PENDING_GRACE_MS
+        return notesCol(companyId).where { "stockPending" equalTo true }.get().documents
+            .map { it.toNote() }
+            .filter { it.isStalledReception(cutoff) }
+            .onEach { applyReceptionStock(companyId, it) }
+    }
+
+    override fun observePendingReceptions(companyId: String): Flow<List<DispatchNote>> =
+        notesCol(companyId).where { "stockPending" equalTo true }.snapshots.map { snap ->
+            snap.documents.map { it.toNote() }.filter { it.isStalledReception(Long.MAX_VALUE) }
+        }
+
+    private fun DispatchNote.isStalledReception(cutoff: Long): Boolean =
+        stockPending &&
+            (status == DispatchStatus.DELIVERED || status == DispatchStatus.DELIVERED_WITH_DISCREPANCY) &&
+            (receivedAt ?: 0L) < cutoff
+
+    /**
+     * Ingresa el pan recibido al inventario de la sucursal destino, sin poder duplicarlo.
+     *
+     * Un movimiento por producto con id fijo `recepcion_{nota}_{producto}` vía
+     * `applyMovementOnce`: reintentar (la misma encargada, otra caja o la reparación
+     * automática) nunca suma dos veces. Se agrupa por producto porque una nota puede
+     * repetirlo (especiales consolidados).
+     *
+     * Notas recibidas antes de este cambio tienen ingresos con id al azar: lo que ya entró
+     * así se resta y solo se ingresa lo que falta. Al final apaga `stockPending` con una
+     * escritura parcial (otro proceso puede estar reescribiendo el encabezado).
+     */
+    private suspend fun applyReceptionStock(
+        companyId: String,
+        note: DispatchNote,
+        knownLines: List<DispatchNoteLine>? = null
+    ) {
+        val lines = knownLines ?: linesCol(companyId, note.id).get().documents.map { it.toLine() }
+        val byProduct = lines.filter { it.receivedQuantity > 0 && it.productId.isNotEmpty() }
+            .groupBy { it.productId }
+        val legacyByProduct = receptionQuantitiesByProduct(companyId, note.id, fixedOnly = false)
+
+        // En paralelo: cada producto es su propio documento de stock, así que las
+        // transacciones no se pisan (por eso se agrupó por producto arriba). En serie una
+        // nota de 30 productos tardaba ~10 s con la encargada esperando.
+        coroutineScope {
+            byProduct.map { (productId, productLines) -> async {
+            val expected = productLines.sumOf { it.receivedQuantity }
+            val missing = expected - (legacyByProduct[productId] ?: 0.0)
+            if (missing <= 0.0) return@async
+            val value = productLines.sumOf { it.receivedQuantity * it.unitWholesalePrice }
+            finishedStockRepository.applyMovementOnce(
                 companyId = companyId,
+                movementId = "$RECEPTION_MOVE_PREFIX${note.id}_$productId",
                 movement = FinishedStockMovement(
-                    productId = line.productId,
-                    productName = line.productName,
+                    productId = productId,
+                    productName = productLines.first().productName,
                     branchId = note.destinationBranchId,
                     branchName = note.destinationBranchName,
                     type = FinishedMovementType.RECEPCION,
-                    quantity = line.receivedQuantity,
-                    unitPriceAtMovement = line.unitWholesalePrice,
+                    quantity = missing,
+                    unitPriceAtMovement = if (expected > 0) value / expected else 0.0,
                     referenceType = FinishedMovementReference.DISPATCH,
-                    referenceId = noteId,
+                    referenceId = note.id,
                     reason = null,
-                    createdByUserId = currentUser.id,
-                    createdByUserName = currentUser.displayName
+                    createdByUserId = note.receivedByUserId,
+                    createdByUserName = note.receivedByUserName
                 )
             )
+            } }.awaitAll()
         }
+        // Verificar contra el servidor antes de dar la recepción por terminada: lo que la
+        // encargada ve como "Conteo registrado" tiene que estar de verdad en el Kardex.
+        val inKardex = receptionQuantitiesByProduct(companyId, note.id, fixedOnly = null)
+        val short = byProduct.filter { (productId, productLines) ->
+            (inKardex[productId] ?: 0.0) + 0.0001 < productLines.sumOf { it.receivedQuantity }
+        }
+        if (short.isNotEmpty()) {
+            error(
+                "faltan ${short.size} producto(s) por entrar: " +
+                    short.values.joinToString(", ") { it.first().productName }
+            )
+        }
+        notesCol(companyId).document(note.id).update(mapOf("stockPending" to false))
     }
+
+    /**
+     * Unidades RECEPCION ya escritas para la nota, por producto. `fixedOnly = false` solo
+     * las viejas (id al azar), `true` solo las de id fijo, `null` todas.
+     */
+    private suspend fun receptionQuantitiesByProduct(
+        companyId: String,
+        noteId: String,
+        fixedOnly: Boolean?
+    ): Map<String, Double> = firestore
+        .collection("companies/$companyId/finishedMovements")
+        .where { "referenceId" equalTo noteId }
+        .get().documents
+        .filter { fixedOnly == null || it.id.startsWith(RECEPTION_MOVE_PREFIX) == fixedOnly }
+        .filter { (it.get<String?>("type") ?: "") == FinishedMovementType.RECEPCION }
+        .groupBy { it.get<String?>("productId") ?: "" }
+        .mapValues { (_, docs) ->
+            // Un script de administración escribe enteros: se leen igual.
+            docs.sumOf { d ->
+                runCatching { d.get<Double?>("quantity") }.getOrNull()
+                    ?: runCatching { d.get<Long?>("quantity")?.toDouble() }.getOrNull() ?: 0.0
+            }
+        }
 
     override suspend fun cancelNote(
         companyId: String,
@@ -1165,6 +1357,7 @@ class FirebaseDispatchRepository(
         "cancelledByUserName" to cancelledByUserName,
         "cancelReason" to cancelReason,
         "plantAbsorbedAtCancel" to plantAbsorbedAtCancel,
+        "stockPending" to stockPending,
         "createdAt" to if (createdAt == 0L) Clock.System.now().toEpochMilliseconds() else createdAt,
         "updatedAt" to Clock.System.now().toEpochMilliseconds(),
         "lineCount" to lineCount,
@@ -1212,6 +1405,7 @@ class FirebaseDispatchRepository(
         cancelledByUserName = get<String?>("cancelledByUserName") ?: "",
         cancelReason = get<String?>("cancelReason"),
         plantAbsorbedAtCancel = get<Boolean?>("plantAbsorbedAtCancel") ?: false,
+        stockPending = runCatching { get<Boolean?>("stockPending") }.getOrNull() ?: false,
         createdAt = readMillis("createdAt"),
         updatedAt = readMillis("updatedAt"),
         lineCount = (get<Double?>("lineCount") ?: 0.0).toInt(),
@@ -1279,4 +1473,11 @@ class FirebaseDispatchRepository(
     private fun DocumentSnapshot.readMillisOrNull(field: String): Long? =
         runCatching { get<Timestamp?>(field)?.toMilliseconds()?.toLong() }.getOrNull()
             ?: runCatching { get<Long?>(field) }.getOrNull()
+
+    private companion object {
+        /** Id fijo del ingreso de una recepción: `recepcion_{nota}_{producto}`. */
+        const val RECEPTION_MOVE_PREFIX = "recepcion_"
+        /** Tiempo que se le da a la caja que recibió para terminar de cargar su nota. */
+        const val PENDING_GRACE_MS = 2 * 60_000L
+    }
 }

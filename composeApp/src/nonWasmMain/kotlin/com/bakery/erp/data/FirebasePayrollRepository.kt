@@ -28,7 +28,11 @@ class FirebasePayrollRepository(
     override suspend fun getPayrollRecord(
         companyId: String, employeeId: String, payrollId: String
     ): PayrollRecord? =
-        runCatching { col(companyId, employeeId).document(payrollId).get().toRecord() }.getOrNull()
+        // Un doc que no existe NO es un pago: sin esta guarda devolvía un registro vacío y la
+        // Planilla tomaba a todos como "ya pagados" (y se cerraba por claves repetidas).
+        runCatching {
+            col(companyId, employeeId).document(payrollId).get().takeIf { it.exists }?.toRecord()
+        }.getOrNull()
 
     override suspend fun savePayroll(
         companyId: String, employeeId: String, record: PayrollRecord

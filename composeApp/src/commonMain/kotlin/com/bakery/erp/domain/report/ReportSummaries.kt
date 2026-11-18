@@ -44,7 +44,11 @@ data class BranchSalesStat(
     val branchId: String,
     val branchName: String,
     val transactionCount: Int,
-    val total: Double
+    val total: Double,
+    /** Canal (`SalesChannel`) -> monto: lo de restaurante de ESTA sucursal. */
+    val byChannel: Map<String, Double> = emptyMap(),
+    /** Unidades vendidas por producto en esta sucursal (costo del huevo vendido por tienda). */
+    val unitsByProduct: Map<String, Double> = emptyMap()
 )
 
 data class ProductSalesStat(

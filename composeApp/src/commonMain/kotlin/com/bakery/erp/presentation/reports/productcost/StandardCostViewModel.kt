@@ -6,7 +6,18 @@ import com.bakery.erp.domain.BranchRepository
 import com.bakery.erp.domain.EmployeeRepository
 import com.bakery.erp.domain.ExpenseRepository
 import com.bakery.erp.domain.PayrollRepository
+import com.bakery.erp.domain.AttendanceRepository
+import com.bakery.erp.domain.CostSplitRepository
+import com.bakery.erp.domain.PacheriaMonthCost
 import com.bakery.erp.domain.PlantMonthCost
+import com.bakery.erp.domain.pacheriaMonthCost
+import com.bakery.erp.model.BranchCostSplit
+import com.bakery.erp.model.Expense
+import com.bakery.erp.model.ProductionArea
+import com.bakery.erp.model.area
+import com.bakery.erp.model.isCookingGas
+import com.bakery.erp.model.pacheriaPlantOf
+import com.bakery.erp.model.recipePiecesFor
 import com.bakery.erp.domain.ProductStandardCostDraft
 import com.bakery.erp.domain.ProductionRepository
 import com.bakery.erp.domain.StandardCostRepository
@@ -26,7 +37,11 @@ import com.bakery.erp.model.User
 import com.bakery.erp.model.nextPeriod
 import com.bakery.erp.model.previousPeriod
 import com.bakery.erp.model.splitsStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +63,15 @@ data class StandardCostUiState(
     val error: String? = null,
     val message: String? = null,
     val plants: List<PlantMonthCost> = emptyList(),
+    /** La pachería como planta propia: se reparte por pache, no por kilo. null = la empresa no tiene. */
+    val pacheria: PacheriaMonthCost? = null,
+    /** Sucursales activas y su reparto de gas/luz, para la pantalla "Reparto de gastos". */
+    val branches: List<Branch> = emptyList(),
+    val splits: List<BranchCostSplit> = emptyList(),
+    val pacheriaBranchId: String = "",
+    /** Gas de cocina anotado en el mes de origen, por sucursal: lo que el reparto parte. */
+    val gasByBranch: Map<String, Double> = emptyMap(),
+    val isSavingSplit: Boolean = false,
     val drafts: List<ProductStandardCostDraft> = emptyList(),
     /** Plantas con tienda que tienen gastos de local compartido pero 0% de tienda. */
     val splitBranchesWithoutShare: List<String> = emptyList(),
@@ -72,7 +96,9 @@ class StandardCostViewModel(
     private val employeeRepository: EmployeeRepository,
     private val payrollRepository: PayrollRepository,
     private val productionRepository: ProductionRepository,
-    private val standardCostRepository: StandardCostRepository
+    private val standardCostRepository: StandardCostRepository,
+    private val costSplitRepository: CostSplitRepository,
+    private val attendanceRepository: AttendanceRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StandardCostUiState(targetPeriod = currentPeriod()))
@@ -87,14 +113,36 @@ class StandardCostViewModel(
      */
     var includePay: Boolean = false
 
-    fun load(companyId: String, target: String = _uiState.value.targetPeriod) {
-        viewModelScope.launch {
+    /** Lo último calculado (empresa, mes, con salarios): volver a la pantalla no recalcula. */
+    private var loadedKey: Triple<String, String, Boolean>? = null
+    private var loadJob: Job? = null
+
+    /**
+     * Calcula el costo de [target]. Son cientos de lecturas (líneas de cada lote y de cada
+     * compra de 90 días, recetas, insumos con presentaciones): si ya está calculado para lo
+     * mismo, no se repite salvo [force] (botón Actualizar, guardar reparto, congelar).
+     */
+    fun load(companyId: String, target: String = _uiState.value.targetPeriod, force: Boolean = false) {
+        val key = Triple(companyId, target, includePay)
+        if (!force && (key == loadedKey || (loadJob?.isActive == true && pendingKey == key))) return
+        loadJob?.cancel()
+        pendingKey = key
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(targetPeriod = target, isLoading = true, error = null) }
-            runCatching { compute(companyId, target) }
-                .onSuccess { s -> _uiState.value = s.copy(message = _uiState.value.message) }
-                .onFailure { e -> _uiState.update { it.copy(isLoading = false, error = e.message ?: "No se pudo calcular") } }
+            // Fuera del hilo principal: convertir tantos documentos en el hilo de la pantalla
+            // la dejaba trabada (el scroll no respondía mientras cargaba).
+            runCatching { withContext(Dispatchers.Default) { compute(companyId, target) } }
+                .onSuccess { s ->
+                    loadedKey = key
+                    _uiState.value = s.copy(message = _uiState.value.message)
+                }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    _uiState.update { it.copy(isLoading = false, error = e.message ?: "No se pudo calcular") }
+                }
         }
     }
+    private var pendingKey: Triple<String, String, Boolean>? = null
 
     private suspend fun compute(companyId: String, target: String): StandardCostUiState = coroutineScope {
         val source = previousPeriod(target)
@@ -109,17 +157,43 @@ class StandardCostViewModel(
         val payrollD = async { runCatching { payrollRepository.getPayrollForPeriod(companyId, from, until) }.getOrElse { emptyList() } }
         val frozenD = async { standardCostRepository.getPeriod(companyId, target) }
         val frozenCostsD = async { runCatching { standardCostRepository.getCosts(companyId, target) }.getOrElse { emptyList() } }
+        val splitsD = async { runCatching { costSplitRepository.getSplits(companyId) }.getOrElse { emptyList() } }
         val lots = productionRepository.getLotsForBranchInRange(companyId, "", from, until)
             .filter { it.status != ProductionLotStatus.CANCELLED }
-        val lotLines = lots.map { lot ->
+        // Los lotes de paches no son masa de pan: van a la tasa de la pachería.
+        val (pacheLots, breadLots) = lots.partition { ProductionArea.normalize(it.productionArea) == ProductionArea.PACHERIA }
+        val lotLines = breadLots.map { lot ->
             async { productionRepository.getLotLines(companyId, lot.id).map { lot.producingBranchId to it } }
+        }.awaitAll().flatten()
+        val pacheLines = pacheLots.map { lot ->
+            async { productionRepository.getLotLines(companyId, lot.id) }
         }.awaitAll().flatten()
 
         val branches = branchesD.await()
         val branchesById = branches.associateBy { it.id }
         val expenses = expensesD.await()
-        val expenseByPlant = plantExpenses(expenses, branchesById)
-        val payrollByPlant = plantPayroll(employeesD.await(), payrollD.await(), branchesById)
+        val splits = splitsD.await()
+        val splitByBranch = splits.associateBy { it.branchId }
+        // Quien cobra por día: su mes son los días que marcó.
+        val employees = employeesD.await().withWorkedDays(attendanceRepository, companyId, source)
+        val payroll = payrollD.await()
+        val expenseByPlant = plantExpenses(expenses, branchesById, splitByBranch)
+        val payrollByPlant = plantPayroll(employees, payroll, branchesById)
+
+        val material = materialD.await()
+        val products = material.costs.map { it.product }
+        val pacheIds = products.filter { it.area == ProductionArea.PACHERIA }.map { it.id }.toSet()
+        val pacheBranch = pacheriaPlantOf(products, branches)
+        // Un espinazo vale lo que gasta de la masa: 100 normales o 60 espinazos → 1.67.
+        val pacheFactor = pacheIds.associateWith { id ->
+            material.recipeByProduct[id]?.recipePiecesFor(id, 1.0)?.takeIf { it > 0.0 } ?: 1.0
+        }
+        val equivalentPaches = pacheLines.filter { !it.isSpecial && it.productId.isNotEmpty() }.sumOf { l ->
+            (l.producedQuantity.takeIf { it > 0.0 } ?: l.plannedQuantity) * (pacheFactor[l.productId] ?: 1.0)
+        }
+        val pacheria = pacheBranch?.let {
+            pacheriaMonthCost(it, expenses, employees, payroll, splitByBranch[it.id], equivalentPaches, source)
+        }
         val doughByPlant = plantDough(lotLines)
 
         val plants = branches.filter { BranchCapability.CAN_PRODUCE in it.capabilities && it.active }
@@ -138,14 +212,23 @@ class StandardCostViewModel(
                 )
             }
         val drafts = standardCosts(
-            materialCosts = materialD.await().costs,
+            materialCosts = material.costs,
             plantOf = productPlants(lotLines, branches),
-            plants = plants.associateBy { it.branchId }
+            plants = plants.associateBy { it.branchId },
+            pacheria = pacheria,
+            pacheProductIds = pacheIds,
+            pacheFactor = pacheFactor
         ).sortedWith(compareBy({ it.plantName }, { it.category }, { it.productName.lowercase() }))
 
         StandardCostUiState(
             targetPeriod = target,
             plants = plants,
+            pacheria = pacheria,
+            branches = branches.filter { it.active },
+            splits = splits,
+            pacheriaBranchId = pacheBranch?.id.orEmpty(),
+            gasByBranch = expenses.filter { it.isCookingGas }.groupBy { it.branchId }
+                .mapValues { (_, l) -> l.sumOf { it.amount } },
             drafts = drafts,
             splitBranchesWithoutShare = splitWithoutShare(branches, expenses),
             frozen = frozenD.await(),
@@ -195,9 +278,28 @@ class StandardCostViewModel(
                 costs.size
             }.onSuccess { n ->
                 _uiState.update { it.copy(isFreezing = false, message = "Costo congelado: $n productos. Los despachos de este mes ya salen a costo.") }
-                load(companyId)
+                load(companyId, force = true)
             }.onFailure { e ->
                 _uiState.update { it.copy(isFreezing = false, error = e.message ?: "No se pudo congelar") }
+            }
+        }
+    }
+
+    /** Guarda el reparto de una sucursal y recalcula con él. */
+    fun saveSplit(companyId: String, split: BranchCostSplit, user: User) {
+        if (_uiState.value.isSavingSplit) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingSplit = true, error = null) }
+            runCatching {
+                costSplitRepository.saveSplit(companyId, split.copy(
+                    updatedAt = Clock.System.now().toEpochMilliseconds(),
+                    updatedByName = user.displayName.ifBlank { user.email }
+                ))
+            }.onSuccess {
+                _uiState.update { it.copy(isSavingSplit = false, message = "Reparto de ${split.branchName} guardado") }
+                load(companyId, force = true)
+            }.onFailure { e ->
+                _uiState.update { it.copy(isSavingSplit = false, error = e.message ?: "No se pudo guardar") }
             }
         }
     }

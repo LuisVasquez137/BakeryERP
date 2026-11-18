@@ -129,6 +129,7 @@ class FirebaseProductRepository(
         "decorationIngredientNames" to decorations.map { it.ingredientName },
         "decorationGramsPerUnit" to decorations.map { it.gramsPerUnit },
         "decorationUnitsPerProduct" to decorations.map { it.unitsPerProduct },
+        "decorationPiecesPerUnit" to decorations.map { it.piecesPerUnit },
         // Se hace de otro producto (pan tostado ← pan molde); extras en arreglos paralelos.
         "transformFromProductId" to transformFromProductId,
         "transformFromProductName" to transformFromProductName,
@@ -208,6 +209,7 @@ class FirebaseProductRepository(
             val gramsPerUnit = get<List<Double>?>("decorationGramsPerUnit") ?: emptyList()
             // Bizcochos por pastel (1, o 1/24 de plancha). Productos viejos no lo tienen.
             val unitsPerProduct = runCatching { get<List<Double>?>("decorationUnitsPerProduct") }.getOrNull() ?: emptyList()
+            val pieces = runCatching { get<List<Double>?>("decorationPiecesPerUnit") }.getOrNull() ?: emptyList()
             preparationIds.indices.map { i ->
                 ProductDecoration(
                     preparationId = preparationIds[i],
@@ -215,7 +217,8 @@ class FirebaseProductRepository(
                     ingredientId = ingredientIds.getOrElse(i) { "" },
                     ingredientName = ingredientNames.getOrElse(i) { "" },
                     gramsPerUnit = gramsPerUnit.getOrElse(i) { 0.0 },
-                    unitsPerProduct = unitsPerProduct.getOrElse(i) { 0.0 }
+                    unitsPerProduct = unitsPerProduct.getOrElse(i) { 0.0 },
+                    piecesPerUnit = pieces.getOrElse(i) { 0.0 }
                 )
             }
         }.getOrElse { emptyList() },

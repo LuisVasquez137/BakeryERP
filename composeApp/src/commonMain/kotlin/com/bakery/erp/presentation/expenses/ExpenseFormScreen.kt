@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.Branch
+import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.CostCenter
 import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.model.Expense
@@ -219,6 +220,7 @@ fun ExpenseFormScreen(
                     selected = costCenter,
                     branchLabel = selectedBranch?.name.orEmpty(),
                     splitsStore = selectedBranch?.splitsStore == true,
+                    hasRestaurant = selectedBranch?.let { BranchCapability.HAS_RESTAURANT in it.capabilities } == true,
                     onSelect = { costCenter = it }
                 )
 

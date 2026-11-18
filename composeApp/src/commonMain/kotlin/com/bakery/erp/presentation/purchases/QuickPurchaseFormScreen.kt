@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.Branch
 import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.CostCenter
+import com.bakery.erp.model.hasRestaurant
+import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.ExpenseCategory
 import com.bakery.erp.model.expectedCashNow
 import com.bakery.erp.model.isQuick
@@ -265,9 +267,10 @@ fun QuickPurchaseFormScreen(
         ?: editingPurchase?.let { p -> branches.firstOrNull { it.id == p.branchId } }
         ?: branches.firstOrNull()
     val defaultBranch = target?.branch ?: fallbackBranch.takeIf { target != null }
-    val targetOptions = remember(branches, session?.branchId) {
+    val targetOptions = remember(branches, session?.branchId, authState.usesPacheria) {
         expenseTargetOptions(
-            if (session != null) branches.filter { it.id == session.branchId } else branches
+            if (session != null) branches.filter { it.id == session.branchId } else branches,
+            usesPacheria = authState.usesPacheria
         )
     }
 
@@ -777,7 +780,16 @@ private fun QuickPurchaseLineEditor(
 
             OutlinedTextField(
                 value = line.description,
-                onValueChange = { onChange(line.copy(description = it)) },
+                onValueChange = {
+                    // "Gas" se lleva su categoría sola: el costo estándar la reparte por el cilindro.
+                    val gas = com.bakery.erp.model.looksLikeCookingGas(it)
+                    val cat = when {
+                        gas && line.expenseCategory in GAS_REPLACEABLE -> ExpenseCategory.GAS
+                        !gas && line.expenseCategory == ExpenseCategory.GAS -> ExpenseCategory.OTROS
+                        else -> line.expenseCategory
+                    }
+                    onChange(line.copy(description = it, expenseCategory = cat))
+                },
                 label = { Text("¿Qué compraste? *") },
                 placeholder = { Text("Ej: garrafón, escoba, desinfectante") },
                 modifier = Modifier.fillMaxWidth(),
@@ -977,6 +989,9 @@ private fun CashOriginNotice(session: CashSession?, branchName: String) {
  * ofrece igual, para poder verla y corregirla en vez de que la fila aparezca en blanco. Mismo
  * criterio que `usableInRecipes(keepIds)` con los insumos.
  */
+/** Lo que se cambia solo a Gas al escribir "gas": el default y la gasolina, no lo que eligió a mano. */
+private val GAS_REPLACEABLE = setOf(ExpenseCategory.OTROS, ExpenseCategory.TRANSPORTE, ExpenseCategory.MANTENIMIENTO)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CategoryDropdown(
@@ -1022,13 +1037,22 @@ internal data class ExpenseTarget(val branch: Branch?, val costCenter: String)
  * costo del pan y la cajera no; una sucursal que solo vende o solo produce, con su nombre.
  * Al final Generales y Reparto.
  */
-internal fun expenseTargetOptions(branches: List<Branch>): List<Pair<ExpenseTarget, String>> =
+internal fun expenseTargetOptions(
+    branches: List<Branch>,
+    usesPacheria: Boolean = false
+): List<Pair<ExpenseTarget, String>> =
     branches.flatMap { b ->
-        if (b.splitsStore) listOf(
+        val own = if (b.splitsStore) listOf(
             ExpenseTarget(b, CostCenter.BRANCH) to "Planta ${b.name}",
             ExpenseTarget(b, CostCenter.STORE) to "Tienda ${b.name}",
             ExpenseTarget(b, CostCenter.SITE) to "Local ${b.name} (renta, luz, agua)"
         ) else listOf(ExpenseTarget(b, CostCenter.BRANCH) to b.name)
+        // La pachería vive dentro de una planta; el restaurante, dentro del local que lo tiene.
+        val pacheria = if (usesPacheria && BranchCapability.CAN_PRODUCE in b.capabilities)
+            listOf(ExpenseTarget(b, CostCenter.PACHERIA) to "Pachería ${b.name}") else emptyList()
+        val restaurant = if (b.hasRestaurant)
+            listOf(ExpenseTarget(b, CostCenter.RESTAURANT) to "Restaurante ${b.name}") else emptyList()
+        own + pacheria + restaurant
     } + CostCenter.SHARED.map { ExpenseTarget(null, it) to CostCenter.label(it) }
 
 /**

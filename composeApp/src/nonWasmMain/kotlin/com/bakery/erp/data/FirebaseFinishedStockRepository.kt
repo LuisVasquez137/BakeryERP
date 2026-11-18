@@ -178,6 +178,16 @@ class FirebaseFinishedStockRepository(
         return referenceId
     }
 
+    override suspend fun restaurantConsumptionCostInRange(
+        companyId: String, fromMillis: Long, untilMillis: Long
+    ): Map<String, Double> =
+        // Un solo filtro de igualdad (sin índice compuesto); las fechas en memoria (CLAUDE.md).
+        movementsCol(companyId).where { "type" equalTo FinishedMovementType.CONSUMO_RESTAURANTE }.get().documents
+            .map { it.toMovement() }
+            .filter { it.createdAt in fromMillis until untilMillis && it.branchId.isNotEmpty() }
+            .groupBy { it.branchId }
+            .mapValues { (_, l) -> l.sumOf { -it.quantity * it.unitPriceAtMovement } }
+
     override suspend fun aggregateMovementsInRange(
         companyId: String,
         branchId: String,

@@ -1077,9 +1077,9 @@ fun POSScreen(
             showCreditBalance = showCreditBalance,
             employeeDiscount = employeeDiscount,
             onDiscountChange = { paymentDiscountAccount = it },
-            // Una cuenta del restaurante en el carrito ya es venta cobrada: no se fía.
+            // Las cuentas del restaurante también se fían: pasan por este cobro como el pan.
             creditAccounts = branchCreditAccounts.takeIf { creditState != null }
-                ?.takeIf { canSellOnCredit && resale == null && state.cart.none { l -> l.isRestaurant } },
+                ?.takeIf { canSellOnCredit && resale == null },
             onConfirmCredit = { charge, invoice ->
                 paymentDiscountAccount = null
                 paymentOpen = false

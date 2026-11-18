@@ -1,6 +1,9 @@
 package com.bakery.erp.presentation.delivery
 
 import androidx.lifecycle.ViewModel
+import com.bakery.erp.domain.chargeCustomerDelivery
+import com.bakery.erp.util.fmtMoney
+import kotlinx.datetime.toLocalDateTime
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.domain.AuthRepository
 import com.bakery.erp.domain.BranchRepository
@@ -135,7 +138,10 @@ class DeliveryViewModel(
     private val fixedAssetRepository: FixedAssetRepository,
     private val branchRepository: BranchRepository,
     private val productionRepository: ProductionRepository,
-    private val stockTransferRepository: StockTransferRepository
+    private val stockTransferRepository: StockTransferRepository,
+    /** Cargo a crédito al entregar a un cliente (paches de Jardines). */
+    private val creditRepository: com.bakery.erp.domain.CreditRepository? = null,
+    private val externalCustomerRepository: com.bakery.erp.domain.ExternalCustomerRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DeliveryUiState())
@@ -193,6 +199,7 @@ class DeliveryViewModel(
         if (companyId.isEmpty()) return
         val (from, until) = dayBounds(anchorMillis)
         _uiState.update { it.copy(isBoardLoading = true, dayAnchorMillis = anchorMillis, error = null) }
+        completePendingReceptions(companyId)
         boardJob = viewModelScope.launch {
             if (_uiState.value.boardBranches.isEmpty()) {
                 val branches = runCatching { branchRepository.getBranches(companyId) }.getOrElse { emptyList() }
@@ -210,6 +217,29 @@ class DeliveryViewModel(
                 .collect { (notes, runs, transfers) ->
                     _uiState.update { it.copy(boardNotes = notes, runs = runs, boardTransfers = transfers, isBoardLoading = false) }
                     loadPlantDataIfNeeded(companyId, notes.map { it.originBranchId }.toSet())
+                }
+        }
+    }
+
+    /**
+     * Notas recibidas cuyo pan no terminó de entrar al inventario (`stockPending`): la
+     * app se cerró o falló después de guardar el encabezado. Se completan al abrir el
+     * tablero, que es lo que abren todos los días la planta y las sucursales. Los ids
+     * fijos de los ingresos hacen seguro que dos tableros lo intenten a la vez.
+     */
+    private fun completePendingReceptions(companyId: String) {
+        viewModelScope.launch {
+            runCatching { dispatchRepository.completePendingReceptions(companyId) }
+                .onSuccess { done ->
+                    if (done.isNotEmpty()) {
+                        val names = done.map { it.destinationBranchName }.distinct().sorted()
+                        _uiState.update {
+                            it.copy(
+                                boardMessage = "Se terminó de subir al inventario la recepción " +
+                                    "de ${names.joinToString(", ")}, que había quedado a medias."
+                            )
+                        }
+                    }
                 }
         }
     }
@@ -319,6 +349,34 @@ class DeliveryViewModel(
 
     fun closeDispatchSheet() { _uiState.update { it.copy(dispatchSheet = null) } }
     fun clearBoardMessage() { _uiState.update { it.copy(boardMessage = null) } }
+
+    /**
+     * Entrega a un cliente que no es sucursal: primero el cargo a su crédito (id fijo, un
+     * reintento no lo duplica), después la nota a entregada. Así nunca queda una nota entregada
+     * sin cobrar; si falla la segunda escritura, volver a tocar "Entregado" la termina.
+     */
+    fun deliverToCustomer(companyId: String, user: User, noteId: String, receivedBy: String) {
+        val credit = creditRepository ?: return
+        val customers = externalCustomerRepository ?: return
+        if (_uiState.value.isDispatching) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDispatching = true, error = null) }
+            runCatching {
+                val note = dispatchRepository.getNote(companyId, noteId) ?: error("No se encontró la nota")
+                val total = note.lines.sumOf { it.packedQuantity * it.unitWholesalePrice }
+                val tz = kotlinx.datetime.TimeZone.currentSystemDefault()
+                val d = kotlin.time.Clock.System.now().toLocalDateTime(tz).date
+                val account = chargeCustomerDelivery(credit, customers, companyId, note, total,
+                    "${d.dayOfMonth}/${d.monthNumber}/${d.year}", user)
+                dispatchRepository.deliverToCustomer(companyId, noteId, receivedBy, user)
+                "Entregado a ${note.destinationBranchName}: Q ${total.fmtMoney(2)} a su crédito (${account.name})"
+            }.onSuccess { msg ->
+                _uiState.update { it.copy(isDispatching = false, boardMessage = msg) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isDispatching = false, error = err.message ?: "No se pudo entregar") }
+            }
+        }
+    }
 
     /**
      * "Salir con N paradas": arma la hoja con las paradas en el orden de la ruta fija y

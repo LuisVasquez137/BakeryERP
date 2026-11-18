@@ -79,7 +79,9 @@ fun StandardCostScreen(
     user: User?,
     onNavigateBack: () -> Unit,
     onOpenProduct: (String) -> Unit,
-    viewModel: StandardCostViewModel
+    viewModel: StandardCostViewModel,
+    /** "Reparto de gastos": gas del cilindro y luz de la pachería por sucursal. */
+    onOpenCostSplit: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val companyId = user?.orgId.orEmpty()
@@ -125,7 +127,7 @@ fun StandardCostScreen(
                     IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
                 },
                 actions = {
-                    IconButton(onClick = { if (companyId.isNotEmpty()) viewModel.load(companyId) }) {
+                    IconButton(onClick = { if (companyId.isNotEmpty()) viewModel.load(companyId, force = true) }) {
                         Icon(Icons.Default.Refresh, "Actualizar", tint = Color.White)
                     }
                 },
@@ -152,7 +154,8 @@ fun StandardCostScreen(
                 state.error != null && state.plants.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
                     Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.error)
                 }
-                else -> Content(state, viewModel.periodOptions, { viewModel.load(companyId, it) }, onOpenProduct, showNoSalary = !canSeePay)
+                else -> Content(state, viewModel.periodOptions, { viewModel.load(companyId, it) }, onOpenProduct,
+                    showNoSalary = !canSeePay, onOpenCostSplit = onOpenCostSplit)
             }
             LoadingOverlay(visible = state.isFreezing, message = "Congelando costo...")
         }
@@ -165,9 +168,13 @@ private fun Content(
     periods: List<String>,
     onPeriod: (String) -> Unit,
     onOpenProduct: (String) -> Unit,
-    showNoSalary: Boolean = false
+    showNoSalary: Boolean = false,
+    onOpenCostSplit: () -> Unit = {}
 ) {
-    val frozenByProduct = state.frozenCosts.associateBy { it.productId }
+    // Una vez por resultado, no en cada recomposición.
+    val frozenByProduct = remember(state.frozenCosts) { state.frozenCosts.associateBy { it.productId } }
+    val byPlant = remember(state.drafts) { state.withCost.groupBy { it.plantName } }
+    val withoutCost = remember(state.drafts) { state.withoutCost }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showNoSalary) item { NoSalaryNotice() }
         item {
@@ -188,23 +195,28 @@ private fun Content(
         }
         item { SectionTitle("Plantas — datos de ${formatPeriodLabel(state.sourcePeriod)}") }
         items(state.plants, key = { "plant_${it.branchId}" }) { PlantCard(it) }
+        state.pacheria?.let { p -> item(key = "pacheria") { PacheriaCard(p) } }
+        item(key = "split") {
+            TextButton(onClick = onOpenCostSplit) {
+                Text("Reparto de gastos: gas del cilindro y luz de la pachería")
+            }
+        }
 
-        val byPlant = state.withCost.groupBy { it.plantName }
         byPlant.forEach { (plant, list) ->
             item(key = "hdr_$plant") { SectionTitle("$plant (${list.size})") }
             items(list, key = { "c_${it.productId}" }) { d ->
                 ProductRow(d, frozenByProduct[d.productId]?.unitCost, onOpenProduct)
             }
         }
-        if (state.withoutCost.isNotEmpty()) {
+        if (withoutCost.isNotEmpty()) {
             item(key = "hdr_missing") {
                 Column {
-                    SectionTitle("Sin costo (${state.withoutCost.size})")
+                    SectionTitle("Sin costo (${withoutCost.size})")
                     Text("Se siguen despachando con la lista \"Sucursales\".",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(state.withoutCost, key = { "m_${it.productId}" }) { d ->
+            items(withoutCost, key = { "m_${it.productId}" }) { d ->
                 Row(
                     Modifier.fillMaxWidth().clickable { onOpenProduct(d.productId) }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -280,6 +292,44 @@ private fun PlantCard(p: PlantMonthCost) {
 }
 
 @Composable
+private fun PacheriaCard(p: com.bakery.erp.domain.PacheriaMonthCost) {
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Pachería · ${p.branchName}", fontWeight = FontWeight.Bold, color = BrandColors.Primary)
+            Line(
+                "Pacheras (${p.payrollPeople} personas" +
+                    (if (p.workedDays > 0.0) ", ${p.workedDays.fmt(1).trimEnd('0').trimEnd('.')} días marcados" else "") + ")",
+                "Q ${p.payroll.fmtMoney(2)}"
+            )
+            Line("Gas (su parte del cilindro)", "Q ${p.gas.fmtMoney(2)}")
+            Line("Luz", "Q ${p.power.fmtMoney(2)}")
+            if (p.otherExpenses != 0.0) Line("Otros gastos de la pachería", "Q ${p.otherExpenses.fmtMoney(2)}")
+            Line("Total", "Q ${p.total.fmtMoney(2)}", bold = true)
+            Line("Paches del mes (espinazo cuenta más)", p.equivalentPaches.fmtMoney(0))
+            if (p.manualPaches > 0.0) Text(
+                "Incluye ${p.manualPaches.fmtMoney(0)} hechos sin lote, anotados en Reparto de gastos.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val rate = p.ratePerPache
+            if (rate != null) Line("Gasto por pache", "Q ${rate.fmtMoney(2)}", bold = true)
+            else BrandChip("Sin paches en el mes: quedan sin costo", ChipTone.ATTENTION)
+            if (p.dailyWithoutDays.isNotEmpty()) Text(
+                "${p.dailyWithoutDays.joinToString()}: cobra por día y no marcó ningún día, su sueldo no entró.",
+                style = MaterialTheme.typography.labelSmall, color = BrandColors.AccentDeep
+            )
+            if (p.payrollPeople == 0) Text(
+                "Nadie cargado a la Pachería: en la ficha del colaborador elige \"Pachería\" en a quién se le carga su sueldo.",
+                style = MaterialTheme.typography.labelSmall, color = BrandColors.AccentDeep
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProductRow(d: ProductStandardCostDraft, frozenCost: Double?, onOpenProduct: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onOpenProduct(d.productId) }.padding(vertical = 8.dp),
@@ -288,7 +338,9 @@ private fun ProductRow(d: ProductStandardCostDraft, frozenCost: Double?, onOpenP
         Column(Modifier.weight(1f)) {
             Text(d.productName, fontWeight = FontWeight.SemiBold)
             Text(
-                "Materia prima Q ${d.materialCost.fmtMoney(3)} + planta Q ${d.overheadCost.fmtMoney(3)} · ${d.doughGrams.fmt(0)} g" +
+                "Materia prima Q ${d.materialCost.fmtMoney(3)} + " +
+                    (if (d.plantName == com.bakery.erp.domain.PACHERIA_PLANT_NAME) "pachería Q ${d.overheadCost.fmtMoney(3)}"
+                    else "planta Q ${d.overheadCost.fmtMoney(3)} · ${d.doughGrams.fmt(0)} g") +
                     if (d.materialIncomplete) " · falta precio de un insumo" else "",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (d.materialIncomplete) BrandColors.AccentDeep else MaterialTheme.colorScheme.onSurfaceVariant

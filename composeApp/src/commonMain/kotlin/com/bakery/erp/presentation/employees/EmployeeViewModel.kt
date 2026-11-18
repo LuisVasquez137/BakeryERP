@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.employees
 
+import kotlinx.datetime.atStartOfDayIn
+import com.bakery.erp.model.AttendanceType
 import com.bakery.erp.domain.employeePrivateParts
 import com.bakery.erp.util.fmtDate
 import com.bakery.erp.model.PayrollStatus
@@ -43,6 +45,8 @@ data class EmployeeUiState(
      * La planilla nueva lo propone como descuento. `null` = todavía no se leyó.
      */
     val employeeCreditBalance: Double? = null,
+    /** Datos de planilla de la empresa: la ficha muestra qué toma de ahí. */
+    val payrollSettings: com.bakery.erp.model.PayrollSettings? = null,
     val employees: List<Employee> = emptyList(),
     val selectedEmployee: Employee? = null,
     val branches: List<Branch> = emptyList(),
@@ -166,6 +170,14 @@ class EmployeeViewModel(
 
     fun selectEmployee(employee: Employee) {
         _uiState.update { it.copy(selectedEmployee = employee) }
+    }
+
+    fun loadPayrollSettings(companyId: String) {
+        if (companyId.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { employeeRepository.getPayrollSettings(companyId) }
+                .onSuccess { st -> _uiState.update { it.copy(payrollSettings = st) } }
+        }
     }
 
     fun clearSelected() {
@@ -302,6 +314,48 @@ class EmployeeViewModel(
                 .onFailure { err ->
                     _uiState.update { it.copy(isClockingIn = false, error = err.message) }
                 }
+        }
+    }
+
+    /**
+     * Día que no se marcó en el kiosko (se olvidó, o antes de empezar a usarlo): queda como
+     * marca hecha a mano, con quién la puso. Cuenta igual para quien cobra por día. Un día que ya
+     * tiene marca no se duplica.
+     */
+    fun addManualDay(
+        companyId: String, employeeId: String, date: kotlinx.datetime.LocalDate,
+        type: AttendanceType, note: String, byName: String,
+        /** El mes que muestra la pestaña, para recargar ese y no otro. */
+        shownMonth: Int = date.monthNumber, shownYear: Int = date.year
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val tz = TimeZone.currentSystemDefault()
+                val start = date.atStartOfDayIn(tz).toEpochMilliseconds()
+                val existing = attendanceRepository.getAttendance(companyId, employeeId, date.monthNumber, date.year)
+                    .any { kotlin.time.Instant.fromEpochMilliseconds(it.date).toLocalDateTime(tz).date == date }
+                if (existing) error("Ese día ya tiene marca")
+                attendanceRepository.saveAttendance(companyId, employeeId, AttendanceRecord(
+                    employeeId = employeeId,
+                    date = start,
+                    type = type,
+                    verificationMethod = MANUAL_ATTENDANCE,
+                    notes = listOf("Agregado a mano por $byName", note.trim()).filter { it.isNotBlank() }.joinToString(": ")
+                ))
+                loadAttendance(companyId, employeeId, shownMonth, shownYear)
+            }.onFailure { err -> _uiState.update { it.copy(error = err.message ?: "No se pudo guardar") } }
+        }
+    }
+
+    /** Solo las marcas puestas a mano se quitan desde la ficha; las del kiosko quedan. */
+    fun deleteManualDay(companyId: String, employeeId: String, record: AttendanceRecord) {
+        if (record.verificationMethod != MANUAL_ATTENDANCE) return
+        viewModelScope.launch {
+            runCatching {
+                attendanceRepository.deleteAttendance(companyId, employeeId, record.id)
+                val d = kotlin.time.Instant.fromEpochMilliseconds(record.date).toLocalDateTime(TimeZone.currentSystemDefault())
+                loadAttendance(companyId, employeeId, d.monthNumber, d.year)
+            }.onFailure { err -> _uiState.update { it.copy(error = err.message ?: "No se pudo quitar") } }
         }
     }
 
@@ -542,3 +596,6 @@ class EmployeeViewModel(
     fun clearPayrollDeleted() { _uiState.update { it.copy(isPayrollDeleted = false) } }
     fun clearError() { _uiState.update { it.copy(error = null) } }
 }
+
+/** `verificationMethod` de un día agregado a mano desde la ficha. */
+const val MANUAL_ATTENDANCE = "MANUAL"

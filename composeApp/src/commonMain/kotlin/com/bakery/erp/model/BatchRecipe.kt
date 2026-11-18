@@ -23,6 +23,29 @@ val Recipe.isBatch: Boolean get() = inputMode == RECIPE_MODE_BATCH
 val Recipe.batchSpec: BatchSpec?
     get() = if (isBatch && batchYield > 0.0) BatchSpec(batchYield, batchUnitName, batchProportional) else null
 
+/**
+ * Cuántos de [productId] salen de una receta: lo propio del producto si la receta es proporcional
+ * y lo trae ([RecipeYield.unitsPerBatch]: 60 espinazos), si no lo de la receta (100). 0 si la
+ * receta no es por tanda.
+ */
+fun Recipe.recipeUnitsFor(productId: String): Double {
+    val spec = batchSpec ?: return 0.0
+    if (!spec.proportional) return spec.fullYield
+    val own = yields.firstOrNull { it.productId == productId }?.unitsPerBatch ?: 0.0
+    return if (own > 0.0) own else spec.fullYield
+}
+
+/**
+ * [quantity] de [productId] llevado a piezas "de la receta": 30 espinazos de una masa que da 100
+ * normales o 60 espinazos = 50 normales. Así todo lo que escala por piezas
+ * ([BatchSpec.factorFor]) sirve igual cuando de la misma masa salen paches de otro tamaño.
+ */
+fun Recipe.recipePiecesFor(productId: String, quantity: Double): Double {
+    val spec = batchSpec ?: return quantity
+    val own = recipeUnitsFor(productId)
+    return if (own <= 0.0 || own == spec.fullYield) quantity else quantity * spec.fullYield / own
+}
+
 /** Componente que es un producto del inventario (pan molde), no un insumo. */
 val RecipeComponent.isProduct: Boolean get() = productId.isNotEmpty()
 
@@ -107,7 +130,7 @@ fun Recipe.batchUsage(batches: Double, unitWeightById: Map<String, Double>): Bat
         val qty = c.inputQuantity * batches
         if (qty <= 0.0) continue
         if (c.isProduct) {
-            units[c.productId] = (units[c.productId] ?: 0.0) + qty
+            if (c.deductsFromStock) units[c.productId] = (units[c.productId] ?: 0.0) + qty
             continue
         }
         if (c.ingredientId.isEmpty()) continue
@@ -120,4 +143,33 @@ fun Recipe.batchUsage(batches: Double, unitWeightById: Map<String, Double>): Bat
 
 /** "12 unidad", "2 lt" — la cantidad escalada de un componente, en la unidad en que se escribió. */
 fun RecipeComponent.scaledBatchText(batches: Double): String =
-    "${(inputQuantity * batches).fmtTrim(2)} ${ingredientUnit.ifEmpty { "u." }}"
+    "${batchQuantityText(inputQuantity * batches)} ${ingredientUnit.ifEmpty { "u." }}"
+
+/**
+ * Lo que se cuenta (chile guaque, francés, huevo) se lee en fracciones de cocina: "½", "1 ¾".
+ * Lo que se pesa o mide (lb, lt) sigue en decimales.
+ */
+fun RecipeComponent.batchQuantityText(quantity: Double): String =
+    if (isProduct || countUnitsPer(ingredientUnit) != null || ingredientUnit.isEmpty())
+        kitchenFraction(quantity) else quantity.fmtTrim(2)
+
+private val KITCHEN_FRACTIONS = listOf(
+    0.0 to "", 0.25 to "¼", 1.0 / 3 to "⅓", 0.5 to "½", 2.0 / 3 to "⅔", 0.75 to "¾", 1.0 to ""
+)
+
+/**
+ * 0.5 → "½", 0.75 → "¾", 1.25 → "1 ¼", 0.8 → "¾" (la fracción de cocina más cercana: cuartos y
+ * tercios). Menos de ⅛ no se redondea a nada: se deja el decimal para no esconder que lleva algo.
+ */
+fun kitchenFraction(quantity: Double): String {
+    if (quantity <= 0.0) return "0"
+    if (quantity < 0.125) return quantity.fmtTrim(2)
+    var whole = floor(quantity).toLong()
+    val (value, symbol) = KITCHEN_FRACTIONS.minBy { kotlin.math.abs(quantity - whole - it.first) }
+    if (value >= 1.0) whole += 1
+    return when {
+        symbol.isEmpty() -> whole.toString()
+        whole == 0L -> symbol
+        else -> "$whole $symbol"
+    }
+}

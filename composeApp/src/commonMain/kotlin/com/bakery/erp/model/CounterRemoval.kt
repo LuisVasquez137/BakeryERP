@@ -137,6 +137,12 @@ object CounterRemovalKind {
     const val ADMIN_ACCOUNT = "ADMIN_ACCOUNT"
     /** Lo que se lleva la cocina del restaurante (el huevo por cartón), a costo (nov 2026). */
     const val RESTAURANT = "RESTAURANT"
+    /**
+     * Pan del mostrador que las pacheras usan en la receta (el francés), a costo (12 nov 2026).
+     * Solo en la planta de la pachería. Sale como TRANSFORMACION, igual que el pan molde que el
+     * lote baja solo: es pan que se volvió otro producto, no pérdida.
+     */
+    const val FOR_PACHES = "FOR_PACHES"
 
     fun label(kind: String) = when (kind) {
         DAMAGED -> "Venía mal"
@@ -146,6 +152,7 @@ object CounterRemovalKind {
         STAFF_BREAD -> "Pan de colaborador"
         ADMIN_ACCOUNT -> "A cuenta del administrador"
         RESTAURANT -> "Para el restaurante"
+        FOR_PACHES -> "Para paches"
         else -> kind
     }
 
@@ -162,6 +169,7 @@ object CounterRemovalKind {
         STAFF_BREAD -> FinishedMovementType.PAN_COLABORADOR
         ADMIN_ACCOUNT -> FinishedMovementType.CUENTA_ADMINISTRADOR
         RESTAURANT -> FinishedMovementType.CONSUMO_RESTAURANTE
+        FOR_PACHES -> FinishedMovementType.TRANSFORMACION
         else -> FinishedMovementType.MERMA
     }
 }
@@ -246,7 +254,7 @@ fun counterRemovalError(
             else -> null
         }
         // Sin control propio: es consumo de la empresa y queda a nombre de quien lo registró.
-        CounterRemovalKind.RESTAURANT -> null
+        CounterRemovalKind.RESTAURANT, CounterRemovalKind.FOR_PACHES -> null
         CounterRemovalKind.COURTESY -> {
             val value = roundMoney(lines.sumOf { it.priceValue })
             val left = roundMoney(courtesyQuota - courtesyUsedToday)
@@ -292,7 +300,7 @@ fun accidentForgiveBlocker(removal: CounterRemoval, forgiverEmployeeId: String):
 
 /** Una línea por cada caso, para el cierre de turno: "3 venía mal · 1 accidente (Ana) · …". */
 fun counterRemovalSummary(removals: List<CounterRemoval>): List<String> =
-    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT)
+    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT, CounterRemovalKind.FOR_PACHES)
         .mapNotNull { kind ->
             val ofKind = removals.filter { it.kind == kind }
             if (ofKind.isEmpty()) return@mapNotNull null

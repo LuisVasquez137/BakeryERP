@@ -18,6 +18,8 @@ enum class ExpenseCategory {
     ALQUILER, PLANILLA, SERVICIOS, SEGURIDAD, DEPRECIACION,
     // ── Van en los dos lados ────────────────────────────────────────────────
     MANTENIMIENTO, TRANSPORTE,
+    /** Gas del cilindro estacionario (13 nov 2026): el costo estándar lo reparte según "Reparto de gastos". */
+    GAS,
     // ── Lo que se compra en el día (anotar gasto / compra rápida) ───────────
     LIMPIEZA, EMPAQUE, HERRAMIENTAS, COCINA, PAPELERIA, UNIFORMES,
     OTROS;
@@ -30,6 +32,7 @@ enum class ExpenseCategory {
         DEPRECIACION -> "Depreciación de equipo"
         MANTENIMIENTO -> "Mantenimiento y reparaciones"
         TRANSPORTE -> "Transporte / Combustible"
+        GAS -> "Gas de cocina (cilindro)"
         LIMPIEZA -> "Limpieza e higiene"
         EMPAQUE -> "Empaque y desechables"
         HERRAMIENTAS -> "Herramientas y ferretería"
@@ -52,6 +55,7 @@ val FIXED_EXPENSE_CATEGORIES: List<ExpenseCategory> = listOf(
     ExpenseCategory.DEPRECIACION,
     ExpenseCategory.MANTENIMIENTO,
     ExpenseCategory.TRANSPORTE,
+    ExpenseCategory.GAS,
     ExpenseCategory.OTROS
 )
 
@@ -76,6 +80,7 @@ val OPERATIONAL_EXPENSE_CATEGORIES: List<ExpenseCategory> = listOf(
     ExpenseCategory.UNIFORMES,
     ExpenseCategory.MANTENIMIENTO,
     ExpenseCategory.TRANSPORTE,
+    ExpenseCategory.GAS,
     ExpenseCategory.OTROS
 )
 

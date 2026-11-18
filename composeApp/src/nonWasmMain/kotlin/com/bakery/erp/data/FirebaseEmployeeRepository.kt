@@ -6,6 +6,7 @@ import com.bakery.erp.model.CostCenter
 import com.bakery.erp.model.Employee
 import com.bakery.erp.model.EmployeePinStatus
 import com.bakery.erp.model.EmployeeStatus
+import com.bakery.erp.model.PayrollSettings
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
@@ -36,9 +37,38 @@ class FirebaseEmployeeRepository(
             .filter { it.status != EmployeeStatus.FIRED && it.status != EmployeeStatus.RESIGNED }
             .sortedBy { it.name }
         if (privateParts.isEmpty()) return visible
+        val settings = if (PrivatePart.PAY in privateParts) getPayrollSettings(companyId) else null
         return coroutineScope {
-            visible.map { async { withPrivate(companyId, it, privateParts) } }.awaitAll()
+            visible.map { async { withPrivate(companyId, it, privateParts).copy(payrollSettings = settings) } }.awaitAll()
         }
+    }
+
+    private fun settingsDoc(companyId: String) =
+        firestore.collection("companies/$companyId/payrollSettings").document("main")
+
+    override suspend fun getPayrollSettings(companyId: String): PayrollSettings =
+        runCatching {
+            val d = settingsDoc(companyId).get()
+            if (!d.exists) return@runCatching PayrollSettings()
+            fun num(f: String, def: Double) = runCatching { d.get<Double?>(f) }.getOrNull()
+                ?: runCatching { d.get<Long?>(f)?.toDouble() }.getOrNull() ?: def
+            PayrollSettings(
+                minimumWage = num("minimumWage", 0.0),
+                incentiveBonus = num("incentiveBonus", 250.0),
+                aguinaldoAgreed = num("aguinaldoAgreed", 0.0),
+                bono14Agreed = num("bono14Agreed", 0.0),
+                updatedAt = num("updatedAt", 0.0).toLong()
+            )
+        }.getOrElse { PayrollSettings() }
+
+    override suspend fun savePayrollSettings(companyId: String, settings: PayrollSettings) {
+        settingsDoc(companyId).set(firestoreSafeOf(
+            "minimumWage" to settings.minimumWage,
+            "incentiveBonus" to settings.incentiveBonus,
+            "aguinaldoAgreed" to settings.aguinaldoAgreed,
+            "bono14Agreed" to settings.bono14Agreed,
+            "updatedAt" to Clock.System.now().toEpochMilliseconds().toDouble()
+        ))
     }
 
     override suspend fun getEmployee(
@@ -46,7 +76,9 @@ class FirebaseEmployeeRepository(
     ): Employee? {
         val employee = runCatching { col(companyId).document(employeeId).get().toEmployee() }.getOrNull()
             ?: return null
-        return if (privateParts.isEmpty()) employee else withPrivate(companyId, employee, privateParts)
+        if (privateParts.isEmpty()) return employee
+        val settings = if (PrivatePart.PAY in privateParts) getPayrollSettings(companyId) else null
+        return withPrivate(companyId, employee, privateParts).copy(payrollSettings = settings)
     }
 
     /**
@@ -109,6 +141,12 @@ class FirebaseEmployeeRepository(
         return true
     }
 
+    override suspend fun updateHireDate(companyId: String, employeeId: String, hireDate: Long) {
+        col(companyId).document(employeeId).update(
+            firestoreSafeOf("hireDate" to hireDate, "updatedAt" to Clock.System.now().toEpochMilliseconds())
+        )
+    }
+
     override suspend fun updateEmployeeContact(
         companyId: String,
         employeeId: String,
@@ -151,7 +189,12 @@ class FirebaseEmployeeRepository(
             "bankAccount" to bankAccount,
             "baseSalary" to baseSalary,
             "monthlyBenefits" to monthlyBenefits,
-            "igssAffiliated" to igssAffiliated
+            "igssAffiliated" to igssAffiliated,
+            "receiptSalary" to receiptSalary,
+            "incentiveBonus" to incentiveBonus,
+            "receivesBenefits" to receivesBenefits,
+            "aguinaldoAgreed" to aguinaldoAgreed,
+            "bono14Agreed" to bono14Agreed
         )
     }
 
@@ -214,7 +257,13 @@ class FirebaseEmployeeRepository(
             bankAccount = str("bankAccount"),
             baseSalary = num("baseSalary"),
             monthlyBenefits = num("monthlyBenefits"),
-            igssAffiliated = runCatching { snap.get<Boolean?>("igssAffiliated") }.getOrNull() ?: false
+            igssAffiliated = runCatching { snap.get<Boolean?>("igssAffiliated") }.getOrNull() ?: false,
+            receiptSalary = num("receiptSalary"),
+            incentiveBonus = num("incentiveBonus"),
+            // Sin el campo (fichas de antes) = sí recibe.
+            receivesBenefits = runCatching { snap.get<Boolean?>("receivesBenefits") }.getOrNull() ?: true,
+            aguinaldoAgreed = num("aguinaldoAgreed"),
+            bono14Agreed = num("bono14Agreed")
         )
     }
 

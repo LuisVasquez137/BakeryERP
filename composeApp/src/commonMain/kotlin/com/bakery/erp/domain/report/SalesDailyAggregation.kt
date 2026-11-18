@@ -66,7 +66,11 @@ fun salesSummaryFromDaily(dailies: List<SalesDaily>): SalesSummary {
                 branchId = branchId,
                 branchName = days.last().branchName,
                 transactionCount = days.sumOf { it.transactionCount },
-                total = days.sumOf { it.revenue }
+                total = days.sumOf { it.revenue },
+                byChannel = days.flatMap { it.channelRevenue.entries }
+                    .groupBy({ it.key }, { it.value }).mapValues { it.value.sum() },
+                unitsByProduct = days.flatMap { it.productQty.entries }
+                    .groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
             )
         }
         .sortedByDescending { it.total }

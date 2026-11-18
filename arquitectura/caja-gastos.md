@@ -347,6 +347,8 @@ vez de mostrar la fila en blanco (mismo criterio que `usableInRecipes(keepIds)`)
 `ExpenseFormScreen` sí ofrece la lista completa: solo edita gastos que ya existen.
 `ExpenseCategoryListsTest` verifica que ninguna categoría quede sin formulario que la ofrezca.
 
+**Gas de cocina (`GAS`, 13 nov 2026)**: categoría propia para el cilindro, en las dos listas (día y Costos Fijos). El costo estándar la reparte según "Reparto de gastos" (ver `reportes.md`); antes caía en Transporte junto con la gasolina.
+
 **No hay categoría "restaurante"**: el restaurante o la cafetería entran como **sucursal**, así
 que sus gastos ya se separan solos y lo único que faltaba era el renglón de en qué se fueron —
 para eso está `COCINA`.

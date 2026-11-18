@@ -691,6 +691,36 @@ sábado anterior y puede cambiar hasta el martes (jueves) y hasta el jueves (sá
   de detalle y completar aceptan `MAKE_PACHES`. Notas de despacho sin turno = primer viaje.
 - **Pendiente**: días/horas/cierre configurables (hoy defaults de `PacheriaSchedule`); aviso a la
   sucursal al cerrar; dejar de usar "Pache/tamal Q11" y "Pache de espinazo Q15".
+- **Receta en partes + rendimiento por producto (12 nov)**. El dueño no podía meter masa y recado
+  juntos: el mismo insumo (agua) no podía ir dos veces y sumado no se sabía cuánto era de cada uno.
+  `RecipeComponent.section` ("Masa", "Recado"; solo por tanda, vacío = una parte): en el form cada
+  parte tiene su lista y el selector solo bloquea repetidos **dentro** de la parte; se guardan
+  seguidas por `order` y el panel/detalle ponen un subtítulo por parte. El descuento no cambia
+  (suma por insumo). El recado de papa va mezclado en la masa y el de arroz encima, pero los dos
+  escalan con la receta. De la masa de papa sale además el espinazo, más grande: `RecipeYield
+  .unitsPerBatch` ("De esta receta salen 60"; 0 = lo de la receta, solo si es proporcional).
+  `recipePiecesFor` lo pasa a piezas de la receta (30 espinazos = 50 normales) antes de
+  `factorFor` en tarjeta, panel y `completeLot`; así el espinazo lleva más recado, que es lo que
+  dijo el dueño (va mezclado). Costo: `batchCost ÷ recipeUnitsFor(producto)` + **relleno**
+  (antes la carne no entraba al costo de las recetas por tanda). El panel por tanda ahora muestra
+  el relleno ("Relleno", `scaledDecorationsOf`), antes solo lo descontaba.
+  Lo que se cuenta (unidad/docena o producto del inventario) sale en fracciones de cocina
+  (`kitchenFraction`: cuartos y tercios, "½ unidad", "1 ¾"); lo que se pesa o mide, en decimales.
+  Francés de los paches: casi siempre sale de la **merma**, así que `RecipeComponent
+  .deductsFromStock = false` (checkbox en la fila del producto; default true, la torta sigue
+  bajando el pan molde) hace que `batchUsage` no lo descuente al completar el lote. Si lo toman
+  de la tienda, lo registran ellas en "Sacar de estantería" (decisión del dueño, 12 nov). Para eso
+  existe `CounterRemovalKind.FOR_PACHES` ("Para paches", a costo, movimiento TRANSFORMACION, sin foto
+  ni PIN), que solo se ofrece si la sucursal de la caja produce y tiene asignado un producto de área
+  Pachería (`producingAssignedIds`; hoy Bombero, que es planta y caja a la vez).
+
+#### Clientes que no son sucursal + cambiar hasta armar el lote (13 nov 2026)
+- **Cambiar el pedido hasta que se arma el lote** (decisión del dueño): `pacheriaDayAccess` ya no mira el cierre de la sucursal ni la hora de inicio; EDITABLE salvo lote armado o día pasado. `PacheriaSchedule.branchCutoffDays`/`startMinutesByWeekday` siguen para mostrar la hora de inicio.
+- **Clientes que piden paches** (Jardines, La Esperanza; tiendas que no son de la empresa): `ExternalCustomer.ordersPaches` (switch "Pide paches" en su ficha) + `creditAccountId`. En la hoja "Pedido de paches" salen como chips "X · cliente" para quien tiene acceso a la planta. Su pedido: id `pacheriaCustomerOrderId` (`pache_c_{cliente}_{día}`), `sellingBranchId` = la planta (es quien vende), `ProductionOrder.customerId/customerName`; `destinationLabel` es lo que se muestra (pacheras, lista y detalle de pedidos, lote).
+- El lote los junta como a cualquier pedido. `createDispatchNotesForLot` les crea nota `destinationType = CUSTOMER`, `destinationBranchId = customerDestinationId(cliente)` ("cliente_{id}", para que nada que agrupe por sucursal la junte con la tienda de Bombero), `destinationBranchName` = el cliente, y precios de **la lista del cliente** (`customerListPrices`: precio fijo → regla de la lista sobre `salePrice`). Ver `distribucion.md`, "Notas a clientes".
+
+- **Notas de clientes salían como Bombero (17 nov 2026).** Los pedidos `pache_c_…` del 14 nov no tenían `customerId`/`customerName` en el documento (guardados con una versión anterior y reescritos al cambiar de estado por `updateOrderStatus`, que hacía `set()` del pedido completo y borra lo que el teléfono no conoce). Sin cliente, la nota iba a la planta: nombre "Bombero" y, como `isSelfDispatch`, el diálogo de "cuánto queda en planta" en vez de solo marcar. Arreglo: `updateOrderStatus` es escritura parcial (`status`, `updatedAt`); `toOrder` saca el cliente del id (`customerIdFromPacheriaOrderId`) si falta el campo; `createDispatchNotesForLot` lee el nombre de la ficha del cliente si viene vacío; la pantalla de pacheras hace lo mismo con `customers`. Teléfonos con APK viejo (Pacajá seguía guardando pedidos sin esos campos) hay que actualizarlos.
+- **Receta por partes en tarjetas (17 nov 2026)**: `ScaledRecipePanel` pinta una tarjeta por parte (franja azul con número, nombre en mayúsculas y cuántos ingredientes), agrupada por nombre de parte; sin partes, la tabla de siempre.
 
 #### Color de pita (nov 2026)
 Cada pache lleva amarrada una pita cuyo color dice el sabor. `Product.pitaColor` guarda una clave de
@@ -710,3 +740,6 @@ notas no salían en ningún lado. Ahora `createAreaLot` les pone `shiftId = PACH
 los turnos solo en la planta de la pachería (`pacheriaPlantOf`, por eso el VM recibe
 `ProductRepository`). En Reparto van siempre en el 1er viaje de su planta (`DeliveryViewModel.loadPlantDataIfNeeded` mapea `pacheria` → `DISPATCH_TRIP_FIRST` si la planta separa viajes). Las notas llevan el chip "Paches" (`PachesChip`, `DispatchNote.isPacheria`) en tablero, hoja de salida, viaje, empaque, detalle y recepción ("Recibir paches").
 Lotes armados antes de esto: `functions/tools/fix-pacheria-shift.js` los pasa (lote + notas).
+
+#### Insumos que solo se cuentan, sin peso (hojas de maxan, 12 nov 2026)
+El manojo de hojas de maxan no pesa lo mismo cada vez, así que no tiene `unitWeightGrams`. `Ingredient.countingWeightGrams` da 1 g "nominal" por unidad, pero solo cuando TODAS sus unidades son de conteo, para no mezclarlo con gramos reales. Lo usan la receta por tanda (validación y `batchUsage`), la conversión de vuelta en `completeLot` y el costo (`fromPurchases`, `defaultFormatGramPrice`, costo por tanda). Como entra y sale con el mismo número, "2 unidad" descuenta 2 manojos y cuesta 2 × lo pagado por manojo. Las recetas de pan (% del panadero) siguen exigiendo el peso real. La diferencia con lo que de verdad se usó se corrige con el conteo y "Ajustar stock".

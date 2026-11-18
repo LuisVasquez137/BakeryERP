@@ -1,5 +1,6 @@
 ﻿package com.bakery.erp.presentation.ingredients
 
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -1050,7 +1051,8 @@ private fun ManualStockAdjustDialog(
     val delta = when (mode) {
         StockAdjustMode.ENTRY -> enteredValue
         StockAdjustMode.EXIT -> enteredValue?.let { -it }
-        StockAdjustMode.EXACT -> enteredValue?.let { it - currentStock }
+        // Redondeo de la conversión (unidad → oz) no cuenta como diferencia.
+        StockAdjustMode.EXACT -> enteredValue?.let { (it - currentStock).takeIf { d -> kotlin.math.abs(d) > 1e-6 } ?: 0.0 }
     }
     val quantityValid = when (mode) {
         StockAdjustMode.EXACT -> enteredValue != null && enteredValue >= 0.0
@@ -1152,6 +1154,15 @@ private fun ManualStockAdjustDialog(
                         text = "= ${enteredValue.fmt(2)} $baseUnit",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                // Sin esto el botón se apagaba sin explicación: 1278 ciruelas contadas cuando el
+                // stock ya eran 180.32 oz = 1278 ciruelas parecía un error (13 nov 2026).
+                if (mode == StockAdjustMode.EXACT && quantityValid && delta != null && delta == 0.0) {
+                    Text(
+                        text = "Ya hay exactamente eso en ${selectedBranch?.name.orEmpty()}: no hay nada que ajustar.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandColors.AccentDeep
                     )
                 }
                 if (mode == StockAdjustMode.EXACT && delta != null && delta != 0.0) {

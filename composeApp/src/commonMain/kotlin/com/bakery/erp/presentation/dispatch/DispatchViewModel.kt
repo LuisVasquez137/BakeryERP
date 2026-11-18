@@ -75,7 +75,29 @@ data class DispatchUiState(
      * aviso era un `lastReceptionSummary` que ninguna pantalla mostraba. Esto lleva el
      * dato que importa (cuántas unidades, a qué sucursal) hasta el acuse.
      */
-    val receptionResult: ReceptionResult? = null
+    val receptionResult: ReceptionResult? = null,
+    /**
+     * El conteo no terminó de entrar al inventario (sin internet, la app falló a medias).
+     * Se acusa con un diálogo fijo con "Reintentar" en la misma pantalla —antes era un
+     * snackbar que se iba solo y la nota quedaba "recibida" sin pan (Bombero, 17 nov).
+     */
+    val receptionFailure: ReceptionFailure? = null
+)
+
+/**
+ * Franja global bajo el encabezado: recepciones de las sucursales del usuario que quedaron
+ * "recibidas" con el pan sin entrar al inventario. Se va sola cuando se completan.
+ */
+data class PendingReceptionsState(
+    val notes: List<DispatchNote> = emptyList(),
+    val isRetrying: Boolean = false,
+    val error: String? = null
+)
+
+/** Falla al cerrar un conteo: qué nota y qué decir. */
+data class ReceptionFailure(
+    val noteId: String,
+    val message: String
 )
 
 /** Lo que entró al inventario al cerrar un conteo de recepción. */
@@ -143,6 +165,9 @@ data class ShiftShortfall(
     val shiftName: String,
     val reason: String
 )
+
+/** Margen antes de mostrar una recepción como pendiente en la franja (ver observePendingReceptions). */
+private const val PENDING_STRIP_GRACE_MS = 60_000L
 
 class DispatchViewModel(
     private val repository: DispatchRepository,
@@ -321,16 +346,24 @@ class DispatchViewModel(
         currentUser: User
     ) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            lastReceptionLines[noteId] = lines
+            inFlightReceptions += noteId
+            _uiState.update { it.copy(isLoading = true, error = null, receptionFailure = null) }
             runCatching {
-                repository.confirmReception(companyId, noteId, lines, currentUser)
+                // El overlay se queda puesto hasta que el repositorio VERIFICÓ que todo el pan
+                // está en el Kardex. Un tropiezo de red se reintenta solo una vez; si la nota
+                // ya quedó "recibida", el reintento solo completa lo que falte (ids fijos).
+                runCatching { repository.confirmReception(companyId, noteId, lines, currentUser) }
+                    .recoverCatching { repository.confirmReception(companyId, noteId, lines, currentUser) }
+                    .getOrThrow()
                 // Auto-cierre del run si todas sus notas ya están terminales.
                 val noteFresh = repository.getNote(companyId, noteId)
                 noteFresh?.deliveryRunId
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { runCatching { deliveryRepository.tryAutoCompleteRun(companyId, it) } }
                 noteFresh
-            }.onSuccess { noteFresh ->
+            }.also { inFlightReceptions -= noteId }.onSuccess { noteFresh ->
+                lastReceptionLines.remove(noteId)
                 val short = lines.count { it.discrepancyType != null }
                 val counted = lines.filter { it.receivedQuantity > 0 }
                 // La nota recargada se devuelve DESDE el bloque protegido y se aplica en
@@ -359,10 +392,116 @@ class DispatchViewModel(
                     )
                 }
             }.onFailure { err ->
-                _uiState.update { it.copy(isLoading = false, error = err.message) }
+                // La nota recargada dice si el encabezado alcanzó a guardarse: eso cambia
+                // el mensaje (contar otra vez vs. solo reintentar el ingreso).
+                val fresh = runCatching { repository.getNote(companyId, noteId) }.getOrNull()
+                val saved = fresh != null && DispatchStatus.isTerminal(fresh.status)
+                if (saved) failedHereReceptions += noteId
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        selectedNote = fresh ?: it.selectedNote,
+                        receptionFailure = ReceptionFailure(
+                            noteId = noteId,
+                            message = (if (saved)
+                                "El conteo quedó guardado, pero el pan no terminó de entrar al " +
+                                    "inventario. No lo vuelvas a contar: revisa el internet y toca " +
+                                    "Reintentar."
+                            else
+                                "No se pudo guardar el conteo. Revisa el internet y toca Reintentar; " +
+                                    "lo que contaste no se pierde.") +
+                                err.message?.let { m -> "\n\nDetalle: $m" }.orEmpty()
+                        )
+                    )
+                }
             }
         }
     }
+
+    // ── Franja de recepciones pendientes ──────────────────────────────────────
+
+    private val _pendingReceptions = MutableStateFlow(PendingReceptionsState())
+    val pendingReceptions: StateFlow<PendingReceptionsState> = _pendingReceptions.asStateFlow()
+    private var pendingJob: Job? = null
+    private var pendingKey: String? = null
+    private var pendingUser: User? = null
+    /** Recepciones que esta caja está cargando ahora mismo: no son "pendientes" todavía. */
+    private val inFlightReceptions = mutableSetOf<String>()
+    /** Fallaron aquí mismo: se muestran sin esperar el margen. */
+    private val failedHereReceptions = mutableSetOf<String>()
+
+    /**
+     * Arranca (una vez por usuario) el listener de notas con `stockPending`. Solo muestra
+     * las de sucursales del usuario y las que llevan más de [PENDING_STRIP_GRACE_MS] desde
+     * que se recibieron: en ese rato la caja que recibe normalmente sigue cargándolas y la
+     * franja parpadearía en todas las tablets con cada recepción. El tic re-evalúa ese
+     * plazo sin volver a leer Firestore.
+     */
+    fun observePendingReceptions(user: User?) {
+        val key = user?.let { "${it.orgId}/${it.id}" }
+        if (key == pendingKey) { pendingUser = user; return }
+        pendingKey = key
+        pendingUser = user
+        pendingJob?.cancel()
+        _pendingReceptions.value = PendingReceptionsState()
+        if (user == null || user.orgId.isEmpty()) return
+        val ticker = kotlinx.coroutines.flow.flow {
+            while (true) { emit(Unit); kotlinx.coroutines.delay(15_000) }
+        }
+        pendingJob = viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                repository.observePendingReceptions(user.orgId), ticker
+            ) { notes, _ -> notes }
+                .catch { /* sin franja antes que romper la app; Reparto sigue de respaldo */ }
+                .collect { notes ->
+                    val cutoff = Clock.System.now().toEpochMilliseconds() - PENDING_STRIP_GRACE_MS
+                    val visible = notes.filter {
+                        user.canAccessBranch(it.destinationBranchId) &&
+                            it.id !in inFlightReceptions &&
+                            (it.id in failedHereReceptions || (it.receivedAt ?: 0L) < cutoff)
+                    }
+                    _pendingReceptions.update { it.copy(notes = visible) }
+                }
+        }
+    }
+
+    /** "Reintentar" de la franja: completa todas las pendientes que ve el usuario. */
+    fun retryPendingReceptions() {
+        val user = pendingUser ?: return
+        val notes = _pendingReceptions.value.notes
+        if (notes.isEmpty() || _pendingReceptions.value.isRetrying) return
+        _pendingReceptions.update { it.copy(isRetrying = true, error = null) }
+        viewModelScope.launch {
+            // Sobre una nota ya recibida el repositorio ignora las líneas y solo completa.
+            val failed = notes.filter { note ->
+                runCatching { repository.confirmReception(user.orgId, note.id, emptyList(), user) }.isFailure
+            }
+            _pendingReceptions.update {
+                it.copy(
+                    isRetrying = false,
+                    error = if (failed.isEmpty()) null
+                            else "No se pudo. Revisa el internet y vuelve a intentar."
+                )
+            }
+        }
+    }
+
+    /** Las líneas contadas del último intento por nota, para reintentar sin volver a contar. */
+    private val lastReceptionLines = mutableMapOf<String, List<DispatchNoteLine>>()
+
+    /**
+     * Botón "Reintentar" del diálogo de falla y de una nota que quedó con el inventario
+     * pendiente. Sobre una nota ya recibida el repositorio ignora las líneas y solo
+     * completa los ingresos que falten.
+     */
+    fun retryReception(companyId: String, noteId: String, currentUser: User) {
+        val lines = lastReceptionLines[noteId]
+            ?: _uiState.value.selectedNote?.takeIf { it.id == noteId }?.lines
+            ?: emptyList()
+        confirmReception(companyId, noteId, lines, currentUser)
+    }
+
+    fun clearReceptionFailure() { _uiState.update { it.copy(receptionFailure = null) } }
 
     fun cancelNote(
         companyId: String,

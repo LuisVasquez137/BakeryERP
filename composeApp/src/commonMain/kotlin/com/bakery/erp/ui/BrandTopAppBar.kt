@@ -2,12 +2,14 @@ package com.bakery.erp.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -28,6 +30,14 @@ import com.bakery.erp.ui.theme.BrandColors
  * El degradado vive aquí y solo aquí: para ajustar el tono de todas las pantallas se toca
  * [BrandHeaderBrush].
  */
+/**
+ * Franja de avisos de la app que va pegada debajo de CUALQUIER barra superior (hoy:
+ * recepciones con el inventario sin cargar). La provee `AppNavigation`; vacía por defecto
+ * (vistas previas, pruebas). Vive aquí porque todas las pantallas ya pasan por esta barra:
+ * así aparece en las 136 sin tocar ninguna.
+ */
+val LocalAppTopStrip = staticCompositionLocalOf<@Composable () -> Unit> { {} }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrandTopAppBar(
@@ -37,6 +47,21 @@ fun BrandTopAppBar(
     actions: @Composable RowScope.() -> Unit = {},
     colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors()
 ) {
+    Column(modifier) {
+        BrandTopAppBarContent(title, navigationIcon, actions, colors)
+        LocalAppTopStrip.current()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrandTopAppBarContent(
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    colors: TopAppBarColors
+) {
+    val modifier = Modifier
     if (colors.containerColor != BrandColors.Primary) {
         TopAppBar(title = title, modifier = modifier, navigationIcon = navigationIcon, actions = actions, colors = colors)
         return

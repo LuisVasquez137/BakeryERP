@@ -84,7 +84,10 @@ fun CreditAccountDetailScreen(
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(companyId, accountId) {
-        if (companyId.isNotEmpty()) viewModel.loadAccount(companyId, accountId)
+        if (companyId.isNotEmpty()) {
+            viewModel.loadAccount(companyId, accountId)
+            viewModel.loadMoneyAccounts(companyId)
+        }
     }
     LaunchedEffect(state.error) { state.error?.let { snackbar.showSnackbar(it); viewModel.clearError() } }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); viewModel.clearMessage() } }
@@ -165,6 +168,7 @@ fun CreditAccountPanel(
     viewModel: CreditViewModel
 ) {
     var dialog by remember { mutableStateOf<String?>(null) }
+    val moneyAccounts by remember(viewModel) { viewModel.uiState }.collectAsState()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = BrandColors.PrimaryContainer),
@@ -247,9 +251,10 @@ fun CreditAccountPanel(
             help = "Pago recibido fuera de la caja: transferencia, depósito o efectivo que recibió administración.",
             showMethod = true,
             suggested = account.balance.coerceAtLeast(0.0),
+            moneyAccounts = moneyAccounts.moneyAccounts,
             onDismiss = { dialog = null },
-            onConfirm = { amount, method, note ->
-                viewModel.registerPayment(companyId, account, amount, method, note, u); dialog = null
+            onConfirm = { amount, method, note, money ->
+                viewModel.registerPayment(companyId, account, amount, method, note, u, money); dialog = null
             }
         )
         "advance" -> AmountDialog(
@@ -257,7 +262,7 @@ fun CreditAccountPanel(
             help = "Dinero entregado por administración. Si sale de una caja del POS, dalo desde el POS " +
                 "(menú → Adelanto a colaborador) para que la gaveta lo descuente.",
             onDismiss = { dialog = null },
-            onConfirm = { amount, _, note ->
+            onConfirm = { amount, _, note, _ ->
                 viewModel.registerAdvance(companyId, account, amount, note, u); dialog = null
             }
         )
@@ -307,11 +312,15 @@ private fun AmountDialog(
     help: String,
     showMethod: Boolean = false,
     suggested: Double = 0.0,
+    /** Si hay: a qué cuenta entra el pago (caja general primero). */
+    moneyAccounts: List<com.bakery.erp.model.MoneyAccount> = emptyList(),
     onDismiss: () -> Unit,
-    onConfirm: (amount: Double, method: String, note: String) -> Unit
+    onConfirm: (amount: Double, method: String, note: String, money: com.bakery.erp.model.MoneyAccount?) -> Unit
 ) {
     var amountText by remember { mutableStateOf(if (suggested > 0) suggested.fmtMoney(2).replace(",", "") else "") }
-    var method by remember { mutableStateOf(SalePaymentMethod.TRANSFER) }
+    var method by remember { mutableStateOf(if (moneyAccounts.isNotEmpty()) SalePaymentMethod.CASH else SalePaymentMethod.TRANSFER) }
+    // Por defecto la caja general: el dueño cobra y el efectivo es suyo, no de una gaveta.
+    var moneyId by remember(moneyAccounts) { mutableStateOf(moneyAccounts.firstOrNull()?.id) }
     var note by remember { mutableStateOf("") }
     val amount = amountText.replace(",", "").toDoubleOrNull() ?: 0.0
     AlertDialog(
@@ -335,13 +344,23 @@ private fun AmountDialog(
                         }
                     }
                 }
+                if (showMethod && moneyAccounts.isNotEmpty()) {
+                    Text("¿A dónde entra el dinero?", style = MaterialTheme.typography.labelMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        moneyAccounts.forEach { a ->
+                            FilterChip(selected = moneyId == a.id, onClick = { moneyId = a.id }, label = { Text(a.name) })
+                        }
+                        FilterChip(selected = moneyId == null, onClick = { moneyId = null },
+                            label = { Text("A ninguna (ya se anotó)") })
+                    }
+                }
                 OutlinedTextField(value = note, onValueChange = { note = it },
                     label = { Text("Nota (boleta, cheque, motivo)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(amount, method, note.trim()) }, enabled = amount > 0) { Text("Registrar") }
+            Button(onClick = { onConfirm(amount, method, note.trim(), moneyAccounts.firstOrNull { it.id == moneyId }) }, enabled = amount > 0) { Text("Registrar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )

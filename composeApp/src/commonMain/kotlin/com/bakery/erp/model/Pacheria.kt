@@ -87,6 +87,25 @@ private fun LocalDate.idPart(): String =
  */
 fun pacheriaOrderId(sellingBranchId: String, delivery: LocalDate): String = "pache_${sellingBranchId}_${delivery.idPart()}"
 
+/**
+ * Pedido de paches de un cliente que no es sucursal (Jardines, La Esperanza): id fijo por cliente
+ * y día. Lo vende la planta; la nota de despacho va al cliente, no a una tienda.
+ */
+fun pacheriaCustomerOrderId(customerId: String, delivery: LocalDate): String = "pache_c_${customerId}_${delivery.idPart()}"
+
+/**
+ * El cliente de un pedido de paches sacado de su id ([pacheriaCustomerOrderId]); null si el id no
+ * es de cliente. Respaldo para pedidos cuyo documento perdió `customerId` (17 nov 2026: Jardines y
+ * La Esperanza se guardaron/reescribieron con una versión vieja de la app y su nota salió como
+ * Bombero, con el diálogo de "cuánto queda en planta" de la planta).
+ */
+fun customerIdFromPacheriaOrderId(orderId: String): String? {
+    if (!orderId.startsWith("pache_c_")) return null
+    val rest = orderId.removePrefix("pache_c_")
+    val cut = rest.lastIndexOf('_')
+    return if (cut <= 0) null else rest.substring(0, cut)
+}
+
 /** Un lote de paches por planta y día, con id fijo por la misma razón. */
 fun pacheriaLotId(plantId: String, delivery: LocalDate): String = "pache_${plantId}_${delivery.idPart()}"
 
@@ -94,9 +113,10 @@ fun pacheriaLotId(plantId: String, delivery: LocalDate): String = "pache_${plant
 enum class PacheriaDayAccess { EDITABLE, LOCKED_BY_CUTOFF, LOCKED_IN_PRODUCTION }
 
 /**
- * Si [isPlant] (la encargada de la planta) puede cambiar el día hasta que el lote arranca; la
- * sucursal, hasta su cierre. Con el lote ya armado nadie lo cambia desde la hoja: la planta usa
- * el lote, como con el pan.
+ * Desde el 13 nov 2026 (decisión del dueño) cualquiera cambia el pedido hasta que las pacheras
+ * arman el lote: el cierre de la sucursal y la hora de inicio ya no bloquean. Con el lote armado
+ * nadie lo cambia desde la hoja: la planta usa el lote, como con el pan. Un día ya pasado tampoco.
+ * [isPlant], el cierre y [productionStarted] se dejan en la firma por si vuelve el cierre.
  */
 fun pacheriaDayAccess(
     schedule: PacheriaSchedule,
@@ -111,10 +131,8 @@ fun pacheriaDayAccess(
     productionStarted: Boolean = false
 ): PacheriaDayAccess = when {
     lotExists -> PacheriaDayAccess.LOCKED_IN_PRODUCTION
-    today > delivery || productionStarted -> PacheriaDayAccess.LOCKED_BY_CUTOFF
-    isPlant -> PacheriaDayAccess.EDITABLE
-    schedule.branchCanEdit(today, delivery) -> PacheriaDayAccess.EDITABLE
-    else -> PacheriaDayAccess.LOCKED_BY_CUTOFF
+    today > delivery -> PacheriaDayAccess.LOCKED_BY_CUTOFF
+    else -> PacheriaDayAccess.EDITABLE
 }
 
 /**

@@ -11,6 +11,7 @@ import com.bakery.erp.model.Recipe
 import com.bakery.erp.model.lineTotal
 import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.isBatch
+import com.bakery.erp.model.recipeUnitsFor
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.model.toGramsOrNull
 
@@ -66,7 +67,7 @@ private fun fromPurchases(ing: Ingredient, lines: List<PurchaseLine>): Ingredien
     var count = 0
     for (line in lines) {
         val unit = line.ingredientUnit.ifBlank { ing.effectiveBaseUnit }
-        val g = toGramsOrNull(line.quantityReceived, unit, ing.unitWeightGrams) ?: continue
+        val g = toGramsOrNull(line.quantityReceived, unit, ing.countingWeightGrams) ?: continue
         if (g <= 0.0) continue
         cost += line.lineTotal
         grams += g
@@ -78,7 +79,7 @@ private fun fromPurchases(ing: Ingredient, lines: List<PurchaseLine>): Ingredien
 fun defaultFormatGramPrice(ing: Ingredient): IngredientGramPrice? {
     val fmt = ing.purchaseFormats.firstOrNull { it.isDefault } ?: ing.purchaseFormats.firstOrNull() ?: return null
     if (fmt.packageCost <= 0.0 || fmt.unitsPerPackage <= 0.0) return null
-    val grams = toGramsOrNull(fmt.unitsPerPackage, fmt.unit, ing.unitWeightGrams) ?: return null
+    val grams = toGramsOrNull(fmt.unitsPerPackage, fmt.unit, ing.countingWeightGrams) ?: return null
     return if (grams > 0.0) IngredientGramPrice(ing.id, fmt.packageCost / grams, IngredientPriceOrigin.FORMAT) else null
 }
 
@@ -184,50 +185,8 @@ fun productMaterialCost(
     val raw = product.rawWeightGrams ?: 0.0
     fun fail(p: CostProblem) = ProductMaterialCost(product, recipe?.name.orEmpty(), raw, 0.0, 0.0, 0.0, null, listOf(p))
     if (recipe == null) return fail(CostProblem.NoRecipe)
-    if (recipe.isBatch) {
-        // Por tanda: lo que cuesta una tanda entera ÷ lo que rinde. El producto que lleva (pan
-        // molde) cuesta lo que cuesta producirlo, con su propia receta.
-        val spec = recipe.batchSpec ?: return fail(CostProblem.EmptyRecipe)
-        val comps = recipe.allComponents.filter { it.inputQuantity > 0.0 }
-        if (comps.isEmpty()) return fail(CostProblem.EmptyRecipe)
-        val missing = mutableListOf<String>()
-        val batchCost = comps.sumOf { c ->
-            if (c.isProduct) {
-                val inner = productsById[c.productId]?.takeIf { depth < 3 }
-                    ?.let { productMaterialCost(it, recipeByProduct, recipesById, preparationsById, ingredientsById, prices, productsById, depth + 1) }
-                val unitCost = inner?.total
-                if (unitCost == null) { missing += c.productName; 0.0 }
-                else { inner.problems.filterIsInstance<CostProblem.MissingPrices>().forEach { missing += it.names }; c.inputQuantity * unitCost }
-            } else {
-                val grams = toGramsOrNull(c.inputQuantity, c.ingredientUnit, ingredientsById[c.ingredientId]?.unitWeightGrams ?: 0.0)
-                val price = prices[c.ingredientId]
-                if (grams == null || price == null) { missing += c.ingredientName; 0.0 } else grams * price.costPerGram
-            }
-        }
-        val perUnit = batchCost / spec.fullYield
-        return ProductMaterialCost(
-            product = product,
-            recipeName = recipe.name,
-            doughGrams = 0.0,
-            doughCost = perUnit,
-            fillingsCost = 0.0,
-            decorationsCost = 0.0,
-            total = perUnit,
-            problems = missing.distinct().takeIf { it.isNotEmpty() }
-                ?.let { listOf(CostProblem.MissingPrices(it)) }.orEmpty()
-        )
-    }
-    if (raw <= 0.0) return fail(CostProblem.NoRawWeight)
-    val dough = recipe.doughGramCost(prices) ?: return fail(CostProblem.EmptyRecipe)
-    val missing = dough.missingPrices.toMutableList()
-
-    val doughCost = raw * dough.costPerGram
-    val fillingsCost = product.doughFillings.sumOf { f ->
-        val fillingDough = recipesById[f.recipeId]?.doughGramCost(prices)
-        if (fillingDough == null) { missing += "masa ${f.recipeName}"; 0.0 }
-        else { missing += fillingDough.missingPrices; f.rawWeightGrams * fillingDough.costPerGram }
-    }
-    val decorationsCost = product.decorations.sumOf { d ->
+    /** Adornos y rellenos por pieza (la carne del pache también: es por producto). */
+    fun decorationsCostOf(missing: MutableList<String>): Double = product.decorations.sumOf { d ->
         if (d.isIngredientSourced) {
             val price = prices[d.ingredientId]
             if (price == null) { missing += d.ingredientName; 0.0 } else d.gramsPerUnit * price.costPerGram
@@ -244,6 +203,52 @@ fun productMaterialCost(
             else { missing += prep.missingPrices; d.gramsPerUnit * prep.costPerGram }
         }
     }
+    if (recipe.isBatch) {
+        // Por tanda: lo que cuesta una tanda entera ÷ lo que rinde. El producto que lleva (pan
+        // molde) cuesta lo que cuesta producirlo, con su propia receta.
+        val spec = recipe.batchSpec ?: return fail(CostProblem.EmptyRecipe)
+        val comps = recipe.allComponents.filter { it.inputQuantity > 0.0 }
+        if (comps.isEmpty()) return fail(CostProblem.EmptyRecipe)
+        val missing = mutableListOf<String>()
+        val batchCost = comps.sumOf { c ->
+            if (c.isProduct) {
+                val inner = productsById[c.productId]?.takeIf { depth < 3 }
+                    ?.let { productMaterialCost(it, recipeByProduct, recipesById, preparationsById, ingredientsById, prices, productsById, depth + 1) }
+                val unitCost = inner?.total
+                if (unitCost == null) { missing += c.productName; 0.0 }
+                else { inner.problems.filterIsInstance<CostProblem.MissingPrices>().forEach { missing += it.names }; c.inputQuantity * unitCost }
+            } else {
+                val grams = toGramsOrNull(c.inputQuantity, c.ingredientUnit, ingredientsById[c.ingredientId]?.countingWeightGrams ?: 0.0)
+                val price = prices[c.ingredientId]
+                if (grams == null || price == null) { missing += c.ingredientName; 0.0 } else grams * price.costPerGram
+            }
+        }
+        // El espinazo sale de la misma masa pero rinde menos: cuesta su parte de la receta.
+        val perUnit = batchCost / (recipe.recipeUnitsFor(product.id).takeIf { it > 0.0 } ?: spec.fullYield)
+        val decorationsCost = decorationsCostOf(missing)
+        return ProductMaterialCost(
+            product = product,
+            recipeName = recipe.name,
+            doughGrams = 0.0,
+            doughCost = perUnit,
+            fillingsCost = 0.0,
+            decorationsCost = decorationsCost,
+            total = perUnit + decorationsCost,
+            problems = missing.distinct().takeIf { it.isNotEmpty() }
+                ?.let { listOf(CostProblem.MissingPrices(it)) }.orEmpty()
+        )
+    }
+    if (raw <= 0.0) return fail(CostProblem.NoRawWeight)
+    val dough = recipe.doughGramCost(prices) ?: return fail(CostProblem.EmptyRecipe)
+    val missing = dough.missingPrices.toMutableList()
+
+    val doughCost = raw * dough.costPerGram
+    val fillingsCost = product.doughFillings.sumOf { f ->
+        val fillingDough = recipesById[f.recipeId]?.doughGramCost(prices)
+        if (fillingDough == null) { missing += "masa ${f.recipeName}"; 0.0 }
+        else { missing += fillingDough.missingPrices; f.rawWeightGrams * fillingDough.costPerGram }
+    }
+    val decorationsCost = decorationsCostOf(missing)
     val problems = missing.distinct().takeIf { it.isNotEmpty() }
         ?.let { listOf(CostProblem.MissingPrices(it)) }.orEmpty()
     return ProductMaterialCost(

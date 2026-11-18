@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import kotlinx.datetime.atStartOfDayIn
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.hasPermission
@@ -252,7 +253,10 @@ fun EmployeeDetailScreen(
                         employee = employee,
                         companyId = companyId,
                         state = state,
-                        viewModel = viewModel
+                        viewModel = viewModel,
+                        // Agregar un día que no marcó: quien maneja colaboradores.
+                        editorName = authState.user?.takeIf { can(Permission.MANAGE_EMPLOYEES) }
+                            ?.let { u -> u.displayName.ifBlank { u.email } }
                     )
                     "Nómina" -> PayrollTab(
                         employee = employee,
@@ -486,7 +490,9 @@ private fun AttendanceTab(
     employee: Employee,
     companyId: String,
     state: EmployeeUiState,
-    viewModel: EmployeeViewModel
+    viewModel: EmployeeViewModel,
+    /** Quién agrega días a mano; null = no puede. */
+    editorName: String? = null
 ) {
     val windowInfo = LocalWindowInfo.current
     val density = LocalDensity.current
@@ -495,6 +501,30 @@ private fun AttendanceTab(
     val nowDT = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()) }
     var displayMonth by rememberSaveable { mutableIntStateOf(nowDT.monthNumber) }
     var displayYear by rememberSaveable { mutableIntStateOf(nowDT.year) }
+    var showAddDay by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<AttendanceRecord?>(null) }
+    if (showAddDay && editorName != null) {
+        AddAttendanceDayDialog(
+            onDismiss = { showAddDay = false },
+            onSave = { date, type, note ->
+                showAddDay = false
+                viewModel.addManualDay(companyId, employee.id, date, type, note, editorName, displayMonth, displayYear)
+            }
+        )
+    }
+    deleting?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Quitar día") },
+            text = { Text("Se quita el día ${formatEmployeeDate(rec.date)}, que se agregó a mano.") },
+            confirmButton = {
+                TextButton(onClick = { deleting = null; viewModel.deleteManualDay(companyId, employee.id, rec) }) { Text("Quitar") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } }
+        )
+    }
+    val onDeleteManual: ((AttendanceRecord) -> Unit)? =
+        if (editorName != null) { rec -> deleting = rec } else null
 
     LaunchedEffect(displayMonth, displayYear, companyId) {
         if (companyId.isNotEmpty()) {
@@ -552,6 +582,13 @@ private fun AttendanceTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item { AttendanceKpiRow(records = state.attendanceMonth) }
+                if (editorName != null) item {
+                    TextButton(onClick = { showAddDay = true }) {
+                        Icon(Icons.Default.Add, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Agregar día que no marcó")
+                    }
+                }
 
                 if (state.attendanceToday != null && isCurrentMonth) {
                     item { TodayAttendanceCard(state.attendanceToday!!) }
@@ -569,11 +606,11 @@ private fun AttendanceTab(
                     if (isTablet) {
                         item { AttendanceTableHeader() }
                         items(state.attendanceMonth, key = { it.id }) { record ->
-                            AttendanceTableRow(record)
+                            AttendanceTableRow(record, onDeleteManual)
                         }
                     } else {
                         items(state.attendanceMonth, key = { it.id }) { record ->
-                            AttendanceRecordCard(record)
+                            AttendanceRecordCard(record, onDeleteManual)
                         }
                     }
                 } else {
@@ -623,7 +660,7 @@ private fun AttendanceTableHeader() {
 }
 
 @Composable
-private fun AttendanceTableRow(record: AttendanceRecord) {
+private fun AttendanceTableRow(record: AttendanceRecord, onDeleteManual: ((AttendanceRecord) -> Unit)? = null) {
     val isLate = record.lateMinutes > 0
     val typeColor = attendanceTypeColor(record.type)
     val typeLabel = attendanceTypeLabel(record.type)
@@ -648,6 +685,7 @@ private fun AttendanceTableRow(record: AttendanceRecord) {
                 if (isLate) {
                     Text(formatLateTime(record.lateMinutes), style = MaterialTheme.typography.labelSmall, color = ErrorRed, fontWeight = FontWeight.SemiBold)
                 }
+                ManualNote(record, onDeleteManual)
             }
             Row(
                 modifier = Modifier.weight(1.5f),
@@ -760,7 +798,7 @@ private fun TodayAttendanceCard(record: AttendanceRecord) {
 }
 
 @Composable
-private fun AttendanceRecordCard(record: AttendanceRecord) {
+private fun AttendanceRecordCard(record: AttendanceRecord, onDeleteManual: ((AttendanceRecord) -> Unit)? = null) {
     val isLate = record.lateMinutes > 0
     val typeColor = attendanceTypeColor(record.type)
     val typeLabel = attendanceTypeLabel(record.type)
@@ -789,6 +827,7 @@ private fun AttendanceRecordCard(record: AttendanceRecord) {
                 if (isLate) {
                     Text(formatLateTime(record.lateMinutes), style = MaterialTheme.typography.labelSmall, color = ErrorRed, fontWeight = FontWeight.SemiBold)
                 }
+                ManualNote(record, onDeleteManual)
                 if (record.clockInSelfieCheck != SelfieCheck.NONE || record.clockOutSelfieCheck != SelfieCheck.NONE) {
                     Row(
                         modifier = Modifier.padding(top = 4.dp),
@@ -811,6 +850,93 @@ private fun AttendanceRecordCard(record: AttendanceRecord) {
             }
         }
     }
+}
+
+/** Nota "Agregado a mano por..." y, si puede, el botón para quitarlo. */
+@Composable
+private fun ManualNote(record: AttendanceRecord, onDelete: ((AttendanceRecord) -> Unit)?) {
+    if (record.verificationMethod != MANUAL_ATTENDANCE) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(record.notes.ifBlank { "Agregado a mano" }, style = MaterialTheme.typography.labelSmall,
+            color = BrandColors.AccentDeep, modifier = Modifier.weight(1f, fill = false))
+        if (onDelete != null) IconButton(onClick = { onDelete(record) }, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.Delete, "Quitar día", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/**
+ * Agregar un día que no se marcó en el kiosko. Solo hasta hoy: un día futuro no se trabajó.
+ * Presente o medio día, que es lo que suma días trabajados.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddAttendanceDayDialog(
+    onDismiss: () -> Unit,
+    onSave: (kotlinx.datetime.LocalDate, AttendanceType, String) -> Unit
+) {
+    val todayUtcMillis = remember {
+        val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        today.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
+    }
+    val dpState = rememberDatePickerState(
+        initialSelectedDateMillis = null,
+        selectableDates = object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtcMillis
+        }
+    )
+    var pickingDate by remember { mutableStateOf(true) }
+    var type by remember { mutableStateOf(AttendanceType.PRESENT) }
+    var note by remember { mutableStateOf("") }
+    // El selector entrega medianoche UTC del día tocado: ese es el día, sin zona.
+    val picked = dpState.selectedDateMillis?.let {
+        kotlin.time.Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date
+    }
+
+    if (pickingDate) {
+        DatePickerDialog(
+            onDismissRequest = { if (picked == null) onDismiss() else pickingDate = false },
+            confirmButton = {
+                TextButton(onClick = { pickingDate = false }, enabled = picked != null) { Text("Aceptar") }
+            },
+            dismissButton = { TextButton(onClick = { if (picked == null) onDismiss() else pickingDate = false }) { Text("Cancelar") } }
+        ) { DatePicker(dpState, title = { Text("¿Qué día vino?", Modifier.padding(start = 24.dp, top = 16.dp)) }) }
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Agregar día", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = { pickingDate = true }) {
+                    Icon(Icons.Default.CalendarToday, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(picked?.let { "${it.dayOfMonth}/${it.monthNumber}/${it.year}" } ?: "Elegir día")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(AttendanceType.PRESENT, AttendanceType.HALF_DAY).forEach { t ->
+                        androidx.compose.material3.FilterChip(
+                            selected = type == t, onClick = { type = t },
+                            label = { Text(attendanceTypeLabel(t)) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = note, onValueChange = { note = it.take(120) },
+                    label = { Text("Nota (opcional)") },
+                    placeholder = { Text("Ej: antes de usar el kiosko") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Text("Cuenta como día trabajado para quien cobra por día.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { picked?.let { onSave(it, type, note) } }, enabled = picked != null) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }
 
 private fun attendanceTypeColor(type: AttendanceType) = when (type) {

@@ -503,6 +503,7 @@ sealed class Screen(val route: String) {
     object BranchSupplyReport : Screen("reports/branch-supply")
     object ProductCostReport : Screen("reports/product-cost")
     object StandardCostReport : Screen("reports/standard-cost")
+    object CostSplitSettings : Screen("reports/cost-split")
     object DeliveryCostReport : Screen("reports/delivery-cost")
     object BranchResultReport : Screen("reports/branch-result")
     object IncomeStatementReport : Screen("reports/income-statement")
@@ -775,8 +776,17 @@ fun AppNavigation(
     // 700 ms: al volver a Home se veían las dos encimadas, "neblinosas", casi un
     // segundo. Entrada corta y salida inmediata.
     // Color de pita de los paches para cualquier pantalla de producción o despacho.
+    // Recepciones con el pan sin entrar al inventario: franja bajo el encabezado en toda la
+    // app, con Reintentar ahí mismo (ver PendingReceptionsStrip).
+    LaunchedEffect(state.user?.id, state.user?.orgId) {
+        dispatchViewModel.observePendingReceptions(state.user)
+    }
+    val pendingReceptionsStrip: @Composable () -> Unit = remember(dispatchViewModel) {
+        { com.bakery.erp.presentation.dispatch.PendingReceptionsStrip(dispatchViewModel) }
+    }
     androidx.compose.runtime.CompositionLocalProvider(
-        com.bakery.erp.ui.theme.LocalPitaColors provides rememberPitaColors(productViewModel, state.user?.orgId)
+        com.bakery.erp.ui.theme.LocalPitaColors provides rememberPitaColors(productViewModel, state.user?.orgId),
+        com.bakery.erp.ui.LocalAppTopStrip provides pendingReceptionsStrip
     ) {
     NavHost(
         navController = navController,
@@ -2645,6 +2655,18 @@ fun AppNavigation(
                     user = state.user,
                     onNavigateBack = { navController.popBackStack() },
                     onOpenProduct = { id -> navController.navigate(Screen.ProductDetail.route(id)) },
+                    viewModel = standardCostViewModel,
+                    onOpenCostSplit = { navController.navigate(Screen.CostSplitSettings.route) }
+                )
+            }
+        }
+        composable(Screen.CostSplitSettings.route) {
+            // Ver con el reporte; guardar pide MANAGE_PRICE_LISTS (lo revisa la pantalla), igual que congelar.
+            RequirePermission(state.user, Permission.VIEW_FINANCIAL_REPORT,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.reports.productcost.CostSplitScreen(
+                    user = state.user,
+                    onNavigateBack = { navController.popBackStack() },
                     viewModel = standardCostViewModel
                 )
             }

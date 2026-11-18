@@ -448,6 +448,7 @@ fun PurchaseListScreen(
                                         lines = state.selectedPurchaseLines,
                                         payments = state.selectedPurchasePayments,
                                         paymentAccounts = state.paymentAccounts,
+                                        supplier = state.suppliers.firstOrNull { it.id == state.selectedPurchase?.supplierId },
                                         currentUser = currentUser,
                                         onStatusChange = null,
                                         onReceive = {

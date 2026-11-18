@@ -33,7 +33,14 @@ data class CheckoutPayment(
      */
     val parts: Map<String, Double> = emptyMap(),
     /** Cuenta de banco que recibió la transferencia, si el cobro lleva. Ver [Sale.transferAccountId]. */
-    val transferAccountId: String = ""
+    val transferAccountId: String = "",
+    /**
+     * Cobro fiado ([method] = CREDIT): a qué cuenta se carga la cuenta del restaurante y quién
+     * se la llevó. Queda en la venta igual que en la de pan; el cargo lo escribe el ViewModel.
+     */
+    val creditAccountId: String = "",
+    val creditAccountName: String = "",
+    val creditPersonName: String = ""
 )
 
 /**

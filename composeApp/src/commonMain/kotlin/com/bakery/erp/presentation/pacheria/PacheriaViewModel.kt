@@ -6,6 +6,7 @@ import com.bakery.erp.domain.BranchRepository
 import com.bakery.erp.domain.ProductRepository
 import com.bakery.erp.domain.ProductionRepository
 import com.bakery.erp.model.Branch
+import com.bakery.erp.model.ExternalCustomer
 import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.PacheriaDayAccess
 import com.bakery.erp.model.PacheriaSchedule
@@ -70,6 +71,10 @@ data class PacheriaUiState(
     val products: List<Product> = emptyList(),
     val sellingBranches: List<Branch> = emptyList(),
     val selectedBranchId: String? = null,
+    /** Clientes que no son sucursal y piden paches (Jardines): los ve quien tiene la planta. */
+    val customers: List<ExternalCustomer> = emptyList(),
+    /** Si está elegido un cliente, la hoja es la suya (y [selectedBranchId] queda vacío). */
+    val selectedCustomerId: String? = null,
     val schedule: PacheriaSchedule = PacheriaSchedule(),
     val weekMonday: LocalDate? = null,
     val days: List<PacheriaOrderDay> = emptyList(),
@@ -87,6 +92,9 @@ data class PacheriaUiState(
     val canBuildLots: Boolean = false
 ) {
     val selectedBranch: Branch? get() = sellingBranches.firstOrNull { it.id == selectedBranchId }
+    val selectedCustomer: ExternalCustomer? get() = customers.firstOrNull { it.id == selectedCustomerId }
+    /** Hay a quién hacerle la hoja: una sucursal o un cliente. */
+    val hasTarget: Boolean get() = selectedBranch != null || selectedCustomer != null
     val hasChanges: Boolean
         get() = days.any { day ->
             day.access == PacheriaDayAccess.EDITABLE && drafts[day.date].orEmpty().let { d ->
@@ -111,7 +119,8 @@ fun PacheriaOrderDay.existingQty(productId: String): Double =
 class PacheriaViewModel(
     private val productionRepository: ProductionRepository,
     private val productRepository: ProductRepository,
-    private val branchRepository: BranchRepository
+    private val branchRepository: BranchRepository,
+    private val externalCustomerRepository: com.bakery.erp.domain.ExternalCustomerRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PacheriaUiState())
@@ -143,9 +152,13 @@ class PacheriaViewModel(
                 coroutineScope {
                     val p = async { productRepository.getProducts(companyId) }
                     val b = async { branchRepository.getBranches(companyId) }
-                    p.await() to b.await()
+                    val c = async {
+                        runCatching { externalCustomerRepository?.getCustomers(companyId) }.getOrNull().orEmpty()
+                            .filter { it.active && it.ordersPaches }
+                    }
+                    Triple(p.await(), b.await(), c.await())
                 }
-            }.onSuccess { (allProducts, branches) ->
+            }.onSuccess { (allProducts, branches, payingCustomers) ->
                 val products = allProducts
                     .filter { it.active && it.area == ProductionArea.PACHERIA }
                     .sortedBy { it.name.lowercase() }
@@ -154,6 +167,10 @@ class PacheriaViewModel(
                     it.active && user.canAccessBranch(it.id) && BranchCapability.CAN_SELL in it.capabilities
                 }.sortedBy { it.name.lowercase() }
                 val keep = _uiState.value.selectedBranchId?.takeIf { id -> selling.any { it.id == id } }
+                // Los clientes los pide la planta, que es la que les vende.
+                val customers = if (plant != null && user.canAccessBranch(plant.id))
+                    payingCustomers.sortedBy { it.name.lowercase() } else emptyList()
+                val keepCustomer = _uiState.value.selectedCustomerId?.takeIf { id -> customers.any { it.id == id } }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -162,7 +179,10 @@ class PacheriaViewModel(
                             user.hasPermission(Permission.MAKE_PACHES),
                         products = products,
                         sellingBranches = selling,
-                        selectedBranchId = keep ?: selling.singleOrNull()?.id,
+                        customers = customers,
+                        selectedCustomerId = keepCustomer,
+                        selectedBranchId = if (keepCustomer != null) null
+                            else keep ?: selling.singleOrNull()?.takeIf { customers.isEmpty() }?.id,
                         weekMonday = it.weekMonday ?: it.schedule.defaultWeekMonday(today())
                     )
                 }
@@ -174,9 +194,19 @@ class PacheriaViewModel(
     }
 
     fun selectBranch(branchId: String) {
-        _uiState.update { it.copy(selectedBranchId = branchId) }
+        _uiState.update { it.copy(selectedBranchId = branchId, selectedCustomerId = null) }
         loadWeek()
     }
+
+    fun selectCustomer(customerId: String) {
+        _uiState.update { it.copy(selectedCustomerId = customerId, selectedBranchId = null) }
+        loadWeek()
+    }
+
+    /** El pedido del día para lo elegido: el de la sucursal o el del cliente. */
+    private fun orderIdFor(st: PacheriaUiState, date: LocalDate): String? =
+        st.selectedCustomer?.let { com.bakery.erp.model.pacheriaCustomerOrderId(it.id, date) }
+            ?: st.selectedBranch?.let { pacheriaOrderId(it.id, date) }
 
     fun moveWeek(weeks: Int) {
         val monday = _uiState.value.weekMonday ?: return
@@ -195,7 +225,7 @@ class PacheriaViewModel(
     fun loadWeek() {
         val st = _uiState.value
         val plant = st.plant ?: return
-        val branch = st.selectedBranch ?: run { _uiState.update { it.copy(days = emptyList(), drafts = emptyMap()) }; return }
+        if (!st.hasTarget) { _uiState.update { it.copy(days = emptyList(), drafts = emptyMap()) }; return }
         val monday = st.weekMonday ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -203,7 +233,7 @@ class PacheriaViewModel(
                 coroutineScope {
                     st.schedule.deliveryDatesOfWeek(monday).map { date ->
                         async {
-                            val order = productionRepository.getOrder(companyId, pacheriaOrderId(branch.id, date))
+                            val order = productionRepository.getOrder(companyId, orderIdFor(st, date)!!)
                             val lines = if (order != null) productionRepository.getOrderLines(companyId, order.id) else emptyList()
                             val lot = productionRepository.getLot(companyId, pacheriaLotId(plant.id, date))
                                 ?.takeIf { it.status != ProductionLotStatus.CANCELLED }
@@ -236,7 +266,9 @@ class PacheriaViewModel(
         val st = _uiState.value
         val u = user ?: return
         val plant = st.plant ?: return
-        val branch = st.selectedBranch ?: return
+        val customer = st.selectedCustomer
+        // Un cliente se lo vende la planta.
+        val branch = if (customer != null) plant else st.selectedBranch ?: return
         if (st.isSaving) return
         _uiState.update { it.copy(isSaving = true, error = null, message = null) }
         viewModelScope.launch {
@@ -265,7 +297,7 @@ class PacheriaViewModel(
                             productUnit = p.unit
                         )
                     }
-                    val id = pacheriaOrderId(branch.id, day.date)
+                    val id = orderIdFor(st, day.date) ?: continue
                     val current = productionRepository.getOrder(companyId, id)
                     if (lines.isEmpty()) {
                         if (current != null && current.status == ProductionOrderStatus.PENDING) {
@@ -285,7 +317,9 @@ class PacheriaViewModel(
                         status = ProductionOrderStatus.PENDING,
                         createdByUserId = current?.createdByUserId?.ifEmpty { null } ?: u.id,
                         createdByUserName = current?.createdByUserName?.ifEmpty { null } ?: u.displayName.ifEmpty { u.email },
-                        createdAt = current?.createdAt ?: 0L
+                        createdAt = current?.createdAt ?: 0L,
+                        customerId = customer?.id.orEmpty(),
+                        customerName = customer?.name.orEmpty()
                     )
                     if (current == null) productionRepository.saveOrder(companyId, order, lines)
                     else productionRepository.updateOrder(companyId, order, lines)
@@ -339,7 +373,13 @@ class PacheriaViewModel(
                                 lines.forEach { l -> totals[l.productId] = (totals[l.productId] ?: 0.0) + l.requestedQuantity }
                             }
                             val byBranch = linesByOrder
-                                .map { (o, lines) -> o.sellingBranchName to lines.sumOf { it.requestedQuantity } }
+                                .map { (o, lines) ->
+                                    // Pedido de cliente sin nombre guardado: el de su ficha.
+                                    val label = if (o.isForCustomer && o.customerName.isEmpty())
+                                        st.customers.firstOrNull { it.id == o.customerId }?.name ?: o.destinationLabel
+                                    else o.destinationLabel
+                                    label to lines.sumOf { it.requestedQuantity }
+                                }
                                 .filter { it.second > 0.0 }
                                 .sortedBy { it.first.lowercase() }
                             val lot = productionRepository.getLot(companyId, pacheriaLotId(plant.id, date))

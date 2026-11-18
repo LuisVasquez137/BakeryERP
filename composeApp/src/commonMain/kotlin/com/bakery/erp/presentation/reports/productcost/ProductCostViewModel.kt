@@ -16,7 +16,9 @@ import com.bakery.erp.model.Ingredient
 import com.bakery.erp.model.IngredientUsage
 import com.bakery.erp.model.isIngredientBacked
 import com.bakery.erp.model.hasOwnFinishedStock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,7 +53,9 @@ data class ProductCostUiState(
 /** Lo que sale de [MaterialCostLoader.load]: costo por producto y precio de cada insumo. */
 data class MaterialCostData(
     val costs: List<ProductMaterialCost>,
-    val ingredientPrices: List<IngredientPriceRow>
+    val ingredientPrices: List<IngredientPriceRow>,
+    /** La receta de cada producto (la primera que lo rinde): los paches equivalentes salen de aquí. */
+    val recipeByProduct: Map<String, com.bakery.erp.model.Recipe> = emptyMap()
 )
 
 /**
@@ -124,7 +128,7 @@ class MaterialCostLoader(
         val rows = ingredients.map { ing -> IngredientPriceRow(ing, prices[ing.id], missingCount[ing.name] ?: 0) }
             .sortedWith(compareBy({ it.price != null }, { -it.affectedProducts }, { it.ingredient.name.lowercase() }))
 
-        MaterialCostData(costs, rows)
+        MaterialCostData(costs, rows, recipeByProduct)
     }
 
     companion object {
@@ -149,7 +153,9 @@ class ProductCostViewModel(
     fun reload(companyId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            runCatching { loader.load(companyId) }
+            // Fuera del hilo principal: cientos de documentos (compras de 90 días con sus líneas,
+            // insumos con presentaciones, recetas) trababan la pantalla mientras cargaba.
+            runCatching { withContext(Dispatchers.Default) { loader.load(companyId) } }
                 .onSuccess { d ->
                     _uiState.value = ProductCostUiState(
                         costs = d.costs, ingredientPrices = d.ingredientPrices, loadedForCompany = companyId

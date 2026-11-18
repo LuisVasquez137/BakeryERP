@@ -39,6 +39,18 @@ object CostCenter {
     const val STORE = "STORE"
     /** Lo que comparten la planta y su tienda: se parte con [Branch.storeSharePercent]. */
     const val SITE = "SITE"
+    /**
+     * La pachería dentro de una planta (Bombero, 12 nov 2026): pacheras y lo que sea solo de los
+     * paches. En el resultado por sucursal sigue siendo de la planta; en el costo estándar se
+     * reparte entre los paches y no entre los kilos de pan.
+     */
+    const val PACHERIA = "PACHERIA"
+    /**
+     * La cocina del restaurante dentro de una sucursal ([BranchCapability.HAS_RESTAURANT], nov
+     * 2026): cocineras, desechables, lo que es solo de los platillos. Ni de la planta ni de la
+     * tienda: en el resultado por sucursal el restaurante sale como renglón propio.
+     */
+    const val RESTAURANT = "RESTAURANT"
 
     /** Los que no son de ninguna sucursal, en el orden en que se ofrecen. */
     val SHARED = listOf(GENERAL, DELIVERY)
@@ -53,6 +65,8 @@ object CostCenter {
         DELIVERY -> "Reparto"
         STORE -> "Tienda"
         SITE -> "Local compartido"
+        PACHERIA -> "Pachería"
+        RESTAURANT -> "Restaurante"
         else -> "Sucursal"
     }
 
@@ -62,12 +76,19 @@ object CostCenter {
         DELIVERY -> "Piloto y camión que lleva el pan a las tiendas. Se reparte entre las tiendas según las entregas."
         STORE -> "Cajeras, bolsas, rollo de la caja: lo del mostrador. No entra al costo del pan."
         SITE -> "Renta, luz y agua del local. Se parte entre la planta y su tienda con el porcentaje de la sucursal."
+        PACHERIA -> "Pacheras, quien lava la hoja y lo que es solo de los paches. Se reparte entre los paches, no entre el pan."
+        RESTAURANT -> "Cocineras, desechables, lo de los platillos. Va al renglón del restaurante, no al pan ni a la tienda."
         else -> ""
     }
 
     /** Valor guardado → uno conocido. Lo que no se reconoce cae a la sucursal. */
-    fun normalize(value: String?): String = value?.takeIf { it in SHARED || it == STORE || it == SITE } ?: BRANCH
+    fun normalize(value: String?): String =
+        value?.takeIf { it in SHARED || it == STORE || it == SITE || it == PACHERIA || it == RESTAURANT } ?: BRANCH
 }
+
+/** Cocina de restaurante en el local: se ofrece [CostCenter.RESTAURANT]. */
+val Branch.hasRestaurant: Boolean
+    get() = BranchCapability.HAS_RESTAURANT in capabilities
 
 /** Produce y vende: una planta con su tienda, cuyos gastos hay que partir. */
 val Branch.splitsStore: Boolean
@@ -78,7 +99,7 @@ val Branch.splitsStore: Boolean
  * resto es de su tienda. Generales y Reparto no son de ninguna de las dos: 0.
  */
 fun plantShare(costCenter: String, branch: Branch?): Double {
-    if (CostCenter.isShared(costCenter) || branch == null) return 0.0
+    if (CostCenter.isShared(costCenter) || costCenter == CostCenter.RESTAURANT || branch == null) return 0.0
     if (BranchCapability.CAN_PRODUCE !in branch.capabilities) return 0.0
     if (BranchCapability.CAN_SELL !in branch.capabilities) return 1.0
     return when (costCenter) {

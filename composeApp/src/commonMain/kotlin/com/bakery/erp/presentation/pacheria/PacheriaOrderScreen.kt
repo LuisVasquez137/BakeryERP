@@ -126,12 +126,13 @@ fun PacheriaOrderScreen(
                     "Asigna los paches a la planta que los hace (Bombero) en Sucursales → productos " +
                         "asignados. Así el pedido sabe a dónde va."
                 )
-                state.sellingBranches.isEmpty() -> EmptyNote("No tienes una sucursal que venda asignada.")
+                state.sellingBranches.isEmpty() && state.customers.isEmpty() ->
+                    EmptyNote("No tienes una sucursal que venda asignada.")
                 else -> Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (state.sellingBranches.size > 1) {
+                    if (state.sellingBranches.size + state.customers.size > 1) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.sellingBranches.forEach { b ->
                                 FilterChip(
@@ -140,11 +141,27 @@ fun PacheriaOrderScreen(
                                     label = { Text(b.name) }
                                 )
                             }
+                            // Clientes que no son sucursal: su nota sale aparte en Despacho.
+                            state.customers.forEach { c ->
+                                FilterChip(
+                                    selected = c.id == state.selectedCustomerId,
+                                    onClick = { viewModel.selectCustomer(c.id) },
+                                    label = { Text("${c.name} · cliente") }
+                                )
+                            }
                         }
                     }
-                    if (state.selectedBranch == null) {
-                        Text("Elige la sucursal.", color = BrandColors.MutedSlate)
+                    if (!state.hasTarget) {
+                        Text(if (state.customers.isEmpty()) "Elige la sucursal." else "Elige la sucursal o el cliente.",
+                            color = BrandColors.MutedSlate)
                         return@Column
+                    }
+                    state.selectedCustomer?.let { c ->
+                        Text(
+                            "Pedido de ${c.name}: lo hace Bombero, se empaca aparte y al entregarlo se carga a su " +
+                                "crédito${c.priceListName.ifBlank { null }?.let { " (lista $it)" }.orEmpty()}.",
+                            style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate
+                        )
                     }
                     WeekHeader(state, onMove = viewModel::moveWeek)
                     state.days.forEach { DayStatus(it, state) }
@@ -180,17 +197,8 @@ private fun WeekHeader(state: PacheriaUiState, onMove: (Int) -> Unit) {
 @Composable
 private fun DayStatus(day: PacheriaOrderDay, state: PacheriaUiState) {
     val (text, tone) = when (day.access) {
-        PacheriaDayAccess.EDITABLE -> {
-            val tz = kotlinx.datetime.TimeZone.currentSystemDefault()
-            val today = kotlin.time.Clock.System.now().toLocalDateTime(tz).date
-            if (state.schedule.branchCanEdit(today, day.date)) {
-                "Se puede cambiar hasta el ${dayLabel(state.schedule.branchLastDay(day.date))}" to ChipTone.SUCCESS
-            } else {
-                // Solo llega aquí la encargada de la planta: la sucursal ya no puede.
-                val until = state.schedule.startMillis(day.date, tz)?.let { " hasta el ${startLabel(it)}" }.orEmpty()
-                "La sucursal ya cerró · la planta puede cambiar$until" to ChipTone.ATTENTION
-            }
-        }
+        // Desde el 13 nov: se cambia hasta que las pacheras arman el lote.
+        PacheriaDayAccess.EDITABLE -> "Se puede cambiar hasta que armen el lote" to ChipTone.SUCCESS
         PacheriaDayAccess.LOCKED_BY_CUTOFF -> "Cerrado: ya no se puede cambiar" to ChipTone.NEUTRAL
         PacheriaDayAccess.LOCKED_IN_PRODUCTION -> "En la pachería: ya armaron el lote" to ChipTone.PROGRESS
     }

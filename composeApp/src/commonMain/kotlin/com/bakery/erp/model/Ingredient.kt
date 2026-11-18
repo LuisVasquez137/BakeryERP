@@ -157,6 +157,21 @@ data class Ingredient(
         get() = allowedUnits.any { countUnitsPer(it) != null }
 
     /**
+     * Peso con que se cuenta este insumo en una receta por tanda y en su costo: el real si lo
+     * tiene; si solo se maneja por unidad y no lo tiene (manojo de hojas de maxan, que pesa
+     * distinto cada vez), 1 g "de mentira" por unidad. Como entra y sale con el mismo número,
+     * 2 manojos en la receta son 2 manojos menos en el stock y cuestan 2 veces lo que se pagó
+     * por manojo (12 nov 2026). Solo si TODAS sus unidades son de conteo: si también se
+     * pesara, ese gramo inventado se mezclaría con gramos de verdad. 0 = no se puede contar.
+     */
+    val countingWeightGrams: Double
+        get() = when {
+            unitWeightGrams > 0.0 -> unitWeightGrams
+            allowedUnits.isNotEmpty() && allowedUnits.all { countUnitsPer(it) != null } -> 1.0
+            else -> 0.0
+        }
+
+    /**
      * Unidades de medida que tienen sentido al escribir este insumo en una receta.
      * Un insumo de conteo con peso unitario acepta también gr/oz/lb: la encargada
      * puede anotar "6 unidad" o "10.6 oz" y sale el mismo porcentaje.

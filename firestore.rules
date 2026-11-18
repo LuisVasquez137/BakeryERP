@@ -216,7 +216,9 @@ service cloud.firestore {
         // Cuentas bancarias (banco y número, sin saldo) y terminales POS: todos las leen —la
         // cajera necesita el número para depositar—, solo quien maneja la tesorería las cambia.
         && (!(collection in ['bankAccounts', 'posTerminals']) || hasPermission('MANAGE_TREASURY'))
-        && (collection != 'promotions' || promotionWriteOk(companyId));
+        && (collection != 'promotions' || promotionWriteOk(companyId))
+        // Salario mínimo y aguinaldo/Bono 14 acordados: el mismo corte que el salario de la ficha.
+        && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'));
     }
 
     // Ofertas (nov 2026, model/Promotion.kt). La caja solo suma lo vendido (`soldUnits`, en el
@@ -298,7 +300,8 @@ service cloud.firestore {
     match /companies/{companyId}/{collection}/{docId} {
       // Colaboradores: lectura con su propia regla (solo personal, no revendedores).
       allow read: if isApprovedMemberOf(companyId) && collection != 'employees'
-                  && (!isTreasury(collection) || hasPermission('MANAGE_TREASURY'));
+                  && (!isTreasury(collection) || hasPermission('MANAGE_TREASURY'))
+                  && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'));
       allow create: if canWriteCollection(companyId, collection) && branchOkOnCreate(collection);
       allow update: if canWriteCollection(companyId, collection);
       allow delete: if canWriteCollection(companyId, collection) && !isHistory(collection);

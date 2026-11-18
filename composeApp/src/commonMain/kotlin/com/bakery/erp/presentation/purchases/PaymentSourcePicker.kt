@@ -15,6 +15,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.BankAccount
+import com.bakery.erp.model.Supplier
+import com.bakery.erp.model.SupplierBankAccountType
+import com.bakery.erp.model.hasBankAccount
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.layout.padding
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.model.PurchasePaymentMethod
 import com.bakery.erp.model.TREASURY_CASH_GENERAL
 
@@ -108,6 +116,46 @@ internal fun PaidFromChips(accounts: List<BankAccount>, selected: String, onSele
             FilterChip(selected == TREASURY_CASH_GENERAL, { onSelect(TREASURY_CASH_GENERAL) }, label = { Text("Caja general") })
             accounts.forEach { a ->
                 FilterChip(selected == a.id, { onSelect(a.id) }, label = { Text(a.label) })
+            }
+        }
+    }
+}
+
+/**
+ * Cuenta del proveedor al pagarle por transferencia (nov 2026): banco, número y tipo a la vista
+ * para teclearlos en la banca en línea. El texto se puede seleccionar y copiar. Sin cuenta
+ * guardada, dice dónde agregarla.
+ */
+@Composable
+internal fun SupplierBankCard(supplier: Supplier?, method: String) {
+    if (method != PurchasePaymentMethod.TRANSFER || supplier == null) return
+    if (!supplier.hasBankAccount) {
+        Text(
+            "${supplier.company} no tiene cuenta guardada. Agrégala en su ficha de proveedor.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = BrandColors.Primary.copy(alpha = 0.08f))) {
+        SelectionContainer {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Transferir a", style = MaterialTheme.typography.labelSmall, color = BrandColors.Primary)
+                Text(
+                    supplier.bankAccountNumber,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    listOf(supplier.bankName, SupplierBankAccountType.label(supplier.bankAccountType))
+                        .filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    supplier.bankAccountHolder.ifBlank { supplier.company },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

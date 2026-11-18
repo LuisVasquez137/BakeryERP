@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.delivery
 
+import com.bakery.erp.util.fmtMoney
+import com.bakery.erp.model.isForCustomer
 import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -143,6 +145,17 @@ fun DeliveryBoardScreen(
         }
     }
     var stageFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var deliveringNote by remember { mutableStateOf<DispatchNote?>(null) }
+    deliveringNote?.let { n ->
+        DeliverToCustomerDialog(
+            note = n,
+            onDismiss = { deliveringNote = null },
+            onConfirm = { receivedBy ->
+                deliveringNote = null
+                user?.let { viewModel.deliverToCustomer(companyId, it, n.id, receivedBy) }
+            }
+        )
+    }
     var showRouteDialog by remember { mutableStateOf(false) }
     val plants = remember(state.boardBranches, user) {
         state.boardBranches.values.filter {
@@ -246,7 +259,7 @@ fun DeliveryBoardScreen(
                         r.dispatchNoteIds.any { id -> notes.any { it.id == id } || visible.any { v -> v.id == id && viewModel.tripOf(v) == trip } }
                 }
                 val readyToLoad = notes.filter {
-                    it.boardStage() == BoardStage.READY && it.originBranchId != it.destinationBranchId
+                    it.boardStage() == BoardStage.READY && it.originBranchId != it.destinationBranchId && !it.isForCustomer
                 }
                 val canDispatch = viewer.canManageRuns && user?.canAccessBranch(plantId) == true && readyToLoad.isNotEmpty()
                 item(key = "h-$sectionKey", span = { GridItemSpan(maxLineSpan) }) {
@@ -286,7 +299,9 @@ fun DeliveryBoardScreen(
                         progress = viewModel.stopProgressOf(note, now),
                         nowMillis = now,
                         onClick = {
-                            if (canSeeChain(user, note)) viewModel.openNoteChain(companyId, note.id)
+                            if (note.isForCustomer && note.boardStage() == BoardStage.READY && canDeliverToCustomer(user, note)) {
+                                deliveringNote = note
+                            } else if (canSeeChain(user, note)) viewModel.openNoteChain(companyId, note.id)
                             else routeTap(note, user, dispatchViewModel, onOpenReceive, onOpenDetail, onOpenPacking)
                         }
                     )
@@ -335,7 +350,7 @@ fun DeliveryBoardScreen(
             orderStopsByRoute(
                 visible.filter {
                     it.originBranchId == sheet.plantId && viewModel.tripOf(it) == sheet.trip &&
-                        it.originBranchId != it.destinationBranchId &&
+                        it.originBranchId != it.destinationBranchId && !it.isForCustomer &&
                         it.boardStage() in setOf(BoardStage.READY, BoardStage.PACKING)
                 },
                 plant?.deliveryRouteOrder.orEmpty()
@@ -382,6 +397,42 @@ private fun canSeeChain(user: User?, note: DispatchNote): Boolean {
     if (note.boardStage() == BoardStage.PACKING) return false
     return user.role == UserRole.OWNER ||
         (user.hasPermission(Permission.MANAGE_PRODUCTION_LOTS) && user.canAccessBranch(note.originBranchId))
+}
+
+/**
+ * Quién marca entregada una nota a cliente (se la lleva el dueño o el repartidor, fuera de la
+ * ruta): el dueño, quien maneja el reparto o quien maneja, con acceso a la planta que la mandó.
+ */
+private fun canDeliverToCustomer(user: User?, note: DispatchNote): Boolean {
+    user ?: return false
+    return user.role == UserRole.OWNER || (user.canAccessBranch(note.originBranchId) &&
+        (user.hasPermission(Permission.MANAGE_DELIVERY_RUNS) || user.hasPermission(Permission.DRIVE_DELIVERY)))
+}
+
+/** "Entregado": se carga a su crédito al precio de su lista. */
+@Composable
+private fun DeliverToCustomerDialog(note: DispatchNote, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var receivedBy by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Entregar a ${note.destinationBranchName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Q ${note.totalValueWholesale.fmtMoney(2)} se cargan a su crédito. Lo paga después y " +
+                        "el cobro entra a la caja general.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = receivedBy, onValueChange = { receivedBy = it.take(60) },
+                    label = { Text("¿Quién recibió? (opcional)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = { androidx.compose.material3.Button(onClick = { onConfirm(receivedBy) }) { Text("Entregado") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }
 
 /** La nota de un turno que sale con el otro viaje (Pacajá, pan de noche). */
@@ -607,7 +658,8 @@ private fun BoardCard(
                                 if (note.isPacheria) com.bakery.erp.ui.theme.PachesChip()
                             }
                             Text(
-                                note.shiftName.ifBlank { "Sin turno" } + if (note.originBranchId == note.destinationBranchId) " · la planta" else "",
+                                (if (note.isForCustomer) "Cliente · " else "") +
+                                    note.shiftName.ifBlank { "Sin turno" } + if (note.originBranchId == note.destinationBranchId) " · la planta" else "",
                                 style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedSlate
                             )
                         }
@@ -656,6 +708,7 @@ private fun BoardCard(
 
 private fun detailFor(note: DispatchNote, stage: BoardStage): String? = when (stage) {
     BoardStage.READY -> if (note.originBranchId == note.destinationBranchId) "Se queda en el mostrador de la planta"
+        else if (note.isForCustomer) "Q ${note.totalValueWholesale.fmtMoney(2)} · se entrega aparte, fuera de la ruta"
         else listOfNotNull(
             "${note.lineCount} productos",
             note.basketsSent.takeIf { it > 0 }?.let { "$it canasta${if (it == 1) "" else "s"}" },
@@ -672,6 +725,8 @@ private fun hintFor(note: DispatchNote, stage: BoardStage, viewer: BoardViewer):
         stage == BoardStage.TO_COUNT && receives -> "Toca para contar"
         stage == BoardStage.IN_TRANSIT && receives -> "Cuando llegue el camión, toca para firmar"
         stage == BoardStage.PACKING && receives && !viewer.canManageRuns -> "La planta lo está preparando"
+        stage == BoardStage.READY && note.isForCustomer && (viewer.canManageRuns || viewer.supervision) ->
+            "Toca cuando se la entregues"
         stage == BoardStage.READY && viewer.canManageRuns && !viewer.supervision &&
             note.originBranchId != note.destinationBranchId -> "Falta cargarla en un camión"
         else -> null

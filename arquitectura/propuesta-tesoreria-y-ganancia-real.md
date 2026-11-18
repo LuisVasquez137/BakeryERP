@@ -569,6 +569,42 @@ la bonificación de Q250 ya va dentro del salario.
 - Ledger: `PAYROLL_PAYMENT` = −neto en la cuenta, en `paymentDate`. Las planillas sin cuenta (las de la
   ficha) no mueven dinero.
 - `Employee.monthlyCost`: mientras trabaja, `max(pagado del mes, salario)` (a medio mes solo hay 1ª quincena).
+- Fix 14 nov: `getPayrollRecord` devolvía un registro vacío para un doc inexistente (GitLive no
+  falla al leer un doc que no está) → todos salían "Ya pagados" con `employeeId` vacío y la lista se
+  cerraba por clave repetida `paid_`. Ahora `takeIf { it.exists }`; la clave usa `record.id`.
+- **Vacaciones (14 nov)**: chip "Vacaciones" en Planilla. 15 días por **año de servicio** desde
+  `hireDate` (`model/Vacation.kt`). Cada año se cierra con UNA planilla de id fijo `vacaciones_{n}`
+  en la nómina del colaborador: pagada (no descansa; `vacationPay` = monto, IGSS si afiliado,
+  `paidFromAccountId` → el ledger la resta) o gozada (monto 0, solo marca el año). Solo se mira el
+  último año cumplido (los anteriores a la app no se persiguen). La fecha de ingreso se pone ahí
+  mismo con calendario (`updateHireDate`, escritura parcial). **`hireDate` es medianoche UTC** (DatePicker y
+  `formatEmployeeDate`): leerla con la zona local la corría un día; `hireLocalDate`/`hireDateMillis` usan UTC.
+  `PayrollRunViewModel` es compartido (vive toda la sesión): `start()` relee Vacaciones si estaba abierta. `monthlyCost` suma `vacationPay + severancePay`
+  ENCIMA de `max(pagado, salario)`: dentro del máximo, a medio mes no se veían. Ojo legal (art. 133):
+  pagarlas sin descansar no las extingue; el dueño lo decidió así.
+- **Aguinaldo y Bono 14 (16 nov)** — `model/Benefits.kt`. Genérico para cualquier panadería:
+  - Empresa: `payrollSettings/main` (salario mínimo SIN bonificación, bonificación incentivo,
+    aguinaldo/Bono 14 acordados por año completo; 0 = ley). Lo lee/escribe `EmployeeRepository`
+    (`getPayrollSettings`), que lo pega a cada `Employee.payrollSettings` (transitorio, no se guarda)
+    cuando lee la parte PAY: así `monthlyCost` aparta sin que cada reporte lea la config.
+  - Ficha (private/pay): `receiptSalary` + `incentiveBonus` = cómo va en el recibo (el resto =
+    horas extra; Sabropan da 2 recibos: salario mínimo + bonificación, y horas extra aparte);
+    `receivesBenefits` (pacheras no; también saca de Vacaciones); `aguinaldoAgreed`/`bono14Agreed`
+    por persona (0 = empresa).
+  - Costo: **devengado**. `monthlyCost` suma (acordado aguinaldo + Bono 14)/12 y excluye los pagos
+    `aguinaldo_{año}`/`bono14_{año}` (`isBenefitRecord`): pagar solo mueve dinero (ledger). Período
+    aguinaldo 1 dic–30 nov (se paga dic), Bono 14 1 jul–30 jun (jul); proporcional por fecha de
+    ingreso (sin fecha = completo). Base legal = `ordinarySalary` (recibo, si no el mínimo).
+  - Planilla: chips Aguinaldo / Bono 14 con acordado vs ley y diferencia, monto editable, pago con
+    id fijo por año. Regla publicada 16 nov: `payrollSettings` solo con `VIEW_EMPLOYEE_SALARY`.
+  - Ficha: `ReceiptBreakdownSection` muestra cada valor con su origen ("de la empresa" / "propio" /
+    "el resto"); los campos solo salen con "Esta persona tiene montos distintos" (verlos siempre hacía
+    creer que había que llenarlos en cada ficha). Vacío = empresa: un cambio en la empresa alcanza a
+    todos los que no son excepción.
+  - **Pago por persona (16 nov)**: en planilla y en aguinaldo/Bono 14 cada tarjeta tiene su botón
+    "Pagar a X" (diálogo con de dónde sale) → `pay`/`payBenefit(onlyEmployeeId)`. Nadie viene
+    marcado (`included = false` al cargar); la casilla solo arma un pago en grupo ("Pagar los N
+    marcados"). Arriba "Pagados X de Y · falta Q". En la vida real no se les paga a todos a la vez.
 - Pendiente: pago del IGSS al instituto (laboral retenido + patronal) — hoy anotarlo como costo fijo o
   "Otro egreso"; aguinaldo y bono 14.
 

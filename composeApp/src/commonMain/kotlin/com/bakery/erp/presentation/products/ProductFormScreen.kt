@@ -1,5 +1,8 @@
 package com.bakery.erp.presentation.products
 
+import com.bakery.erp.model.UnitFamily
+import com.bakery.erp.model.unitFamily
+import com.bakery.erp.model.pieceGrams
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmtTrim
@@ -2115,8 +2118,10 @@ private fun DecorationsTabContent(
                     decorations + ProductDecoration(
                         ingredientId = ing.id,
                         ingredientName = ing.name,
-                        gramsPerUnit = 0.0
-                    )
+                        gramsPerUnit = 0.0,
+                        // Lo que se cuenta (pasas, ciruelas) arranca por unidad; lo demás por peso.
+                        piecesPerUnit = if (ing.pieceGrams() > 0.0 && ing.allowedUnits.any { unitFamily(it) == UnitFamily.COUNT }) 1.0 else 0.0
+                    ).let { d -> if (d.piecesPerUnit > 0.0) d.copy(gramsPerUnit = ing.pieceGrams()) else d }
                 )
                 showPicker = false
             },
@@ -2153,9 +2158,36 @@ private fun DecorationsTabContent(
             color = MaterialTheme.colorScheme.outline
         )
     } else {
+        // Si cambió lo que pesa una pieza en el insumo, los gramos de lo contado se ponen al día.
+        LaunchedEffect(decorations, availableIngredients) {
+            val fixed = decorations.map { d ->
+                val w = availableIngredients.firstOrNull { it.id == d.ingredientId }?.pieceGrams() ?: 0.0
+                if (d.isByPieces && w > 0.0 && kotlin.math.abs(d.gramsPerUnit - d.piecesPerUnit * w) > 1e-9)
+                    d.copy(gramsPerUnit = d.piecesPerUnit * w) else d
+            }
+            if (fixed != decorations) onDecorationsChange(fixed)
+        }
         decorations.forEachIndexed { idx, deco ->
+            val ingredient = availableIngredients.firstOrNull { it.id == deco.ingredientId }
+            val pieceWeight = ingredient?.pieceGrams() ?: 0.0
             DecorationRow(
                 decoration = deco,
+                pieceWeight = pieceWeight,
+                onModeChange = { byPieces ->
+                    onDecorationsChange(decorations.mapIndexed { i, d ->
+                        if (i != idx) d
+                        else if (byPieces) d.copy(piecesPerUnit = 1.0, gramsPerUnit = pieceWeight)
+                        else d.copy(piecesPerUnit = 0.0, gramsPerUnit = 0.0)
+                    })
+                },
+                onPiecesChange = { text ->
+                    // Campo vacío o en 0 mientras se borra el "1" para escribir otro número: no se
+                    // toca el adorno. Si las piezas quedaran en 0, el adorno volvía a "Por peso".
+                    val n = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: return@DecorationRow
+                    onDecorationsChange(decorations.mapIndexed { i, d ->
+                        if (i == idx) d.copy(piecesPerUnit = n, gramsPerUnit = n * pieceWeight) else d
+                    })
+                },
                 // Bizcocho por lo que ES la preparación, no por el número: al borrar el "1"
                 // para escribir 24, unitsPerProduct queda en 0 y el campo saltaba a gramos.
                 isCountedPreparation = deco.isCounted ||
@@ -2205,6 +2237,10 @@ private fun DecorationsTabContent(
 @Composable
 private fun DecorationRow(
     decoration: ProductDecoration,
+    /** Lo que pesa una pieza del insumo (0 = sin dato). */
+    pieceWeight: Double = 0.0,
+    onModeChange: (byPieces: Boolean) -> Unit = {},
+    onPiecesChange: (String) -> Unit = {},
     isCountedPreparation: Boolean,
     onPortionsChange: (String) -> Unit,
     onGramsChange: (String) -> Unit,
@@ -2255,10 +2291,24 @@ private fun DecorationRow(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
+            } else if (decoration.isByPieces) {
+                var piecesText by remember(decoration.ingredientId) {
+                    mutableStateOf(decoration.piecesPerUnit.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() })
+                }
+                OutlinedTextField(
+                    value = piecesText,
+                    onValueChange = { v -> piecesText = v.filter { it.isDigit() || it == '.' || it == ',' }.take(5); onPiecesChange(piecesText) },
+                    label = { Text("Unidades") },
+                    supportingText = { Text("por pieza") },
+                    modifier = Modifier.width(110.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true
+                )
             } else OutlinedTextField(
                 value = gramsText,
                 onValueChange = onGramsChange,
-                label = { Text("g / unidad") },
+                label = { Text("Gramos") },
+                supportingText = { Text("por pieza") },
                 modifier = Modifier.width(110.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true
@@ -2271,6 +2321,27 @@ private fun DecorationRow(
                     modifier = Modifier.size(18.dp)
                 )
             }
+        }
+        // Insumo: contado (2 pasas) o pesado (38 g de carne).
+        if (decoration.isIngredientSourced) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.FilterChip(selected = decoration.isByPieces, onClick = { onModeChange(true) },
+                    label = { Text("Por unidad") })
+                androidx.compose.material3.FilterChip(selected = !decoration.isByPieces, onClick = { onModeChange(false) },
+                    label = { Text("Por peso") })
+            }
+            if (decoration.isByPieces) Text(
+                if (pieceWeight > 0.0) "Una unidad pesa ${pieceWeight.fmt(1)} g (de la ficha del insumo): se descuentan " +
+                    "${(decoration.piecesPerUnit * pieceWeight).fmt(1)} g por pieza."
+                else "Al insumo le falta cuánto pesa una unidad: ponlo en su ficha (Insumos), si no, no se descuenta ni se costea.",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (pieceWeight > 0.0) MaterialTheme.colorScheme.onSurfaceVariant else BrandColors.AccentDeep,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+            )
         }
     }
 }

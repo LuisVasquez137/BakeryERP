@@ -47,6 +47,10 @@ class FirebaseSupplierRepository(
         "address" to address,
         "notes" to notes,
         "paymentTermsDays" to paymentTermsDays,
+        "bankName" to bankName,
+        "bankAccountNumber" to bankAccountNumber,
+        "bankAccountType" to bankAccountType,
+        "bankAccountHolder" to bankAccountHolder,
         "active" to active,
         "createdAt" to if (createdAt == 0L) Clock.System.now().toEpochMilliseconds() else createdAt,
         "updatedAt" to Clock.System.now().toEpochMilliseconds()
@@ -60,6 +64,10 @@ class FirebaseSupplierRepository(
         address = get<String?>("address"),
         notes = get<String?>("notes"),
         paymentTermsDays = runCatching { get<Long?>("paymentTermsDays")?.toInt() }.getOrNull() ?: 0,
+        bankName = runCatching { get<String?>("bankName") }.getOrNull() ?: "",
+        bankAccountNumber = runCatching { get<String?>("bankAccountNumber") }.getOrNull() ?: "",
+        bankAccountType = runCatching { get<String?>("bankAccountType") }.getOrNull() ?: "",
+        bankAccountHolder = runCatching { get<String?>("bankAccountHolder") }.getOrNull() ?: "",
         active = get<Boolean?>("active") ?: true,
         createdAt = readTimestampAsMillis("createdAt"),
         updatedAt = readTimestampAsMillis("updatedAt")

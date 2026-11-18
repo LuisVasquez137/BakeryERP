@@ -108,6 +108,8 @@ class FirebaseExternalCustomerRepository(
         "assignedShiftName" to assignedShiftName,
         "registrationStatus" to registrationStatus,
         "notes" to notes,
+        "ordersPaches" to ordersPaches,
+        "creditAccountId" to creditAccountId,
         "createdAt" to createdAt,
         "updatedAt" to updatedAt
     )
@@ -124,6 +126,8 @@ class FirebaseExternalCustomerRepository(
         taxId = get<String?>("taxId") ?: "",
         priceListId = get<String?>("priceListId") ?: "",
         priceListName = get<String?>("priceListName") ?: "",
+        ordersPaches = runCatching { get<Boolean?>("ordersPaches") }.getOrNull() ?: false,
+        creditAccountId = runCatching { get<String?>("creditAccountId") }.getOrNull() ?: "",
         linkedUserId = get<String?>("linkedUserId") ?: "",
         active = runCatching { get<Boolean?>("active") }.getOrNull() ?: true,
         deliveryMode = get<String?>("deliveryMode")

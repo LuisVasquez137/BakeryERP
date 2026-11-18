@@ -91,3 +91,6 @@ Problema: en el kiosko (`ShiftClockInScreen`) cualquiera tocaba el nombre de otr
   (botón naranja grande "Felicitar a X", "Omitir" casi invisible) y un "¡Enviado!" que se va solo.
 - Sin push (en la tablet compartida llegaría al equipo, no a la persona).
 
+### Día agregado a mano en asistencia (13 nov 2026)
+En la pestaña Asistencia de la ficha, quien tiene `MANAGE_EMPLOYEES` puede "Agregar día que no marcó" (hasta hoy, Presente o Medio día, nota opcional). Se guarda como `AttendanceRecord` con `verificationMethod = "MANUAL"` (`MANUAL_ATTENDANCE`) y nota "Agregado a mano por X"; un día que ya tiene marca no se duplica. Solo esas marcas se pueden quitar desde la ficha. Cuentan igual en `workedDaysOf` (quien cobra por día). Nació para cargar los días de las pacheras antes de usar el kiosko.
+

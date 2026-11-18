@@ -115,6 +115,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.batchUsage
+import com.bakery.erp.model.recipePiecesFor
 import com.bakery.erp.model.isBatch
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.model.scaledBatchText
@@ -2522,8 +2523,9 @@ class ProductionViewModel(
      * escala la receta ([effectiveQuantity]), así la tarjeta y el panel nunca dicen distinto.
      */
     fun batchLabelForGroup(lines: List<ProductionLotLine>): String? {
-        val spec = lines.firstOrNull()?.let { _uiState.value.recipesById[it.recipeId]?.batchSpec } ?: return null
-        return spec.label(spec.factorFor(lines.sumOf { effectiveQuantity(it) }))
+        val recipe = lines.firstOrNull()?.let { _uiState.value.recipesById[it.recipeId] } ?: return null
+        val spec = recipe.batchSpec ?: return null
+        return spec.label(spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) }))
     }
 
     /**
@@ -2535,19 +2537,21 @@ class ProductionViewModel(
     private fun buildBatchRecipeView(recipe: Recipe, lines: List<ProductionLotLine>): ScaledRecipeView? {
         val spec = recipe.batchSpec ?: return null
         val pieces = lines.sumOf { effectiveQuantity(it) }
-        val batches = spec.factorFor(pieces)
+        // De la misma masa pueden salir paches de otro tamaño (espinazo): cada uno pesa lo suyo.
+        val batches = spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) })
         if (batches <= 0.0) return null
         val rows = recipe.allComponents.sortedBy { it.order }.map { c ->
             ScaledRecipeRow(
                 ingredientId = c.ingredientId.ifEmpty { c.productId },
                 ingredientName = c.ingredientName.ifEmpty { c.productName } +
-                    (if (c.isProduct) " (del inventario)" else ""),
+                    (if (!c.isProduct) "" else if (c.deductsFromStock) " (del inventario)" else " (merma o tienda)"),
                 percentage = 0.0,
                 totalGrams = 0.0,
                 gramsFromSponge = 0.0,
                 finalGrams = 0.0,
                 isBase = false,
-                displayQuantity = c.scaledBatchText(batches)
+                displayQuantity = c.scaledBatchText(batches),
+                section = c.section.trim()
             )
         }
         return ScaledRecipeView(
@@ -2557,9 +2561,38 @@ class ProductionViewModel(
             rawWeightGrams = 0.0,
             totalDoughGrams = 0.0,
             rows = rows,
-            batchLabel = "${spec.label(batches)} · salen ${spec.piecesFor(batches).fmtTrim(0)}"
+            // El relleno (carne del pache) es por producto, igual que en el pan.
+            decorations = scaledDecorationsOf(lines),
+            // Proporcional: salen exactamente los pedidos (con espinazo, las piezas "de la receta"
+            // no son paches de verdad). Bandeja: lo que da la bandeja entera.
+            batchLabel = "${spec.label(batches)} · salen " +
+                (if (spec.proportional) pieces else spec.piecesFor(batches)).fmtTrim(0)
         )
     }
+
+    /**
+     * Adornos/rellenos del grupo sumados por preparación/insumo. Sin el fallback a
+     * ingredientName, todos los adornos comprados ya hechos (nombre de preparación vacío) se
+     * agrupaban bajo la misma clave "" y se mezclaban en una sola fila.
+     */
+    private fun scaledDecorationsOf(lines: List<ProductionLotLine>): List<ScaledDecoration> =
+        lines
+            .flatMap { line ->
+                line.decorationsSnapshot.map { d -> d to effectiveQuantity(line) }
+            }
+            .groupBy { it.first.preparationName.ifEmpty { it.first.ingredientName } }
+            .map { (name, entries) ->
+                ScaledDecoration(
+                    preparationName = name,
+                    gramsPerUnit = entries.first().first.gramsPerUnit,
+                    totalGrams = entries.sumOf { (d, q) -> d.gramsPerUnit * q },
+                    totalUnits = entries.sumOf { (d, q) -> d.unitsPerProduct * q },
+                    // Contado (2 pasas): cuántas en total. Solo si TODAS las líneas lo cuentan.
+                    totalPieces = if (entries.all { it.first.piecesPerUnit > 0.0 })
+                        entries.sumOf { (d, q) -> d.piecesPerUnit * q } else 0.0,
+                    piecesPerUnit = entries.first().first.piecesPerUnit
+                )
+            }
 
     /**
      * Masa extra (en gramos) que la masa [recipeId] tiene que dar para rellenos
@@ -2770,23 +2803,8 @@ class ProductionViewModel(
             scaledRow(c, totalGrams, gramsFromSponge)
         }
 
-        // Los adornos sí son por producto: se suman por preparación/insumo. Sin el
-        // fallback a ingredientName, todos los adornos comprados ya hechos (nombre
-        // de preparación vacío) se agrupaban bajo la misma clave "" y se mezclaban
-        // en una sola fila.
-        val decorations = lines
-            .flatMap { line ->
-                line.decorationsSnapshot.map { d -> d to effectiveQuantity(line) }
-            }
-            .groupBy { it.first.preparationName.ifEmpty { it.first.ingredientName } }
-            .map { (name, entries) ->
-                ScaledDecoration(
-                    preparationName = name,
-                    gramsPerUnit = entries.first().first.gramsPerUnit,
-                    totalGrams = entries.sumOf { (d, q) -> d.gramsPerUnit * q },
-                    totalUnits = entries.sumOf { (d, q) -> d.unitsPerProduct * q }
-                )
-            }
+        // Los adornos sí son por producto: se suman por preparación/insumo.
+        val decorations = scaledDecorationsOf(lines)
 
         return ScaledRecipeView(
             productName = recipe.name.ifEmpty { first?.recipeName ?: fallbackRecipeName },
@@ -2981,7 +2999,8 @@ class ProductionViewModel(
             ProductionLotDecoration(
                 ingredientId = deco.ingredientId,
                 ingredientName = deco.ingredientName,
-                gramsPerUnit = deco.gramsPerUnit
+                gramsPerUnit = deco.gramsPerUnit,
+                piecesPerUnit = deco.piecesPerUnit
             )
         } else if (deco.isCounted) {
             // Bizcocho: no se elige lote, al completar se toman los más viejos de la planta.
@@ -4993,8 +5012,10 @@ class ProductionViewModel(
                             warnings.add("${recipe.name}: la receta no dice cuántos salen de una tanda — stock no descontado")
                             return@forEach
                         }
-                        val batches = spec.factorFor(groupLines.sumOf { it.kneadedQuantity(fallbackToPlanned = false) })
-                        val usage = recipe.batchUsage(batches, ingredientMap.mapValues { it.value.unitWeightGrams })
+                        val batches = spec.factorFor(groupLines.sumOf {
+                            recipe.recipePiecesFor(it.productId, it.kneadedQuantity(fallbackToPlanned = false))
+                        })
+                        val usage = recipe.batchUsage(batches, ingredientMap.mapValues { it.value.countingWeightGrams })
                         usage.unconvertible.forEach {
                             warnings.add("${recipe.name} · $it: falta el peso de una unidad en Insumos — no se descontó")
                         }
@@ -5022,7 +5043,8 @@ class ProductionViewModel(
                         // La receta calcula en gramos; el stock vive en la unidad del
                         // insumo. Para el huevo eso significa volver a unidades — sin
                         // esta conversión se restaban 300 huevos en vez de 6.
-                        val inBaseUnit = gramsToUnitOrNull(totalGrams, baseUnit, ingredient.unitWeightGrams)
+                        // countingWeightGrams: el manojo sin peso vuelve a manojos con el mismo gramo con que entró.
+                        val inBaseUnit = gramsToUnitOrNull(totalGrams, baseUnit, ingredient.countingWeightGrams)
                         if (inBaseUnit == null) {
                             warnings.add(
                                 "${ingredient.name}: no se puede pasar de peso a \"$baseUnit\" " +

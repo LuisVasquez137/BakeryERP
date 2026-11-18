@@ -162,19 +162,36 @@ fun ScaledRecipePanel(
 
             // ── Tabla de ingredientes: solo cantidad y nombre — zebra striping
             // para no perder la fila al bajar. ────────────────────────────────
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color.White,
-                shadowElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    IngredientHeader(if (view.batchLabel != null) "Cantidad" else "A pesar")
-                    HorizontalDivider(color = Color(0xFFE0E0E0))
-                    view.rows.forEachIndexed { idx, row ->
-                        IngredientRow(row = row, zebra = idx % 2 == 1)
-                        if (idx < view.rows.lastIndex) {
-                            HorizontalDivider(color = Color(0xFFF0F0F0))
+            // Receta en partes (masa y recado del pache, nov 2026): una tarjeta por parte con
+            // su rótulo arriba, así la pachera prepara la masa sin mezclarla con el recado (el
+            // agua y la sal de cada una se leen por separado). Se agrupa por nombre de parte y
+            // no por filas seguidas: si una receta vieja quedó con el orden revuelto, la parte
+            // sigue saliendo una sola vez.
+            val quantityTitle = if (view.batchLabel != null) "Cantidad" else "A pesar"
+            val sections = view.rows.groupBy { it.section }
+            if (sections.keys.any { it.isNotEmpty() }) {
+                sections.entries.forEachIndexed { i, (name, rows) ->
+                    RecipeSectionCard(
+                        title = name.ifEmpty { "Otros" },
+                        number = i + 1,
+                        count = rows.size,
+                        quantityTitle = quantityTitle,
+                        rows = rows
+                    )
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        IngredientHeader(quantityTitle)
+                        HorizontalDivider(color = Color(0xFFE0E0E0))
+                        view.rows.forEachIndexed { idx, row ->
+                            if (idx > 0) HorizontalDivider(color = Color(0xFFF0F0F0))
+                            IngredientRow(row = row, zebra = idx % 2 == 1)
                         }
                     }
                 }
@@ -183,7 +200,7 @@ fun ScaledRecipePanel(
             // ── Adornos ──────────────────────────────────────────────────────────
             if (view.decorations.isNotEmpty()) {
                 Text(
-                    "Adornos",
+                    if (view.batchLabel != null) "Relleno" else "Adornos",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = PrimaryBlue,
@@ -206,13 +223,16 @@ fun ScaledRecipePanel(
                                     Text(dec.preparationName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     Text(
                                         if (dec.totalUnits > 0.0) "Del inventario de bizcochos, el más viejo"
+                                        else if (dec.totalPieces > 0.0) "${com.bakery.erp.model.piecesLabel(dec.piecesPerUnit)} por pieza"
                                         else "${dec.gramsPerUnit.fmt(1)} g/unidad",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.Gray
                                     )
                                 }
                                 Text(
-                                    if (dec.totalUnits > 0.0) dec.totalUnits.fmtTrim(2) else formatWeight(dec.totalGrams),
+                                    if (dec.totalUnits > 0.0) dec.totalUnits.fmtTrim(2)
+                                    else if (dec.totalPieces > 0.0) com.bakery.erp.model.piecesLabel(kotlin.math.ceil(dec.totalPieces))
+                                    else formatWeight(dec.totalGrams),
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = PrimaryBlue
@@ -260,6 +280,67 @@ fun ScaledRecipePanel(
                         tint = Color.White
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Una parte de la receta ("Masa", "Recado", "Para envolver") en su propia tarjeta: franja azul
+ * con el número de paso y el nombre en grande, y debajo sus ingredientes.
+ */
+@Composable
+private fun RecipeSectionCard(
+    title: String,
+    number: Int,
+    count: Int,
+    quantityTitle: String,
+    rows: List<ScaledRecipeRow>
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PrimaryBlue)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(28.dp).background(Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "$number",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PrimaryBlue
+                    )
+                }
+                Text(
+                    title.uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (count == 1) "1 ingrediente" else "$count ingredientes",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f)
+                )
+            }
+            IngredientHeader(quantityTitle)
+            HorizontalDivider(color = Color(0xFFE0E0E0))
+            rows.forEachIndexed { idx, row ->
+                if (idx > 0) HorizontalDivider(color = Color(0xFFF0F0F0))
+                IngredientRow(row = row, zebra = idx % 2 == 1)
             }
         }
     }

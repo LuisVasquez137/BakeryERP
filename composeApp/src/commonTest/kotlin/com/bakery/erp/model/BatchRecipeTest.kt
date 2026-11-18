@@ -173,4 +173,79 @@ class BatchRecipeTest {
         assertEquals(300.0, usage.ingredientGrams["huevo"]!!, 0.01)
         assertEquals(9.0, usage.productUnits["molde"]!!, 1e-9)
     }
+
+    // ── Misma masa, otro tamaño: el espinazo rinde 60 por receta y el normal 100 ──
+
+    private val masaPapa = torta.copy(
+        id = "papa", batchYield = 100.0, batchProportional = true,
+        yields = listOf(
+            RecipeYield(id = "y1", productId = "pollo"),
+            RecipeYield(id = "y2", productId = "espinazo", unitsPerBatch = 60.0)
+        )
+    )
+
+    @Test
+    fun espinazoCuentaComoPacheMasGrande() {
+        assertEquals(100.0, masaPapa.recipeUnitsFor("pollo"), 1e-9)
+        assertEquals(60.0, masaPapa.recipeUnitsFor("espinazo"), 1e-9)
+        // 50 normales + 30 espinazos = media receta + media receta.
+        val pieces = masaPapa.recipePiecesFor("pollo", 50.0) + masaPapa.recipePiecesFor("espinazo", 30.0)
+        assertEquals(1.0, masaPapa.batchSpec!!.factorFor(pieces), 1e-9)
+    }
+
+    @Test
+    fun rendimientoPropioSoloEnProporcional() {
+        // La bandeja de torta se hace entera: un rendimiento propio no se aplica.
+        val entera = masaPapa.copy(batchProportional = false)
+        assertEquals(100.0, entera.recipeUnitsFor("espinazo"), 1e-9)
+        assertEquals(30.0, entera.recipePiecesFor("espinazo", 30.0), 1e-9)
+    }
+
+    @Test
+    fun loQueSeCuentaSaleEnFraccionesDeCocina() {
+        assertEquals("½", kitchenFraction(0.5))
+        assertEquals("¾", kitchenFraction(0.75))
+        assertEquals("¾", kitchenFraction(0.8))
+        assertEquals("⅓", kitchenFraction(0.3))
+        assertEquals("1 ¼", kitchenFraction(1.25))
+        assertEquals("2", kitchenFraction(1.95))
+        assertEquals("3", kitchenFraction(3.0))
+        assertEquals("0.1", kitchenFraction(0.1))
+        val chile = RecipeComponent(ingredientId = "chile", ingredientUnit = "unidad", inputQuantity = 0.5)
+        assertEquals("¾ unidad", chile.scaledBatchText(1.6))
+        val agua = RecipeComponent(ingredientId = "agua", ingredientUnit = "lt", inputQuantity = 0.5)
+        assertEquals("0.8 lt", agua.scaledBatchText(1.6))
+    }
+
+    @Test
+    fun francesDeMermaNoSeDescuenta() {
+        val masa = Recipe(
+            id = "arroz", inputMode = RECIPE_MODE_BATCH, batchYield = 100.0, batchProportional = true,
+            components = listOf(
+                RecipeComponent(id = "f", productId = "frances", productName = "Francés",
+                    ingredientUnit = "unidad", inputQuantity = 10.0, deductsFromStock = false),
+                RecipeComponent(id = "m", productId = "molde", productName = "Pan molde",
+                    ingredientUnit = "unidad", inputQuantity = 2.0)
+            )
+        )
+        val usage = masa.batchUsage(1.5, emptyMap())
+        assertTrue("frances" !in usage.productUnits)
+        assertEquals(3.0, usage.productUnits["molde"]!!, 1e-9)
+    }
+
+    @Test
+    fun manojoSinPesoSeDescuentaPorUnidad() {
+        val maxan = Ingredient(id = "mx", name = "Hojas de maxan", allowedUnits = listOf("unidad"))
+        assertEquals(1.0, maxan.countingWeightGrams)
+        // Si también se pesa, no se inventa nada.
+        assertEquals(0.0, maxan.copy(allowedUnits = listOf("unidad", "lb")).countingWeightGrams)
+        val recipe = Recipe(
+            id = "r", name = "Paches", inputMode = RECIPE_MODE_BATCH, batchYield = 15.0, batchProportional = true,
+            components = listOf(RecipeComponent(id = "c", ingredientId = "mx", ingredientName = "Hojas de maxan",
+                ingredientUnit = "unidad", inputQuantity = 2.0))
+        )
+        val usage = recipe.batchUsage(2.0, mapOf("mx" to maxan.countingWeightGrams))
+        assertTrue(usage.unconvertible.isEmpty())
+        assertEquals(4.0, gramsToUnitOrNull(usage.ingredientGrams.getValue("mx"), "unidad", maxan.countingWeightGrams))
+    }
 }

@@ -46,6 +46,11 @@ data class CounterRemovalUiState(
     val staffBreadLimit: Double = 0.0,
     /** employeeId → panes de colaborador que ya tomó hoy, en cualquier sucursal. */
     val staffBreadToday: Map<String, Double> = emptyMap(),
+    /**
+     * La sucursal produce y tiene asignados estos productos: con uno de área Pachería es la planta
+     * de los paches y se ofrece "Para paches".
+     */
+    val producingAssignedIds: Set<String> = emptySet(),
     val isPreparing: Boolean = false,
     val isBusy: Boolean = false,
     val error: String? = null,
@@ -90,7 +95,8 @@ class CounterRemovalViewModel(
                     it.copy(
                         isPreparing = false, employees = employees,
                         courtesyQuota = day.courtesyQuota, courtesyUsedToday = day.courtesyUsed,
-                        staffBreadLimit = day.staffBreadLimit, staffBreadToday = day.staffBreadToday
+                        staffBreadLimit = day.staffBreadLimit, staffBreadToday = day.staffBreadToday,
+                        producingAssignedIds = day.producingAssignedIds
                     )
                 }
             }.onFailure { e -> _uiState.update { it.copy(isPreparing = false, error = e.message) } }
@@ -101,7 +107,8 @@ class CounterRemovalViewModel(
         val courtesyQuota: Double,
         val courtesyUsed: Double,
         val staffBreadLimit: Double,
-        val staffBreadToday: Map<String, Double>
+        val staffBreadToday: Map<String, Double>,
+        val producingAssignedIds: Set<String>
     )
 
     /**
@@ -120,7 +127,10 @@ class CounterRemovalViewModel(
             courtesyUsed = courtesyUsedOn(today, branchId, nowMs, tz),
             staffBreadLimit = branch?.dailyStaffBreadUnits ?: 0.0,
             staffBreadToday = today.filter { it.isStaffBread }.map { it.responsibleEmployeeId }.distinct()
-                .associateWith { staffBreadUsedOn(today, it, nowMs, tz) }
+                .associateWith { staffBreadUsedOn(today, it, nowMs, tz) },
+            producingAssignedIds = branch
+                ?.takeIf { it.active && com.bakery.erp.model.BranchCapability.CAN_PRODUCE in it.capabilities }
+                ?.assignedProductIds?.toSet().orEmpty()
         )
     }
 
@@ -230,6 +240,7 @@ class CounterRemovalViewModel(
             CounterRemovalKind.ADMIN_ACCOUNT ->
                 "A cuenta del administrador: $units, Q ${r.chargeAmount.fmtMoney(2)} a costo"
             CounterRemovalKind.RESTAURANT -> "Para el restaurante: $units (Q ${r.totalCost.fmtMoney(2)} a costo)"
+            CounterRemovalKind.FOR_PACHES -> "Para paches: $units (Q ${r.totalCost.fmtMoney(2)} a costo)"
             else -> "Merma registrada: $units"
         }
     }

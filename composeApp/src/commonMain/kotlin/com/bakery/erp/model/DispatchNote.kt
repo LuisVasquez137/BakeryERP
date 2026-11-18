@@ -1,5 +1,19 @@
 package com.bakery.erp.model
 
+/**
+ * Nota que va a un cliente que no es sucursal (paches de Jardines, 13 nov 2026). No va en la ruta
+ * del camión ni la recibe una tienda: se marca entregada y se carga a la cuenta de crédito del
+ * cliente. [DispatchNote.destinationBranchId] lleva [customerDestinationId] para que nada que
+ * agrupe por sucursal la junte con la tienda de la planta.
+ */
+val DispatchNote.isForCustomer: Boolean get() = destinationType == DispatchDestinationType.CUSTOMER
+
+/** El "destino" de una nota a cliente: único por cliente, nunca el id de una sucursal. */
+fun customerDestinationId(customerId: String): String = "cliente_$customerId"
+
+/** Id fijo del cargo a crédito de una nota entregada: entregar dos veces no carga dos veces. */
+fun customerDeliveryChargeId(noteId: String): String = "despacho_$noteId"
+
 data class DispatchNote(
     val id: String = "",
     val lotId: String = "",
@@ -57,6 +71,14 @@ data class DispatchNote(
      * nunca se le sumó.
      */
     val plantAbsorbedAtCancel: Boolean = false,
+    /**
+     * La nota ya se cerró como recibida pero su pan todavía no termina de entrar al
+     * inventario de la sucursal. `confirmReception` la prende junto con el encabezado y la
+     * apaga cuando el último ingreso quedó escrito; si la app se cierra o falla en medio,
+     * queda prendida y `completePendingReceptions` termina el trabajo. Sin ella una nota
+     * "recibida" podía quedar sin un solo ingreso y nadie se enteraba (Bombero, 17 nov).
+     */
+    val stockPending: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val lineCount: Int = 0,

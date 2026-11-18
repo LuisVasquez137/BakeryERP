@@ -61,6 +61,7 @@ import com.bakery.erp.model.findBarcodeHits
 import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.CostCenter
 import com.bakery.erp.model.withExpenseCostCenter
+import com.bakery.erp.model.draftKey
 import com.bakery.erp.model.PurchaseLineKind
 import com.bakery.erp.model.PurchasePayment
 import com.bakery.erp.model.PurchasePeriod
@@ -282,6 +283,7 @@ class PurchaseViewModel(
                         runCatching { purchaseRepository.getLines(companyId, purchaseId) }.getOrElse { emptyList() }
                     else emptyList()
                     if (lines.any { it.productId.isNotEmpty() }) ensureResaleCatalog(companyId)
+                    ensureSuppliers(companyId)
                     val payments = if (purchase != null)
                         runCatching { purchaseRepository.getPayments(companyId, purchaseId) }.getOrElse { emptyList() }
                     else emptyList()
@@ -313,6 +315,7 @@ class PurchaseViewModel(
             // foto vive en el producto, no en la línea. Se resuelve contra el catálogo en vez
             // de guardarla como snapshot para que las compras VIEJAS también la muestren.
             if (lines.any { it.productId.isNotEmpty() }) ensureResaleCatalog(companyId)
+            ensureSuppliers(companyId)
             val payments = if (purchase != null)
                 runCatching { purchaseRepository.getPayments(companyId, purchaseId) }.getOrElse { emptyList() }
             else emptyList()
@@ -332,7 +335,14 @@ class PurchaseViewModel(
      * detalle de una compra se puede llegar directo —desde la lista, o de un push— sin haber
      * pasado nunca por la captura.
      */
-    private suspend fun ensureResaleCatalog(companyId: String) {
+    /** Las fichas de proveedor (su cuenta para transferir) si se llegó al detalle sin la lista. */
+    private suspend fun ensureSuppliers(companyId: String) {
+        if (_uiState.value.suppliers.isNotEmpty()) return
+        val all = runCatching { supplierRepository.getSuppliers(companyId) }.getOrElse { return }
+        _uiState.update { if (it.suppliers.isEmpty()) it.copy(suppliers = all) else it }
+    }
+
+        private suspend fun ensureResaleCatalog(companyId: String) {
         if (_uiState.value.allResaleProducts.isNotEmpty()) return
         val all = runCatching { productRepository.getProducts(companyId) }.getOrElse { return }
         val resale = all.filter { it.active && !it.isInHouseProduced }.sortedBy { it.name.lowercase() }
@@ -706,7 +716,14 @@ class PurchaseViewModel(
         declaredTotal: Double,
         invoicePhotoBytes: ByteArray? = null,
         /** A quién le corresponde lo que la factura gasta. Ver [CostCenter]. */
-        expenseCostCenter: String = CostCenter.BRANCH
+        expenseCostCenter: String = CostCenter.BRANCH,
+        /** Líneas que van a otro lado que el resto de la factura ([draftKey] → centro de costo). */
+        lineCostCenters: Map<String, String> = emptyMap(),
+        /**
+         * Pagada: de qué cuenta salió lo que no cubren los abonos (nov 2026). Antes la edición no
+         * lo guardaba y pasar una factura a Pagada no descontaba de ninguna cuenta.
+         */
+        paidFromAccountId: String = ""
     ) {
         viewModelScope.launch {
             val original = _uiState.value.editingPurchase ?: return@launch
@@ -716,7 +733,7 @@ class PurchaseViewModel(
             // que ya lo era, el nombre guardado es el que sigue valiendo si no se tocó nada.
             val supplierLabel = supplier?.company
                 ?: _uiState.value.occasionalSupplierName.trim().ifEmpty { original.supplierName }
-            val newLines = _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter)
+            val newLines = _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter, lineCostCenters)
             if (newLines.isEmpty()) {
                 _uiState.update { it.copy(error = "La compra debe llevar al menos una línea") }
                 return@launch
@@ -730,7 +747,24 @@ class PurchaseViewModel(
                         invoiceImageUploader.uploadInvoicePhoto(bytes, companyId, original.id)
                     }.getOrNull()
                 } ?: original.invoicePhotoUrl
+                // Lo pagado se recalcula de la fuente (CLAUDE.md): pagada = el total (lo que no
+                // cubren los abonos salió de la cuenta elegida); si no, solo los abonos.
+                val fromDrawer = original.paidFrom == ExpensePaidFrom.CASH_DRAWER
+                val payments = if (fromDrawer) 0.0 else runCatching {
+                    purchaseRepository.getPayments(companyId, original.id).sumOf { it.amount }
+                }.getOrElse { original.paidAmount.coerceAtMost(total) }
+                val paidNow = when {
+                    status == PurchaseStatus.PAID -> total
+                    fromDrawer -> original.paidAmount
+                    else -> payments
+                }
+                val accountNow = when {
+                    fromDrawer || status != PurchaseStatus.PAID -> ""
+                    else -> paidFromAccountId.ifEmpty { original.paidFromAccountId }
+                }
                 val updated = original.copy(
+                    paidAmount = paidNow,
+                    paidFromAccountId = accountNow,
                     branchId = branch.id,
                     branchName = branch.name,
                     supplierId = supplier?.id.orEmpty(),
@@ -1321,15 +1355,7 @@ class PurchaseViewModel(
      * conceptos distintos de la misma factura ("mantenimiento del horno" y "flete")
      * compartirían clave y el segundo pisaría al primero.
      */
-    private fun PurchaseLine.matchKey(): String = when {
-        lineKind == PurchaseLineKind.SERVICE -> "S:$id"
-        // Por producto SIEMPRE que la línea salga de una fila de producto — incluida la
-        // redirigida al insumo (la leche), que se guarda como línea de insumo. Si esa
-        // compartiera clave con la fila del insumo, capturar las dos reemplazaría una por
-        // otra en silencio en vez de sumarlas, que es lo que el inventario espera.
-        productId.isNotEmpty() -> "P:$productId"
-        else -> "I:$ingredientId"
-    }
+    private fun PurchaseLine.matchKey(): String = draftKey()
 
     /**
      * Agrega o reemplaza una línea de servicio del borrador. Se le genera id si no lo trae
@@ -1956,6 +1982,8 @@ class PurchaseViewModel(
         session: CashSession? = null,
         /** A quién le corresponde lo que la factura gasta. Ver [CostCenter]. */
         expenseCostCenter: String = CostCenter.BRANCH,
+        /** Líneas que van a otro lado que el resto de la factura ([draftKey] → centro de costo). */
+        lineCostCenters: Map<String, String> = emptyMap(),
         /** Registrada ya pagada y no de una gaveta: de qué cuenta de la tesorería salió. */
         paidFromAccountId: String = ""
     ) {
@@ -1966,7 +1994,7 @@ class PurchaseViewModel(
             // Lo que no puede es no haber ninguno — la factura tiene que decir de quién es.
             val supplierLabel = supplier?.company
                 ?: _uiState.value.occasionalSupplierName.trim().ifEmpty { return@launch }
-            val lines = _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter)
+            val lines = _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter, lineCostCenters)
             if (lines.isEmpty()) return@launch
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {

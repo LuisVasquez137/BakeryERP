@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.Supplier
+import com.bakery.erp.model.SupplierBankAccountType
 import com.bakery.erp.presentation.auth.AuthViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -79,6 +80,10 @@ fun SupplierFormScreen(
     var notes by rememberSaveable { mutableStateOf(existing?.notes ?: "") }
     var paymentTermsDays by rememberSaveable { mutableStateOf((existing?.paymentTermsDays ?: 0).toString()) }
     var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
+    var bankName by rememberSaveable { mutableStateOf(existing?.bankName ?: "") }
+    var bankAccountNumber by rememberSaveable { mutableStateOf(existing?.bankAccountNumber ?: "") }
+    var bankAccountType by rememberSaveable { mutableStateOf(existing?.bankAccountType ?: "") }
+    var bankAccountHolder by rememberSaveable { mutableStateOf(existing?.bankAccountHolder ?: "") }
 
     var companyError by remember { mutableStateOf(false) }
     var phoneError by remember { mutableStateOf(false) }
@@ -98,7 +103,13 @@ fun SupplierFormScreen(
         address = address.trim().ifEmpty { null },
         notes = notes.trim().ifEmpty { null },
         paymentTermsDays = paymentTermsDays.toIntOrNull()?.coerceIn(0, 365) ?: 0,
-        active = active
+        bankName = bankName.trim(),
+        bankAccountNumber = bankAccountNumber.trim(),
+        bankAccountType = bankAccountType.takeIf { bankAccountNumber.isNotBlank() }.orEmpty(),
+        bankAccountHolder = bankAccountHolder.trim(),
+        active = active,
+        // set() reescribe el documento: sin esto la fecha de alta se perdía al editar.
+        createdAt = existing?.createdAt ?: 0L
     )
 
     Scaffold(
@@ -225,6 +236,48 @@ fun SupplierFormScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+
+                SectionDivider()
+
+                // ── Cuenta para transferencias ───────────────────────────────
+                SectionHeader("Cuenta para transferencias")
+                Text(
+                    "Aparece al pagarle por transferencia, para no tener que buscarla.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = bankName,
+                    onValueChange = { bankName = it },
+                    label = { Text("Banco") },
+                    placeholder = { Text("Banrural, BI, BAM…") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = bankAccountNumber,
+                    onValueChange = { v -> bankAccountNumber = v.filter { it.isDigit() || it == '-' || it == ' ' }.take(30) },
+                    label = { Text("Número de cuenta") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SupplierBankAccountType.all.forEach { t ->
+                        FilterChip(
+                            selected = bankAccountType == t,
+                            onClick = { bankAccountType = if (bankAccountType == t) "" else t },
+                            label = { Text(SupplierBankAccountType.label(t)) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = bankAccountHolder,
+                    onValueChange = { bankAccountHolder = it },
+                    label = { Text("A nombre de (opcional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
 
                 SectionDivider()

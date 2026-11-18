@@ -106,8 +106,17 @@ private data class ComponentEntry(
     val order: Int = 0,
     /** Receta por tanda: producto del inventario (pan molde) en vez de insumo. */
     val productId: String = "",
-    val productName: String = ""
+    val productName: String = "",
+    /** Producto del inventario: se descuenta de la planta al completar el lote. */
+    val deductsFromStock: Boolean = true,
+    /** Receta por tanda en partes: id de la [SectionEntry] a la que pertenece. */
+    val sectionId: String = MAIN_SECTION_ID
 )
+
+/** Parte de una receta por tanda ("Masa", "Recado"): el mismo insumo puede ir en las dos. */
+private data class SectionEntry(val id: String, val name: String = "")
+
+private const val MAIN_SECTION_ID = "main"
 
 private data class StepEntry(
     val id: String,
@@ -119,7 +128,9 @@ private data class StepEntry(
 private data class YieldEntry(
     val id: String,
     val productId: String = "",
-    val productName: String = ""
+    val productName: String = "",
+    /** "Salen por receta" propio (espinazo: 60). Vacío = lo de la receta. */
+    val unitsPerBatch: String = ""
 )
 
 // ── Conversiones desde modelos de dominio ─────────────────────────────────────
@@ -157,13 +168,15 @@ private fun RecipeComponent.toComponentEntry(inputMode: String) = ComponentEntry
     isBase = isBase,
     order = order,
     productId = productId,
-    productName = productName
+    productName = productName,
+    deductsFromStock = deductsFromStock
 )
 
 private fun RecipeYield.toYieldEntry() = YieldEntry(
     id = id,
     productId = productId,
-    productName = productName
+    productName = productName,
+    unitsPerBatch = unitsPerBatch.takeIf { it > 0.0 }?.asInputText() ?: ""
 )
 
 /** Construye los RecipeStep persistibles (descarta pasos totalmente vacíos). */
@@ -191,20 +204,30 @@ private fun ComponentEntry.gramsOrNull(unitWeightById: Map<String, Double>): Dou
 private fun toPercentageComponents(
     components: List<ComponentEntry>,
     inputMode: String,
-    unitWeightById: Map<String, Double>
+    unitWeightById: Map<String, Double>,
+    sections: List<SectionEntry> = emptyList()
 ): List<RecipeComponent> {
     if (components.isEmpty()) return emptyList()
-    // Por tanda no hay %: se guarda lo que se escribió, para una tanda entera.
-    if (inputMode == RECIPE_MODE_BATCH) return components.mapIndexed { i, c ->
+    // Por tanda no hay %: se guarda lo que se escribió, para una tanda entera. Las partes van
+    // seguidas (masa y después recado) para que el panel las agrupe leyendo en orden.
+    if (inputMode == RECIPE_MODE_BATCH) {
+        val sectionIndex = sections.withIndex().associate { (i, sec) -> sec.id to i }
+        val nameOf = sections.associate { it.id to it.name.trim() }
+        val used = sections.filter { sec -> components.any { it.sectionId == sec.id } }
+        val named = used.size > 1
+        return components.sortedBy { sectionIndex[it.sectionId] ?: Int.MAX_VALUE }.mapIndexed { i, c ->
         RecipeComponent(
             id = c.id, stageId = "",
+            section = if (named) nameOf[c.sectionId].orEmpty() else "",
             ingredientId = if (c.productId.isNotEmpty()) "" else c.ingredientId,
             ingredientName = if (c.productId.isNotEmpty()) c.productName else c.ingredientName,
             ingredientUnit = c.ingredientUnit,
             inputQuantity = c.rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0,
             productId = c.productId, productName = c.productName,
+            deductsFromStock = c.productId.isEmpty() || c.deductsFromStock,
             isBase = false, order = i
         )
+        }
     }
     return if (inputMode == "WEIGHT") {
         // El 100% = suma de pesos de las harinas marcadas como base.
@@ -334,6 +357,16 @@ private fun validateBatch(
     return null
 }
 
+/** Partes con nombre y sin repetir; las que quedaron vacías se ignoran al guardar. */
+private fun validateSections(sections: List<SectionEntry>, comps: List<ComponentEntry>): String? {
+    val used = sections.filter { sec -> comps.any { it.sectionId == sec.id } }
+    if (used.size <= 1) return null
+    if (used.any { it.name.isBlank() }) return "Ponle nombre a cada parte de la receta (Masa, Recado…)"
+    val names = used.map { it.name.trim().lowercase() }
+    if (names.distinct().size != names.size) return "Dos partes de la receta tienen el mismo nombre"
+    return null
+}
+
 // ── Pantalla principal ────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -440,10 +473,26 @@ private fun RecipeFormContent(
                 ?: ""
         )
     }
+    // Partes de la receta por tanda (masa y recado). Siempre hay al menos una; la primera usa
+    // MAIN_SECTION_ID para que las recetas de una sola parte no cambien en nada.
+    val initialSectionNames = remember {
+        existing?.allComponents?.sortedBy { it.order }?.map { it.section.trim() }?.distinct()
+            ?.ifEmpty { null } ?: listOf("")
+    }
+    var sections by remember {
+        mutableStateOf(initialSectionNames.mapIndexed { i, n ->
+            SectionEntry(if (i == 0) MAIN_SECTION_ID else generateEntryId(), n)
+        })
+    }
+    var pickerSectionId by remember { mutableStateOf(MAIN_SECTION_ID) }
     var components by remember {
+        val idByName = initialSectionNames.zip(sections.map { it.id }).toMap()
         mutableStateOf(
             existing?.allComponents?.sortedBy { it.order }
-                ?.map { it.toComponentEntry(if (legacyWeightRecipe) "PERCENTAGE" else existing.inputMode) }
+                ?.map {
+                    it.toComponentEntry(if (legacyWeightRecipe) "PERCENTAGE" else existing.inputMode)
+                        .copy(sectionId = idByName[it.section.trim()] ?: MAIN_SECTION_ID)
+                }
                 ?: emptyList<ComponentEntry>()
         )
     }
@@ -452,6 +501,10 @@ private fun RecipeFormContent(
     // en Insumos se refleje sin tener que rearmar la receta.
     val unitWeightById = remember(ingredientState.ingredientList) {
         ingredientState.ingredientList.associate { it.id to it.unitWeightGrams }
+    }
+    // Por tanda basta con poder contarlo: el manojo de maxan no tiene peso fijo y no lo necesita.
+    val countingWeightById = remember(ingredientState.ingredientList) {
+        ingredientState.ingredientList.associate { it.id to it.countingWeightGrams }
     }
     var steps by remember {
         mutableStateOf(
@@ -488,10 +541,15 @@ private fun RecipeFormContent(
     }
 
     fun buildRecipe(): Recipe {
-        val builtComponents = toPercentageComponents(components, inputMode, unitWeightById)
+        val builtComponents = toPercentageComponents(components, inputMode, unitWeightById, sections)
         val builtSteps = steps.toRecipeSteps()
+        val ownYields = inputMode == RECIPE_MODE_BATCH && batchProportional
         val builtYields = yields.map { y ->
-            RecipeYield(id = y.id, productId = y.productId, productName = y.productName)
+            RecipeYield(
+                id = y.id, productId = y.productId, productName = y.productName,
+                unitsPerBatch = if (ownYields) y.unitsPerBatch.replace(',', '.').toDoubleOrNull()
+                    ?.takeIf { it > 0.0 } ?: 0.0 else 0.0
+            )
         }
         return Recipe(
             id = existing?.id ?: "",
@@ -523,7 +581,10 @@ private fun RecipeFormContent(
         IngredientPickerDialog(
             // Los suministros de operación (cloro, papel) no van a una receta.
             ingredients = ingredientState.ingredientList.usableInRecipes(),
-            alreadyAddedIds = components.map { it.ingredientId }.toSet(),
+            // Por tanda, el mismo insumo puede ir en otra parte (agua en masa y en recado).
+            alreadyAddedIds = components
+                .filter { inputMode != RECIPE_MODE_BATCH || it.sectionId == pickerSectionId }
+                .map { it.ingredientId }.toSet(),
             keepAddingNote = true,
             onPick = { ing ->
                 // Alta múltiple: NO cerramos el diálogo — el ingrediente queda marcado
@@ -534,7 +595,8 @@ private fun RecipeFormContent(
                     ingredientName = ing.name,
                     ingredientUnit = ing.allowedUnits.firstOrNull() ?: "",
                     isBase = inputMode != RECIPE_MODE_BATCH && components.none { it.isBase },
-                    order = components.size
+                    order = components.size,
+                    sectionId = if (inputMode == RECIPE_MODE_BATCH) pickerSectionId else MAIN_SECTION_ID
                 )
             },
             onDismiss = { showIngredientPicker = false }
@@ -559,7 +621,8 @@ private fun RecipeFormContent(
                     ingredientUnit = p.unit.ifBlank { "unidad" },
                     order = components.size,
                     productId = p.id,
-                    productName = p.name
+                    productName = p.name,
+                    sectionId = pickerSectionId
                 )
                 showProductComponentPicker = false
             }
@@ -746,58 +809,122 @@ private fun RecipeFormContent(
                 )
             }
 
-            if (components.isEmpty()) {
-                Text(
-                    text = if (inputMode == RECIPE_MODE_BATCH) "Sin ingredientes."
-                           else "Sin ingredientes. Marca como base la(s) harina(s): su suma = 100%.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                components.forEach { comp ->
-                    if (comp.productId.isNotEmpty()) {
-                        ProductComponentRow(
+            // Por tanda la receta puede ir en partes (masa y recado del pache); en las demás
+            // todo es una sola lista, como siempre.
+            val visibleSections = if (inputMode == RECIPE_MODE_BATCH) sections else sections.take(1)
+            val showSectionHeaders = inputMode == RECIPE_MODE_BATCH && sections.size > 1
+            visibleSections.forEach { section ->
+                val sectionComps = if (inputMode == RECIPE_MODE_BATCH)
+                    components.filter { it.sectionId == section.id ||
+                        (section.id == MAIN_SECTION_ID && sections.none { s2 -> s2.id == it.sectionId }) }
+                else components
+                if (showSectionHeaders) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = section.name,
+                            onValueChange = { txt ->
+                                sections = sections.map { if (it.id == section.id) it.copy(name = txt) else it }
+                            },
+                            label = { Text("Parte de la receta") },
+                            placeholder = { Text(if (section.id == MAIN_SECTION_ID) "Masa" else "Recado") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            colors = recipeFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        // Solo se quita una parte vacía: borrar sus ingredientes de un toque es
+                        // muy fácil de hacer sin querer.
+                        if (section.id != MAIN_SECTION_ID && sectionComps.isEmpty()) {
+                            IconButton(onClick = {
+                                sections = sections.filter { it.id != section.id }
+                                if (pickerSectionId == section.id) pickerSectionId = MAIN_SECTION_ID
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Quitar parte",
+                                    tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                if (sectionComps.isEmpty()) {
+                    Text(
+                        text = if (inputMode == RECIPE_MODE_BATCH) "Sin ingredientes."
+                               else "Sin ingredientes. Marca como base la(s) harina(s): su suma = 100%.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    sectionComps.forEach { comp ->
+                        if (comp.productId.isNotEmpty()) {
+                            ProductComponentRow(
+                                comp = comp,
+                                onUpdate = { updated ->
+                                    components = components.map { c -> if (c.id == updated.id) updated else c }
+                                },
+                                onDelete = { components = components.filter { it.id != comp.id } }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            return@forEach
+                        }
+                        ComponentRow(
                             comp = comp,
+                            inputMode = inputMode,
+                            ingredients = ingredientState.ingredientList
+                                .usableInRecipes(keepIds = setOf(comp.ingredientId)),
+                            otherSelectedIds = sectionComps.filter { it.id != comp.id }.map { it.ingredientId }.toSet(),
                             onUpdate = { updated ->
                                 components = components.map { c -> if (c.id == updated.id) updated else c }
                             },
                             onDelete = { components = components.filter { it.id != comp.id } }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        return@forEach
                     }
-                    ComponentRow(
-                        comp = comp,
-                        inputMode = inputMode,
-                        ingredients = ingredientState.ingredientList
-                            .usableInRecipes(keepIds = setOf(comp.ingredientId)),
-                        otherSelectedIds = components.filter { it.id != comp.id }.map { it.ingredientId }.toSet(),
-                        onUpdate = { updated ->
-                            components = components.map { c -> if (c.id == updated.id) updated else c }
-                        },
-                        onDelete = { components = components.filter { it.id != comp.id } }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 }
-            }
 
-            OutlinedButton(
-                onClick = { showIngredientPicker = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Agregar ingrediente")
-            }
-            if (inputMode == RECIPE_MODE_BATCH) {
                 OutlinedButton(
-                    onClick = { showProductComponentPicker = true },
+                    onClick = { pickerSectionId = section.id; showIngredientPicker = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Agregar producto del inventario (pan molde…)")
+                    Text(
+                        if (showSectionHeaders) "Agregar ingrediente a ${section.name.trim().ifEmpty { "esta parte" }}"
+                        else "Agregar ingrediente"
+                    )
                 }
+                if (inputMode == RECIPE_MODE_BATCH) {
+                    OutlinedButton(
+                        onClick = { pickerSectionId = section.id; showProductComponentPicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Agregar producto del inventario (pan molde…)")
+                    }
+                }
+            }
+            if (inputMode == RECIPE_MODE_BATCH) {
+                TextButton(
+                    onClick = {
+                        // Al partir la receta, la primera parte necesita nombre: se propone "Masa".
+                        sections = sections.map {
+                            if (it.id == MAIN_SECTION_ID && it.name.isBlank()) it.copy(name = "Masa") else it
+                        } + SectionEntry(generateEntryId())
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Agregar otra parte a la receta (recado…)")
+                }
+                Text(
+                    "Si la receta se hace en partes (masa y recado), cada parte lleva sus propios " +
+                        "ingredientes: el agua puede ir en las dos con su cantidad. Todo se escala junto.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 BatchYieldSection(
                     fullYield = batchYield,
                     onFullYieldChange = { batchYield = it },
@@ -828,6 +955,12 @@ private fun RecipeFormContent(
                 yields.forEach { yld ->
                     YieldFormCard(
                         yield_ = yld,
+                        // Paches: de la misma masa pueden salir de otro tamaño (espinazo).
+                        recipeYield = if (inputMode == RECIPE_MODE_BATCH && batchProportional)
+                            batchYield.ifBlank { "?" } else null,
+                        onUnitsChange = { txt ->
+                            yields = yields.map { if (it.id == yld.id) it.copy(unitsPerBatch = txt) else it }
+                        },
                         onDelete = { yields = yields.filter { it.id != yld.id } }
                     )
                     Spacer(Modifier.height(6.dp))
@@ -937,9 +1070,12 @@ private fun RecipeFormContent(
                     val err = if (inputMode == RECIPE_MODE_BATCH) validateBatch(
                         components,
                         batchYield.replace(',', '.').toDoubleOrNull(),
-                        unitWeightById
+                        countingWeightById
                     ) else validateBase(components, inputMode, unitWeightById)
                     if (err != null) { formError = err; hasError = true }
+                    if (inputMode == RECIPE_MODE_BATCH) {
+                        validateSections(sections, components)?.let { formError = it; hasError = true }
+                    }
                     if (yields.isEmpty()) {
                         formError = "Agrega al menos un producto que genera la receta"
                         hasError = true
@@ -976,12 +1112,19 @@ private fun RecipeFormContent(
 // ── Card de producto que genera ──────────────────────────────────────────────
 
 @Composable
-private fun YieldFormCard(yield_: YieldEntry, onDelete: () -> Unit) {
+private fun YieldFormCard(
+    yield_: YieldEntry,
+    onDelete: () -> Unit,
+    /** Lo que rinde la receta (texto del campo) si se puede poner uno propio; null = no aplica. */
+    recipeYield: String? = null,
+    onUnitsChange: (String) -> Unit = {}
+) {
     Card(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
+      Column {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -997,6 +1140,22 @@ private fun YieldFormCard(yield_: YieldEntry, onDelete: () -> Unit) {
                     tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
             }
         }
+        if (recipeYield != null) {
+            OutlinedTextField(
+                value = yield_.unitsPerBatch,
+                onValueChange = { if (it.isEmpty() || it.matches(Regex("^\\d*[.,]?\\d*$"))) onUnitsChange(it) },
+                label = { Text("De esta receta salen") },
+                placeholder = { Text(recipeYield) },
+                supportingText = {
+                    Text("Vacío = $recipeYield, como la receta. Pon menos si este sale más grande.")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                colors = recipeFieldColors(),
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+            )
+        }
+      }
     }
 }
 
@@ -1125,6 +1284,8 @@ private fun ComponentRow(
             else null
             when {
                 typed == null || typed <= 0.0 -> Unit
+                // Por tanda, lo que solo se cuenta (manojo) se descuenta tal cual: sin peso no falta nada.
+                grams == null && inputMode == RECIPE_MODE_BATCH && (ing?.countingWeightGrams ?: 0.0) > 0.0 -> Unit
                 grams == null -> Text(
                     text = "Falta el peso de una unidad de ${comp.ingredientName} " +
                         "(configuralo en Insumos)",
@@ -1188,6 +1349,7 @@ private fun ProductComponentRow(
     onUpdate: (ComponentEntry) -> Unit,
     onDelete: () -> Unit
 ) {
+    Column(Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1196,7 +1358,8 @@ private fun ProductComponentRow(
         Column(Modifier.weight(1f)) {
             Text(comp.productName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(
-                "Producto · sale del inventario de la planta",
+                if (comp.deductsFromStock) "Producto · sale del inventario de la planta"
+                else "Producto · no se descuenta al completar el lote",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1215,6 +1378,24 @@ private fun ProductComponentRow(
             Icon(Icons.Default.Delete, contentDescription = "Eliminar",
                 tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
         }
+    }
+    // El francés de los paches casi siempre es de la merma: descontarlo al completar el lote
+    // rebajaría pan de tienda que nadie tocó.
+    Row(
+        Modifier.fillMaxWidth().clickable { onUpdate(comp.copy(deductsFromStock = !comp.deductsFromStock)) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = comp.deductsFromStock,
+            onCheckedChange = { onUpdate(comp.copy(deductsFromStock = it)) }
+        )
+        Text(
+            "Descontarlo del inventario de la planta al completar el lote. Desmárcalo si sale " +
+                "de la merma; si lo toman de la tienda, se registra en \"Sacar de estantería\".",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     }
 }
 

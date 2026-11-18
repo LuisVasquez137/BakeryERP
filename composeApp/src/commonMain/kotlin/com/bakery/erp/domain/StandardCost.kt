@@ -1,11 +1,18 @@
 package com.bakery.erp.domain
 
 import com.bakery.erp.model.Branch
+import com.bakery.erp.model.BranchCostSplit
+import com.bakery.erp.model.CostCenter
+import com.bakery.erp.model.PayFrequency
+import com.bakery.erp.model.gasShares
+import com.bakery.erp.model.isCookingGas
 import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.Employee
 import com.bakery.erp.model.EmployeeStatus
 import com.bakery.erp.model.Expense
 import com.bakery.erp.model.PayrollRecord
+import com.bakery.erp.model.agreedBenefit
+import com.bakery.erp.model.isBenefitRecord
 import com.bakery.erp.model.ProductionLotLine
 import com.bakery.erp.model.plantShare
 
@@ -53,13 +60,31 @@ data class PlantMonthCost(
  * [plantShare]: la cajera y las bolsas no son costo del pan, y la renta del local solo en la
  * parte que no ocupa la tienda. Generales y Reparto no son de ninguna planta.
  */
-fun plantExpenses(expenses: List<Expense>, branchesById: Map<String, Branch>): Map<String, Double> =
+fun plantExpenses(
+    expenses: List<Expense>,
+    branchesById: Map<String, Branch>,
+    /** Reparto del gas y luz de la pachería por sucursal ([BranchCostSplit]). */
+    splits: Map<String, BranchCostSplit> = emptyMap()
+): Map<String, Double> =
     expenses.groupBy { it.branchId }
         .mapNotNull { (branchId, list) ->
             val branch = branchesById[branchId] ?: return@mapNotNull null
-            val amount = list.sumOf { it.amount * plantShare(it.costCenter, branch) }
-            if (amount == 0.0) null else branchId to amount
+            val split = splits[branchId]
+            val gas = split.gasShares()
+            val amount = list.sumOf { e ->
+                when {
+                    // Lo de la pachería se reparte entre los paches, no entre los kilos de pan.
+                    e.costCenter == CostCenter.PACHERIA -> 0.0
+                    gas != null && e.isCookingGas -> e.amount * gas.plant
+                    else -> e.amount * plantShare(e.costCenter, branch)
+                }
+            } - pacheriaPowerOf(branch, split)
+            if (amount == 0.0) null else branchId to amount.coerceAtLeast(0.0)
         }.toMap()
+
+/** La luz de la pachería sale de lo de la planta: solo si la sucursal produce. */
+fun pacheriaPowerOf(branch: Branch, split: BranchCostSplit?): Double =
+    if (BranchCapability.CAN_PRODUCE in branch.capabilities) split?.pacheriaPowerMonthly ?: 0.0 else 0.0
 
 /** Planilla de una planta y de dónde salió. */
 data class PlantPayroll(val amount: Double, val people: Int, val fromRecords: Int)
@@ -81,6 +106,8 @@ fun plantPayroll(
     val acc = HashMap<String, PlantPayroll>()
     for (emp in employees) {
         val branch = branchesById[emp.branchId] ?: continue
+        // Las pacheras van a la tasa de la pachería (ver [pacheriaMonthCost]).
+        if (emp.costCenter == CostCenter.PACHERIA) continue
         val share = plantShare(emp.costCenter, branch)
         if (share <= 0.0) continue
         val records = recordsByEmployee[emp.id].orEmpty()
@@ -103,12 +130,31 @@ fun plantPayroll(
  */
 fun Employee.monthlyCost(records: List<PayrollRecord>): Double {
     // A medio mes solo está pagada la 1ª quincena: mientras trabaje, al menos su salario del mes.
-    val paid = records.sumOf { it.totalGross }
-    val pay = when {
-        isWorking -> maxOf(paid, baseSalary)
+    // Vacaciones pagadas e indemnización van ENCIMA del salario: si entraran al "al menos su
+    // salario", a medio mes (1ª quincena + vacaciones < salario) no se verían.
+    // Aguinaldo y Bono 14 se apartan cada mes (abajo); su pago en diciembre/julio solo mueve
+    // dinero, no vuelve a sumar costo.
+    val own = records.filterNot { isBenefitRecord(it) }
+    val extra = own.sumOf { it.vacationPay + it.severancePay }
+    val paid = own.sumOf { it.totalGross } - extra
+    // Por día: el salario de la ficha es un día, y el mes son los días que marcó.
+    val base = if (PayFrequency.of(paymentType) == PayFrequency.DAILY) baseSalary * workedDays else baseSalary
+    val pay = extra + when {
+        isWorking -> maxOf(paid, base)
         else -> paid
     }
-    return if (pay > 0.0) pay + monthlyBenefits else 0.0
+    if (pay <= 0.0) return 0.0
+    val provision = if (isWorking) monthlyBenefitProvision(payrollSettings) else 0.0
+    return pay + monthlyBenefits + provision
+}
+
+/**
+ * Lo que se aparta al mes para aguinaldo y Bono 14: lo acordado por año completo ÷ 12. Sin la
+ * configuración de la empresa (no se leyó la parte de pago) no se aparta nada.
+ */
+fun Employee.monthlyBenefitProvision(settings: com.bakery.erp.model.PayrollSettings?): Double {
+    if (settings == null || !receivesBenefits) return 0.0
+    return com.bakery.erp.model.BenefitKind.entries.sumOf { agreedBenefit(it, settings) } / 12.0
 }
 
 private val Employee.isWorking: Boolean
@@ -154,12 +200,79 @@ fun productPlants(
     return fromAssignment + fromLots
 }
 
+/**
+ * Lo que cuesta la pachería en el mes y entre cuántos paches se reparte (12 nov 2026). Los paches
+ * no se pesan en crudo y no gastan como el pan: van por pache, no por kilo. "Equivalentes": un
+ * espinazo cuenta lo que vale de la masa (de 100 normales o 60 espinazos, 1 espinazo = 1.67).
+ */
+data class PacheriaMonthCost(
+    val branchId: String,
+    val branchName: String,
+    /** Pacheras y quien lava la hoja (centro de costo Pachería). */
+    val payroll: Double,
+    val payrollPeople: Int,
+    /** Días marcados en el kiosko por quienes cobran por día. */
+    val workedDays: Double,
+    /** Cobran por día pero no marcaron ningún día: su sueldo no entró. */
+    val dailyWithoutDays: List<String>,
+    /** Su parte del gas del cilindro (reparto de la sucursal). */
+    val gas: Double,
+    /** Luz al mes que fijó el dueño. */
+    val power: Double,
+    /** Gastos anotados directo a la Pachería. */
+    val otherExpenses: Double,
+    /** Lotes del mes más [manualPaches]. */
+    val equivalentPaches: Double,
+    /** Paches hechos sin lote, anotados a mano en "Reparto de gastos". */
+    val manualPaches: Double = 0.0
+) {
+    val total: Double get() = payroll + gas + power + otherExpenses
+    val ratePerPache: Double? get() = if (equivalentPaches > 0.0) total / equivalentPaches else null
+}
+
+fun pacheriaMonthCost(
+    branch: Branch,
+    expenses: List<Expense>,
+    employees: List<Employee>,
+    payrollRecords: List<PayrollRecord>,
+    split: BranchCostSplit?,
+    equivalentPaches: Double,
+    /** El mes de los datos ("YYYY-MM"): de él son los paches sin lote. */
+    period: String = ""
+): PacheriaMonthCost {
+    val manual = split?.manualPachesFor(period) ?: 0.0
+    val here = expenses.filter { it.branchId == branch.id }
+    val gasShare = split.gasShares()?.pacheria ?: 0.0
+    val people = employees.filter { it.branchId == branch.id && it.costCenter == CostCenter.PACHERIA }
+    val recordsByEmployee = payrollRecords.groupBy { it.employeeId }
+    val daily = people.filter { PayFrequency.of(it.paymentType) == PayFrequency.DAILY }
+    return PacheriaMonthCost(
+        branchId = branch.id,
+        branchName = branch.name,
+        payroll = people.sumOf { it.monthlyCost(recordsByEmployee[it.id].orEmpty()) },
+        payrollPeople = people.count { it.monthlyCost(recordsByEmployee[it.id].orEmpty()) > 0.0 },
+        workedDays = daily.sumOf { it.workedDays },
+        dailyWithoutDays = daily.filter {
+            it.isWorking && it.workedDays <= 0.0 && recordsByEmployee[it.id].isNullOrEmpty()
+        }.map { it.name },
+        gas = here.filter { it.isCookingGas }.sumOf { it.amount } * gasShare,
+        power = pacheriaPowerOf(branch, split),
+        otherExpenses = here.filter { it.costCenter == CostCenter.PACHERIA }.sumOf { it.amount },
+        equivalentPaches = equivalentPaches + manual,
+        manualPaches = manual
+    )
+}
+
 /** Por qué un producto queda sin costo estándar: se despacha con la lista "Sucursales". */
 enum class StandardCostGap(val label: String) {
     NO_MATERIAL_COST("Sin costo de materia prima"),
     NO_PLANT("No se sabe qué planta lo hace"),
-    NO_PLANT_RATE("Su planta no tiene kilos de masa suficientes")
+    NO_PLANT_RATE("Su planta no tiene kilos de masa suficientes"),
+    NO_PACHERIA_RATE("La pachería no hizo paches ese mes")
 }
+
+/** Nombre con que la pachería aparece como planta en el costo estándar. */
+const val PACHERIA_PLANT_NAME = "Pachería"
 
 data class ProductStandardCostDraft(
     val productId: String,
@@ -184,9 +297,36 @@ data class ProductStandardCostDraft(
 fun standardCosts(
     materialCosts: List<ProductMaterialCost>,
     plantOf: Map<String, String>,
-    plants: Map<String, PlantMonthCost>
+    plants: Map<String, PlantMonthCost>,
+    /** Con pachería: sus productos cargan la tasa por pache × [pacheFactor] en vez de la de kilo. */
+    pacheria: PacheriaMonthCost? = null,
+    pacheProductIds: Set<String> = emptySet(),
+    /** Paches equivalentes que vale una unidad (espinazo 1.67); sin dato = 1. */
+    pacheFactor: Map<String, Double> = emptyMap()
 ): List<ProductStandardCostDraft> = materialCosts.map { mc ->
     val p = mc.product
+    if (p.id in pacheProductIds) {
+        val rate = pacheria?.ratePerPache
+        val gap = when {
+            mc.total == null -> StandardCostGap.NO_MATERIAL_COST
+            pacheria == null -> StandardCostGap.NO_PLANT
+            rate == null -> StandardCostGap.NO_PACHERIA_RATE
+            else -> null
+        }
+        return@map ProductStandardCostDraft(
+            productId = p.id,
+            productName = p.name,
+            category = p.category,
+            salePrice = p.salePrice,
+            plantBranchId = pacheria?.branchId.orEmpty(),
+            plantName = PACHERIA_PLANT_NAME,
+            doughGrams = 0.0,
+            materialCost = mc.total ?: 0.0,
+            overheadCost = if (rate != null) rate * (pacheFactor[p.id] ?: 1.0) else 0.0,
+            materialIncomplete = mc.isIncomplete,
+            gap = gap
+        )
+    }
     val plantId = plantOf[p.id].orEmpty()
     val plant = plants[plantId]
     val dough = mc.doughGrams + p.doughFillings.sumOf { it.rawWeightGrams }

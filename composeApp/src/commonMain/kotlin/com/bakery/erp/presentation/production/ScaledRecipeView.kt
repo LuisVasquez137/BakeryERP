@@ -41,7 +41,9 @@ data class ScaledRecipeRow(
     /** Unidad de conteo del insumo ("unidad" / "docena"). Vacío si se pesa. */
     val countUnit: String = "",
     /** Receta por tanda: la cantidad tal como se escribió en la receta ("12 unidad", "2 lt"). */
-    val displayQuantity: String? = null
+    val displayQuantity: String? = null,
+    /** Receta por tanda en partes: "Masa", "Recado". Vacío = una sola parte. */
+    val section: String = ""
 )
 
 data class ScaledSpongeContribution(
@@ -54,5 +56,8 @@ data class ScaledDecoration(
     val gramsPerUnit: Double,
     val totalGrams: Double,
     /** Bizcochos que se usan (el adorno se cuenta, no se pesa). 0 = va por gramos. */
-    val totalUnits: Double = 0.0
+    val totalUnits: Double = 0.0,
+    /** Insumo contado (2 pasas por pache): cuántas en total. 0 = va por peso. */
+    val totalPieces: Double = 0.0,
+    val piecesPerUnit: Double = 0.0
 )

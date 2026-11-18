@@ -216,6 +216,21 @@ private fun SupplierDetailContent(
         if (supplier.phone.isNotEmpty()) DetailRow("Teléfono", supplier.phone)
         if (!supplier.address.isNullOrEmpty()) DetailRow("Dirección", supplier.address)
 
+        // ── Cuenta para transferencias ───────────────────────────────────────
+        if (supplier.bankAccountNumber.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            DetailSection("Cuenta para transferencias")
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Column {
+                    DetailRow("Banco", supplier.bankName.ifBlank { "—" })
+                    DetailRow("Número", supplier.bankAccountNumber)
+                    com.bakery.erp.model.SupplierBankAccountType.label(supplier.bankAccountType)
+                        .takeIf { it.isNotEmpty() }?.let { DetailRow("Tipo", it) }
+                    if (supplier.bankAccountHolder.isNotBlank()) DetailRow("A nombre de", supplier.bankAccountHolder)
+                }
+            }
+        }
+
         // ── Notas ────────────────────────────────────────────────────────────
         if (!supplier.notes.isNullOrEmpty()) {
             Spacer(Modifier.height(4.dp))

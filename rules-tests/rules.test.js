@@ -262,6 +262,16 @@ describe('colaboradores', () => {
     await assertSucceeds(getDoc(doc(as('cajeraA'), 'companies/orgA/employees/e1')));
   });
 
+  test('datos de planilla de la empresa: solo quien ve salarios', async () => {
+    const ref = (db) => doc(db, 'companies/orgA/payrollSettings/main');
+    await assertSucceeds(setDoc(ref(as('ownerA')), { minimumWage: 3816.9, aguinaldoAgreed: 1800 }));
+    await assertSucceeds(getDoc(ref(as('nominaA'))));
+    await assertSucceeds(setDoc(ref(as('nominaA')), { minimumWage: 3816.9, aguinaldoAgreed: 2000 }));
+    await assertFails(getDoc(ref(as('cajeraA'))));
+    await assertFails(setDoc(ref(as('cajeraA')), { aguinaldoAgreed: 1 }));
+    await assertFails(getDoc(ref(as('rrhhA'))));
+  });
+
   test('parte privada: datos personales con MANAGE_EMPLOYEES, salario con VIEW_EMPLOYEE_SALARY', async () => {
     await seed(ficha);
     const profileRef = (db) => doc(db, 'companies/orgA/employees/e1/private/profile');

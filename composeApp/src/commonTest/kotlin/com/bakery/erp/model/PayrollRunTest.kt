@@ -30,7 +30,9 @@ class PayrollRunTest {
         val people = listOf(
             emp("ana", "Quincenal", 4_000.0),
             emp("beto", "Mensual", 5_200.0),
-            emp("caro", "Jornal", 3_250.0),
+            emp("caro", "Semanal", 3_250.0),
+            // Jornal = pago por día (pacheras): no entra a las corridas, se paga por días marcados.
+            emp("eli", "Jornal", 275.0),
             emp("dani", "", 3_000.0)            // sin tipo de pago: mensual
         )
         assertEquals(listOf("ana" to 2_000.0), payrollLines(q1, people, emptyMap()).map { it.employee.id to it.ordinary })

@@ -1072,11 +1072,8 @@ class POSViewModel(
             if (credit.account.requiresPerson && credit.personName.isBlank()) {
                 _uiState.update { it.copy(error = "Elegí quién se lleva la mercadería") }; return
             }
-            // Una cuenta del restaurante ya es una venta cobrada en ComandaYa: fiarla acá la
-            // dejaría como recibida en caja sin que entre un centavo.
-            if (state.cart.any { it.isRestaurant }) {
-                _uiState.update { it.copy(error = "Las cuentas del restaurante no se pueden cargar a crédito") }; return
-            }
+            // Las cuentas del restaurante también se fían (nov 2026): pasan por el cobro de esta
+            // caja como el pan, así que se reciben con método CREDIT y cada una lleva su cargo.
         }
         // El anticipo paga primero; hoy solo se cobra el saldo. No se combina con fiado.
         val depositToApply = deposit?.takeIf { !isCredit && it.isOpen }
@@ -1184,8 +1181,40 @@ class POSViewModel(
             changeAmount = change,
             billValues = cashBills.keys.map { it.toDouble() },
             billCounts = cashBills.values.map { it.toDouble() },
-            transferAccountId = transferAccountId
+            transferAccountId = transferAccountId,
+            creditAccountId = credit?.account?.id.orEmpty().takeIf { isCredit }.orEmpty(),
+            creditAccountName = credit?.account?.name.orEmpty().takeIf { isCredit }.orEmpty(),
+            creditPersonName = credit?.personName.orEmpty().takeIf { isCredit }.orEmpty()
         )
+        // El cargo va DESPUÉS de cada venta: sin venta no hay nada que deber. Si fallara, la
+        // venta queda y el error lo dice, para cargarlo a mano.
+        suspend fun chargeCredit(saleId: String, amount: Double, description: String) {
+            if (!isCredit || credit == null || amount <= 0.004) return
+            runCatching {
+                creditRepository.addMovement(companyId, com.bakery.erp.model.CreditMovement(
+                    accountId = credit.account.id,
+                    accountName = credit.account.name,
+                    type = com.bakery.erp.model.CreditMovementType.SALE,
+                    amount = amount,
+                    description = description.take(300),
+                    personId = credit.personId,
+                    personName = credit.personName.ifBlank { credit.account.name },
+                    saleId = saleId,
+                    sessionId = session.id,
+                    registerName = session.registerName,
+                    branchId = branch.id,
+                    branchName = branch.name,
+                    createdByUserId = currentUser.id,
+                    createdByUserName = currentUser.displayName,
+                    createdByEmployeeId = currentUser.operatorEmployeeId
+                ))
+            }.onFailure { e ->
+                throw IllegalStateException(
+                    "La venta se registró pero no se pudo cargar a ${credit.account.name}: ${e.message}. " +
+                        "Cargala desde Créditos → Ajuste."
+                )
+            }
+        }
         // Se marca ANTES de lanzar la corrutina: el segundo toque corre en el mismo hilo
         // justo después, y dentro del launch todavía no lo vería.
         _uiState.update { it.copy(isLoading = true, isCheckingOut = true, error = null) }
@@ -1249,6 +1278,13 @@ class POSViewModel(
                             else p.copy(method = com.bakery.erp.model.headerMethodFor(mine, saleMethod), parts = mine)
                         }
                     ).also { depositUsed += depositHere }
+                }
+                // Fiada: un cargo por cuenta, ligado a su venta (el estado de cuenta dice qué
+                // mesa/orden fue). Se escribe ya, antes del pan, porque un cobro de solo
+                // restaurante sale de acá sin crear venta de pan.
+                collected.forEach { s ->
+                    val label = restaurantCart.firstOrNull { it.pendingSaleId == s.id }?.productName
+                    chargeCredit(s.id, s.total, label ?: restaurantLineName(s))
                 }
                 // Las ventas que van en la factura de este cobro: las que quedaron SOLICITADA.
                 val collectedToInvoice = collected
@@ -1388,35 +1424,8 @@ class POSViewModel(
                 }
                 val created = saleRepository.createSale(companyId, sale, lines)
                 depositUsed += bakeryDeposit
-                if (isCredit && credit != null) {
-                    // El cargo va DESPUÉS de la venta: sin venta no hay nada que deber. Si
-                    // fallara acá, la venta queda y el error lo dice, para cargarlo a mano.
-                    runCatching {
-                        creditRepository.addMovement(companyId, com.bakery.erp.model.CreditMovement(
-                            accountId = credit.account.id,
-                            accountName = credit.account.name,
-                            type = com.bakery.erp.model.CreditMovementType.SALE,
-                            amount = created.total,
-                            description = bakeryCart.joinToString { l -> "${l.quantity.fmtMoney(0)} ${l.productName}" }
-                                .take(300),
-                            personId = credit.personId,
-                            personName = credit.personName.ifBlank { credit.account.name },
-                            saleId = created.id,
-                            sessionId = session.id,
-                            registerName = session.registerName,
-                            branchId = branch.id,
-                            branchName = branch.name,
-                            createdByUserId = currentUser.id,
-                            createdByUserName = currentUser.displayName,
-                            createdByEmployeeId = currentUser.operatorEmployeeId
-                        ))
-                    }.onFailure { e ->
-                        throw IllegalStateException(
-                            "La venta se registró pero no se pudo cargar a ${credit.account.name}: ${e.message}. " +
-                                "Cargala desde Créditos → Ajuste."
-                        )
-                    }
-                }
+                chargeCredit(created.id, created.total,
+                    bakeryCart.joinToString { l -> "${l.quantity.fmtMoney(0)} ${l.productName}" })
                 created to (listOfNotNull(created.id.takeIf { invoiceRequest != null }) + collectedToInvoice)
             }.onSuccess { (sale, invoiceSaleIds) ->
                 if (depositToApply != null && depositApplied > 0.004 && depositToApply.customerOrderId.isNotBlank()) {

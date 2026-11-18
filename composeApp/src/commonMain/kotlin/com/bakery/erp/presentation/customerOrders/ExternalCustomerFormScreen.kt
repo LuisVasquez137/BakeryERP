@@ -172,6 +172,7 @@ private fun FormContent(
     var taxId by rememberSaveable { mutableStateOf(existing?.taxId ?: "") }
     var priceListId by rememberSaveable { mutableStateOf(existing?.priceListId ?: "") }
     var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
+    var ordersPaches by rememberSaveable { mutableStateOf(existing?.ordersPaches ?: false) }
     var notes by rememberSaveable { mutableStateOf(existing?.notes ?: "") }
     // Cómo compra el revendedor: lo mismo que pide la app al registrarse (ResellerSetupScreen).
     var deliveryMode by rememberSaveable { mutableStateOf(existing?.deliveryMode ?: ResellerDeliveryMode.PICKUP) }
@@ -368,6 +369,16 @@ private fun FormContent(
                 colors = SwitchDefaults.colors(checkedTrackColor = BrandColors.Primary)
             )
         }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Pide paches (la planta se los despacha y se cargan a su crédito)", modifier = Modifier.weight(1f), color = PrimaryBlue)
+            Switch(
+                checked = ordersPaches, onCheckedChange = { ordersPaches = it },
+                colors = SwitchDefaults.colors(checkedTrackColor = BrandColors.Primary)
+            )
+        }
 
         OutlinedTextField(
             value = notes, onValueChange = { notes = it },
@@ -390,6 +401,7 @@ private fun FormContent(
                     priceListId = priceListId,
                     priceListName = priceLists.firstOrNull { it.id == priceListId }?.name ?: "",
                     active = active,
+                    ordersPaches = ordersPaches,
                     notes = notes.trim(),
                     deliveryMode = if (isReseller) deliveryMode else existing?.deliveryMode ?: ResellerDeliveryMode.PICKUP,
                     preferredBranchId = when {

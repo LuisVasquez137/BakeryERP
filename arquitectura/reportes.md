@@ -244,3 +244,26 @@ sucursal" (Home → reportes, `VIEW_FINANCIAL_REPORT`), cálculo puro en `domain
   son reales todavía, el total sí); tienda que recibió pan sin ventas en caja.
 - Costo: lee las líneas de cada compra del mes (una lectura por compra). Aceptable para un reporte
   mensual; si pesa, denormalizar en el encabezado el monto de reventa/insumo por sucursal.
+
+### Restaurante como renglón + huevo/leche a la tienda (16 nov 2026)
+- `BranchCapability.HAS_RESTAURANT` (Bombero, Democracia, Almolonga, puesto con `functions/tools/set-restaurant-capability-2026-11-16.js`) y `CostCenter.RESTAURANT`: `plantShare` y `storeShare` dan 0, `isCookingGas` es false (marcado Restaurante es todo de la cocina, sin reparto). Se ofrece en Anotar gasto (`expenseTargetOptions`, junto con Pachería que faltaba), factura, gasto viejo y ficha del colaborador.
+- `RestaurantResult` por sucursal = ventas del canal RESTAURANT (`BranchSalesStat.byChannel`, ya no se le cuentan a la tienda) − pan de platillos y salidas "Para el restaurante" (`restaurantConsumptionCostInRange`, Kardex `CONSUMO_RESTAURANTE` a costo) − huevo de la cocina (líneas con insumo de `CounterRemovalKind.RESTAURANT`) − gastos y planilla RESTAURANT − su % de gas. El renglón existe si la sucursal está marcada o tiene algo suyo.
+- **Huevo y leche vendidos**: en planta con tienda la compra entra a la planta; lo vendido (`BranchSalesStat.unitsByProduct` × `ingredientUnitsPerSale` × `costPerStockUnit` **de hoy**, el resumen diario no guarda costo) pasa de planta (`toStore`) a tienda (`ingredientsFromPlant`). En tienda sin planta ya es suyo. El huevo de la cocina sale de la planta si la hay, si no de la tienda; el pan, de la tienda (`toRestaurant`).
+- Todo son movimientos internos: `companyCheck` no cambia; si una mitad no se lista, `unlistedInternal` compensa en Generales.
+- Pendiente: insumos de comida que el restaurante compra como INGREDIENT siguen yendo a planta/tienda (no hay centro de costo en líneas de inventario).
+
+### Pachería y reparto del gas en el costo estándar (12 nov 2026)
+- **Reparto de gastos** (`model/CostSplit.kt`, `costSplits/{branchId}`, pantalla `CostSplitScreen` desde Costo estándar). Por sucursal: % del gas del cilindro para Pan, Pachería, Restaurante y Tienda (suma 100, o todo en 0 = sin reparto), más la luz al mes de la pachería. Guardar pide `MANAGE_PRICE_LISTS` en la app; por ahora la regla genérica de colecciones no pone ninguna guarda.
+- **Qué es gas**: `Expense.isCookingGas` = categoría `ExpenseCategory.GAS` ("Gas de cocina (cilindro)", 13 nov 2026) o, para lo anotado antes, el nombre (`looksLikeCookingGas`: "Gas", "Gas propano", "cilindro"; la gasolina no cuenta). En "Anotar gasto", escribir "gas" pone la categoría sola si estaba en Otros/Transporte/Mantenimiento. Generales y Reparto nunca se reparten.
+- **Rendimiento de la pantalla**: el cálculo son ~600 lecturas (líneas de cada lote del mes y de cada compra de 90 días, presentaciones de insumos, recetas). Corre en `Dispatchers.Default` (en el hilo principal trababa el scroll) y `StandardCostViewModel.load` no repite si ya calculó la misma empresa/mes/permiso; `force = true` desde Actualizar, guardar reparto y congelar. Costo por producto (`ProductCostViewModel.reload`) igual en `Dispatchers.Default`.
+- **Paches sin lote** (13 nov 2026): `BranchCostSplit.manualPaches` + `manualPachesPeriod`, campo en la tarjeta de la pachería de "Reparto de gastos", siempre del mes en curso. Se suman a los paches equivalentes solo cuando el mes de los datos coincide (`manualPachesFor`). Guardar con el campo vacío en otro mes no borra lo del mes anterior. Es para el arranque: noviembre 2026 tuvo paches antes de usar lotes.
+- **Costo estándar**:
+  - `plantExpenses` carga al pan solo su % del gas y le resta la luz de la pachería. Lo que tiene centro de costo `CostCenter.PACHERIA` no entra a la planta, y `plantPayroll` deja fuera a las pacheras.
+  - La pachería es una planta propia (`PacheriaMonthCost`): pacheras + su % de gas + luz + gastos de Pachería, dividido entre los **paches equivalentes** del mes (lotes de área Pachería). Un espinazo vale `recipePiecesFor(id, 1.0)` = 1.67.
+  - Sus productos cargan esa tasa × su equivalencia, con `plantName = "Pachería"`. Sus lotes no cuentan como masa de pan.
+- **Pago por día**: `PayFrequency.DAILY`; "Jornal" en la ficha ahora significa por día (antes contaba como semanal; solo lo tenía Blanca, que es pachera).
+  - El salario es lo de un día. `Employee.workedDays` no se guarda: lo llena `withWorkedDays` desde la asistencia, y `workedDaysOf` cuenta presente = 1 y medio día = 0.5, una vez por día.
+  - `monthlyCost` = máx(lo pagado en nómina, pago del día × días). No entra a las corridas de planilla.
+  - Si alguien cobra por día y no marcó ningún día, la tarjeta lo avisa.
+- **Resultado por sucursal**: el gas con reparto va a la planta (pan + pachería), a la tienda o al renglón **Restaurante** de la sucursal (desde 16 nov; antes a `GeneralResult.restaurantGas`, que ahora solo queda para gas de restaurante sin renglón). Una sucursal que no produce manda su parte de "planta" a la tienda.
+- Pendiente: la depreciación de estufas y ollas de la pachería no entra todavía. El congelado no guarda la tasa de la pachería en el encabezado; cada producto sí guarda su `overheadCost`.

@@ -22,6 +22,18 @@ data class RecipeComponent(
      */
     val productId: String = "",
     val productName: String = "",
+    /**
+     * Solo en recetas por tanda: parte de la receta a la que pertenece ("Masa", "Recado").
+     * Permite que el agua vaya en las dos partes con su cantidad. Vacío = receta de una sola
+     * parte. Se descuenta igual: el inventario suma por insumo sin importar la parte.
+     */
+    val section: String = "",
+    /**
+     * Solo para un [productId]: al completar el lote sale del inventario de la planta (pan molde
+     * de la torta). `false` = no se descuenta: el francés de los paches casi siempre sale de la
+     * merma, y si lo toman de la tienda lo registran en "Sacar de estantería" (12 nov 2026).
+     */
+    val deductsFromStock: Boolean = true,
     val isBase: Boolean = false,
     val order: Int = 0
 )

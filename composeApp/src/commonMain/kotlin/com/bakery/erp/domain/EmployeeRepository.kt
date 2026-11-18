@@ -59,6 +59,13 @@ interface EmployeeRepository {
         phoneAux: String,
         email: String
     )
+
+    /** Solo la fecha de ingreso (escritura parcial: la ficha la reescribe con set()). */
+    suspend fun updateHireDate(companyId: String, employeeId: String, hireDate: Long)
+
+    /** Datos de planilla de la empresa (salario mínimo, bonificación, aguinaldo y Bono 14 acordados). */
+    suspend fun getPayrollSettings(companyId: String): com.bakery.erp.model.PayrollSettings
+    suspend fun savePayrollSettings(companyId: String, settings: com.bakery.erp.model.PayrollSettings)
 }
 
 /** Las partes privadas de la ficha que esta persona puede leer y escribir (mismo corte que las reglas). */

@@ -60,6 +60,8 @@ import com.bakery.erp.model.Product
 import com.bakery.erp.model.RecipeComponent
 import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.isBatch
+import com.bakery.erp.model.batchQuantityText
+import com.bakery.erp.model.recipeUnitsFor
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.util.fmtTrim
 import com.bakery.erp.model.RecipeStep
@@ -248,7 +250,21 @@ fun RecipeDetailScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        components.forEach { ComponentDetailRow(it, isLarge, nameColWidth, recipe.isBatch) }
+                        val hasSections = components.any { it.section.isNotBlank() }
+                        components.forEachIndexed { i, c ->
+                            // Receta en partes (masa y recado): subtítulo al empezar cada parte.
+                            if (hasSections && (i == 0 || components[i - 1].section.trim() != c.section.trim())) {
+                                Text(
+                                    c.section.trim().ifEmpty { "Otros" },
+                                    style = if (isLarge) MaterialTheme.typography.titleMedium
+                                            else MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 8.dp, start = 8.dp)
+                                )
+                            }
+                            ComponentDetailRow(c, isLarge, nameColWidth, recipe.isBatch)
+                        }
                         val spec = recipe.batchSpec
                         if (spec != null) {
                             Text(
@@ -282,7 +298,9 @@ fun RecipeDetailScreen(
                         DetailSection("Produce", isLarge)
                         recipe.yields.forEach { yld ->
                             val product = productState.productList.find { it.id == yld.productId }
-                            YieldDetailRow(yld, product, isLarge)
+                            YieldDetailRow(yld, product, isLarge, recipe.recipeUnitsFor(yld.productId).takeIf {
+                                yld.unitsPerBatch > 0.0 && recipe.batchProportional
+                            })
                             Spacer(Modifier.height(6.dp))
                         }
                     }
@@ -339,8 +357,9 @@ private fun ComponentDetailRow(component: RecipeComponent, isLarge: Boolean, nam
             )
         }
         Text(
-            text = if (isBatch) "${component.inputQuantity.fmtTrim(2)} ${component.ingredientUnit}" +
-                (if (component.isProduct) " · del inventario" else "")
+            text = if (isBatch) "${component.batchQuantityText(component.inputQuantity)} ${component.ingredientUnit}" +
+                (if (!component.isProduct) "" else if (component.deductsFromStock) " · del inventario"
+                 else " · merma o tienda, no se descuenta")
             else "${component.percentage.fmtPercentage()}%",
             style = pctStyle,
             fontWeight = FontWeight.SemiBold,
@@ -351,7 +370,9 @@ private fun ComponentDetailRow(component: RecipeComponent, isLarge: Boolean, nam
 }
 
 @Composable
-private fun YieldDetailRow(yld: RecipeYield, product: Product?, isLarge: Boolean) {
+private fun YieldDetailRow(yld: RecipeYield, product: Product?, isLarge: Boolean, ownUnits: Double? = null) {
+    // "Espinazo · salen 60 por receta" cuando rinde distinto que la receta.
+    val label = yld.productName + (ownUnits?.let { " · salen ${it.fmtTrim(2)} por receta" } ?: "")
     val hasImage = !product?.imageUrl.isNullOrBlank()
     if (hasImage) {
         val thumbSize = if (isLarge) 56.dp else 44.dp
@@ -368,7 +389,7 @@ private fun YieldDetailRow(yld: RecipeYield, product: Product?, isLarge: Boolean
                     .clip(RoundedCornerShape(8.dp))
             )
             Text(
-                text = yld.productName,
+                text = label,
                 style = if (isLarge) MaterialTheme.typography.titleMedium
                         else MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium
@@ -376,7 +397,7 @@ private fun YieldDetailRow(yld: RecipeYield, product: Product?, isLarge: Boolean
         }
     } else {
         Text(
-            text = "• ${yld.productName}",
+            text = "• $label",
             style = if (isLarge) MaterialTheme.typography.titleMedium
                     else MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(vertical = 2.dp)

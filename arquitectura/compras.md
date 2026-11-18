@@ -554,3 +554,14 @@ reiniciar para ver lo de otro aparato.
 - `PurchaseLine.brand` es copia (no referencia) para que el historial diga qué marca se compró a cuánto aunque la presentación cambie.
 - La favorita sigue siendo global y es la que da el costo del insumo/receta (`defaultUnitCost`); el precio de cada presentación se actualiza solo al registrar la compra.
 - Unir dos insumos: `functions/tools/merge-levadura.js` (sobrevive el que tienen las recetas, el otro queda inactivo con Kardex cerrado en cero, stock real por conteo como AJUSTE). `inspect-ingredient-merge.js <texto>` lista todo lo que referencia a los insumos antes de unir.
+
+### Dueño del gasto por línea + obligatorio en planta con tienda/restaurante (16 nov 2026)
+- `withExpenseCostCenter(costCenter, perLine)`: la factura sigue eligiendo un dueño para todo, y el switch "¿Alguna línea es de otro lado?" (`PerLineCostCenters`) deja cambiarlo por línea de suministro/servicio. Clave `PurchaseLine.draftKey()` (antes `matchKey` privado del VM). Al reabrir, las líneas que no coinciden con la primera se cargan como excepciones.
+- En sucursal `splitsStore` o `hasRestaurant`, toda factura con suministro/servicio exige elegir (antes solo servicios pagados de caja general): sin elegir, las bolsas de la tienda y los vasos del restaurante caían a la planta.
+- Opciones nuevas en el selector: Pachería (empresa con pachería y sucursal que produce) y Restaurante (`HAS_RESTAURANT`). Ver `reportes.md` → "Restaurante como renglón".
+
+### Pagada exige "¿De dónde salió?" + cuenta del proveedor (16 nov 2026)
+- Factura nueva o editada que queda Pagada (sin gaveta y sin cubrir por abonos) exige origen: el selector ya no depende de que hayan cargado las cuentas de banco (caja general siempre está) y aparece también al editar. `updatePurchase` recibe `paidFromAccountId` y recalcula `paidAmount` (Pagada = total; si no, la suma de abonos; gaveta igual que antes). La tesorería descuenta `paidAmount − abonos` de esa cuenta.
+- Al 16 nov había 29 compras Pagadas sin origen ni abonos (Q55,716, casi todas antes de noviembre); se corrigen abriéndolas y guardando con el origen.
+- Detalle: Abonar a la izquierda, Saldar a la derecha.
+- `Supplier.bankName/bankAccountNumber/bankAccountType (MONETARY|SAVINGS)/bankAccountHolder`; `SupplierBankCard` en Abonar/Saldar cuando el método es Transferencia (texto seleccionable), y en la ficha del proveedor. El form del proveedor ahora arrastra `createdAt` (set() lo reiniciaba).

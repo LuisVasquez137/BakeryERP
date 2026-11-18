@@ -49,6 +49,13 @@ data class ExternalCustomer(
     val registrationStatus: String = ResellerRegistrationStatus.ACTIVE,
 
     val notes: String = "",
+    /**
+     * Pide paches a la planta (13 nov 2026): sale en la hoja "Pedido de paches" y su nota de
+     * despacho va a su nombre. Se le entrega aparte de la ruta y se le carga a [creditAccountId].
+     */
+    val ordersPaches: Boolean = false,
+    /** Su cuenta de crédito: lo entregado se le carga ahí. Vacío = se busca/crea al entregar. */
+    val creditAccountId: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
 )

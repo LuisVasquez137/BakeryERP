@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -128,7 +129,7 @@ private fun Intro(text: String) {
 
 @Composable
 private fun CalculatedTab(state: ProductCostUiState, onOpenProduct: (String) -> Unit) {
-    val byCategory = state.calculated.groupBy { it.product.category.ifBlank { "Sin categoría" } }
+    val byCategory = remember(state.costs) { state.calculated.groupBy { it.product.category.ifBlank { "Sin categoría" } } }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Intro(
@@ -289,7 +290,7 @@ private fun IngredientsTab(state: ProductCostUiState, onOpenIngredient: (String)
                 }
                 val price = row.price
                 if (price == null) BrandChip("Sin precio", if (row.affectedProducts > 0) ChipTone.DANGER else ChipTone.NEUTRAL)
-                else Text(displayPrice(row.ingredient.effectiveBaseUnit, row.ingredient.unitWeightGrams, price.costPerGram),
+                else Text(displayPrice(row.ingredient.effectiveBaseUnit, row.ingredient.countingWeightGrams, price.costPerGram),
                     color = BrandColors.Primary, fontWeight = FontWeight.SemiBold)
             }
             HorizontalDivider()

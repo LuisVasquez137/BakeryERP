@@ -62,6 +62,14 @@ interface FinishedStockRepository {
      * agrega para toda la organización. Calcula receivedUnits / soldUnits / mermaUnits +
      * mermaValue (suma de |quantity| × unitPriceAtMovement de movimientos MERMA).
      */
+    /**
+     * Lo que la cocina del restaurante sacó del inventario de tienda en el rango, a costo, por
+     * sucursal (`CONSUMO_RESTAURANTE`: pan de los platillos y lo sacado "Para el restaurante").
+     * El huevo no está aquí: baja el insumo, no el terminado.
+     */
+    suspend fun restaurantConsumptionCostInRange(companyId: String, fromMillis: Long, untilMillis: Long): Map<String, Double> =
+        emptyMap()
+
     suspend fun aggregateMovementsInRange(
         companyId: String,
         branchId: String,

@@ -43,8 +43,19 @@ data class ProductionOrder(
      * entre ediciones para liberar/asignar líneas correctamente.
      */
     val includedCustomerLineIds: List<String> = emptyList(),
+    /**
+     * Pedido de un cliente que no es sucursal (13 nov 2026, paches de Jardines): el
+     * [ExternalCustomer]. [sellingBranchId] es la planta, que es quien le vende. Su nota de
+     * despacho va al cliente ([DispatchDestinationType.CUSTOMER]).
+     */
+    val customerId: String = "",
+    val customerName: String = "",
     val lines: List<ProductionOrderLine> = emptyList()
-)
+) {
+    val isForCustomer: Boolean get() = customerId.isNotEmpty()
+    /** A quién va: el cliente o la sucursal. */
+    val destinationLabel: String get() = customerName.ifEmpty { sellingBranchName }
+}
 
 object ProductionOrderStatus {
     const val PENDING   = "PENDING"

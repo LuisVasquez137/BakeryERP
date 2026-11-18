@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.ingredients
 
+import com.bakery.erp.model.unitFamily
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -447,6 +448,28 @@ fun IngredientFormScreen(
                             )
                         }
                     }
+                    // Unidades viejas escritas a mano ("Libra", "libras") que el sistema no
+                    // reconoce: sin estos chips no se veían ni se podían quitar, y como la primera
+                    // es la del inventario, el insumo no se descontaba ni se costeaba.
+                    val unknownUnits = allowedUnits.filter { unitFamily(it) == null }
+                    if (unknownUnits.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "No reconocidas (tocá para quitarlas y elegí lb, gr…): no se descuentan ni se costean",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            unknownUnits.forEach { unit ->
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { allowedUnits = allowedUnits - unit },
+                                    label = { Text(unit) }
+                                )
+                            }
+                        }
+                    }
                     if (allowedUnitsError) {
                         Text(
                             text = "Seleccioná al menos una unidad",
@@ -486,8 +509,9 @@ fun IngredientFormScreen(
                                 )
                             } else {
                                 Text(
-                                    "Necesario para usar este insumo en recetas: el % del " +
-                                        "panadero se calcula por peso. El stock sigue en unidades."
+                                    "Necesario en recetas de pan (el % del panadero va por peso). " +
+                                        "En recetas por tanda (paches) puede quedar vacío si varía, " +
+                                        "como un manojo de hojas: se descuenta por unidad."
                                 )
                             }
                         }

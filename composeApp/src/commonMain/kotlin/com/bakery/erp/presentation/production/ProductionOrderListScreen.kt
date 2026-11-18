@@ -628,7 +628,7 @@ private fun ProductionOrderTable(
                         // Origen y destino con chips de colores distintos: de un vistazo
                         // se lee "quién pide" (azul) y "quién produce" (dorado).
                         Box(modifier = Modifier.weight(1.2f).padding(horizontal = 4.dp)) {
-                            BranchChip(order.sellingBranchName, BranchChipRole.REQUESTING)
+                            BranchChip(order.destinationLabel, BranchChipRole.REQUESTING)
                         }
                         Box(modifier = Modifier.weight(1.2f).padding(horizontal = 4.dp)) {
                             BranchChip(order.producingBranchName, BranchChipRole.PRODUCING)
@@ -1606,7 +1606,7 @@ private fun ProductionOrderCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(3.dp))
-                    BranchChip(order.sellingBranchName, BranchChipRole.REQUESTING)
+                    BranchChip(order.destinationLabel, BranchChipRole.REQUESTING)
                 }
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,

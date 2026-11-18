@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.credit
 
+import kotlinx.coroutines.flow.first
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.domain.CreditRepository
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 
 data class CreditUiState(
     val accounts: List<CreditAccount> = emptyList(),
+    /** Caja general y bancos: a dónde entra un pago cobrado por administración. Vacío = sin acceso. */
+    val moneyAccounts: List<com.bakery.erp.model.MoneyAccount> = emptyList(),
     /** Cuenta de colaborador → sucursal donde trabaja (de su ficha). La caja filtra con esto. */
     val employeeBranchByAccountId: Map<String, String> = emptyMap(),
     val selected: CreditAccount? = null,
@@ -49,8 +52,21 @@ const val MY_ACCOUNT_NO_PROFILE = "-"
  */
 class CreditViewModel(
     private val creditRepository: CreditRepository,
-    private val employeeRepository: EmployeeRepository
+    private val employeeRepository: EmployeeRepository,
+    /** Para que un pago cobrado por administración entre a caja general o a un banco. */
+    private val treasuryRepository: com.bakery.erp.domain.TreasuryRepository? = null
 ) : ViewModel() {
+
+    /** Lee la caja general y los bancos (si quien mira puede); sin permiso queda vacío. */
+    fun loadMoneyAccounts(companyId: String) {
+        val repo = treasuryRepository ?: return
+        viewModelScope.launch {
+            val list = runCatching { repo.observeAccounts(companyId).first() }.getOrElse { emptyList() }
+                .filter { it.active }
+                .sortedWith(compareBy({ if (it.kind == com.bakery.erp.model.MoneyAccountKind.CASH) 0 else 1 }, { it.sortOrder }))
+            _uiState.update { it.copy(moneyAccounts = list) }
+        }
+    }
 
     private val _uiState = MutableStateFlow(CreditUiState())
     val uiState: StateFlow<CreditUiState> = _uiState.asStateFlow()
@@ -179,18 +195,35 @@ class CreditViewModel(
      */
     fun registerPayment(
         companyId: String, account: CreditAccount, amount: Double, method: String,
-        note: String, user: User
+        note: String, user: User,
+        /** Caja general o banco donde entra el dinero; null = no entra a ninguna (ya se anotó). */
+        moneyAccount: com.bakery.erp.model.MoneyAccount? = null
     ) = write(companyId, account, CreditMovement(
         accountId = account.id,
         accountName = account.name,
         type = CreditMovementType.PAYMENT,
         amount = -amount,
         method = method,
-        description = note.ifBlank { "Pago registrado por administración" },
+        description = note.ifBlank { "Pago registrado por administración" } +
+            (moneyAccount?.let { " · entró a ${it.name}" } ?: ""),
         createdByUserId = user.id,
         createdByUserName = user.displayName,
         createdByEmployeeId = user.operatorEmployeeId
-    ), "Pago registrado")
+    ), "Pago registrado" + (moneyAccount?.let { " · entró a ${it.name}" } ?: "")) { saved ->
+        val repo = treasuryRepository ?: return@write
+        if (moneyAccount == null) return@write
+        // Mismo id que el pago: un reintento reescribe el mismo ingreso.
+        repo.addMovements(companyId, listOf(com.bakery.erp.model.TreasuryMovement(
+            id = "cobro_${saved.id}",
+            accountId = moneyAccount.id,
+            amount = amount,
+            date = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+            type = com.bakery.erp.model.TreasuryMovementType.CREDIT_COLLECTION,
+            description = "Pago de ${account.name}" + note.ifBlank { null }?.let { " · $it" }.orEmpty(),
+            createdByUserId = user.id,
+            createdByUserName = user.displayName
+        )))
+    }
 
     /**
      * Ajuste con signo: positivo aumenta la deuda (el saldo que traía del cuaderno), negativo
@@ -225,11 +258,15 @@ class CreditViewModel(
         createdByEmployeeId = user.operatorEmployeeId
     ), "Adelanto registrado")
 
-    private fun write(companyId: String, account: CreditAccount, movement: CreditMovement, okMessage: String) {
+    private fun write(
+        companyId: String, account: CreditAccount, movement: CreditMovement, okMessage: String,
+        after: suspend (CreditMovement) -> Unit = {}
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
             runCatching {
-                creditRepository.addMovement(companyId, movement)
+                val saved = creditRepository.addMovement(companyId, movement)
+                after(saved)
                 creditRepository.getAccount(companyId, account.id) to
                     creditRepository.getMovements(companyId, account.id)
             }.onSuccess { (fresh, movements) ->

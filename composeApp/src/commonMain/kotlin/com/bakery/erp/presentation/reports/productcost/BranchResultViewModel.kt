@@ -17,6 +17,8 @@ import com.bakery.erp.domain.deliveryMonthCost
 import com.bakery.erp.domain.deliveryPayroll
 import com.bakery.erp.domain.storeDeliveries
 import com.bakery.erp.model.PurchaseStatus
+import com.bakery.erp.model.costPerStockUnit
+import com.bakery.erp.model.isIngredientBacked
 import com.bakery.erp.model.nextPeriod
 import com.bakery.erp.model.previousPeriod
 import kotlinx.coroutines.async
@@ -62,7 +64,14 @@ class BranchResultViewModel(
     private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository,
     // Estado de resultados: costos fijos del presupuesto aún sin anotar y el sueldo del dueño.
     private val fixedBudgetRepository: com.bakery.erp.domain.FixedBudgetRepository,
-    private val treasuryRepository: com.bakery.erp.domain.TreasuryRepository
+    private val treasuryRepository: com.bakery.erp.domain.TreasuryRepository,
+    private val costSplitRepository: com.bakery.erp.domain.CostSplitRepository,
+    private val attendanceRepository: com.bakery.erp.domain.AttendanceRepository,
+    // Huevo y leche vendidos (costo de la tienda) y lo que se lleva la cocina del restaurante.
+    private val productRepository: com.bakery.erp.domain.ProductRepository,
+    private val ingredientRepository: com.bakery.erp.domain.IngredientRepository,
+    private val counterRemovalRepository: com.bakery.erp.domain.CounterRemovalRepository,
+    private val finishedStockRepository: com.bakery.erp.domain.FinishedStockRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BranchResultUiState(period = currentMonth()))
@@ -108,6 +117,35 @@ class BranchResultViewModel(
         // Solo el dueño lee la tesorería: para los demás el sueldo pendiente sale en 0.
         val ownerSalaryD = async { runCatching { treasuryRepository.getSettings(companyId).ownerSalary }.getOrElse { 0.0 } }
         // Solo las compras del mes ya recibidas; sus líneas dicen qué es reventa y qué insumo.
+        // Costo del huevo y la leche vendidos en caja: unidades vendidas × lo que consume cada
+        // una del insumo × su costo. Al costo de hoy: el resumen diario no guarda costo.
+        val ingredientSoldCostD = async {
+            runCatching {
+                val backed = productRepository.getProducts(companyId).filter { it.isIngredientBacked }
+                if (backed.isEmpty()) return@runCatching emptyMap<String, Double>()
+                val unitCost = ingredientRepository.getIngredients(companyId).associate { it.id to it.costPerStockUnit() }
+                salesD.await().byBranch.associate { stat ->
+                    stat.branchId to backed.sumOf { p ->
+                        (stat.unitsByProduct[p.id] ?: 0.0) *
+                            (p.ingredientUnitsPerSale.takeIf { it > 0.0 } ?: 1.0) *
+                            (unitCost[p.linkedIngredientId] ?: 0.0)
+                    }
+                }.filterValues { it != 0.0 }
+            }.getOrElse { emptyMap() }
+        }
+        // Lo que la cocina sacó del mostrador: el pan por el Kardex, el huevo por las salidas.
+        val restaurantSuppliesD = async {
+            runCatching {
+                val bread = finishedStockRepository.restaurantConsumptionCostInRange(companyId, from, until)
+                val eggs = counterRemovalRepository.getByKind(companyId, com.bakery.erp.model.CounterRemovalKind.RESTAURANT)
+                    .filter { it.createdAt in from until until }
+                    .groupBy { it.branchId }
+                    .mapValues { (_, l) -> l.sumOf { r -> r.lines.filter { it.isIngredientBacked }.sumOf { it.costValue } } }
+                (bread.keys + eggs.keys).associateWith {
+                    com.bakery.erp.domain.RestaurantSupply(bread = bread[it] ?: 0.0, ingredients = eggs[it] ?: 0.0)
+                }
+            }.getOrElse { emptyMap() }
+        }
         val purchases = purchaseRepository.getPurchases(companyId)
             .filter { it.date in from until until && it.status != PurchaseStatus.PENDING_RECEIPT }
             .map { p -> async { p to purchaseRepository.getLines(companyId, p.id) } }
@@ -123,12 +161,20 @@ class BranchResultViewModel(
 
         val notes = notesD.await()
         val expenses = expensesD.await() + posFees
-        val employees = employeesD.await()
+        val splits = runCatching { costSplitRepository.getSplits(companyId) }.getOrElse { emptyList() }
+            .associateBy { it.branchId }
+        val employees = employeesD.await().withWorkedDays(attendanceRepository, companyId, period)
         val payroll = payrollD.await()
         val (deliveryPay, deliveryPeople) = deliveryPayroll(employees, payroll)
         val delivery = deliveryMonthCost(deliveryExpenses(expenses), deliveryPay, deliveryPeople, storeDeliveries(notes, tz))
 
-        val salesByBranch = salesD.await().byBranch.associate { it.branchId to it.total }
+        val salesStats = salesD.await().byBranch
+        val salesByBranch = salesStats.associate { it.branchId to it.total }
+        val restaurantSales = salesStats.associate {
+            it.branchId to (it.byChannel[com.bakery.erp.model.SalesChannel.RESTAURANT] ?: 0.0)
+        }.filterValues { it != 0.0 }
+        val ingredientSoldCost = ingredientSoldCostD.await()
+        val restaurantSupplies = restaurantSuppliesD.await()
         val statement = com.bakery.erp.domain.incomeStatement(
             sales = salesByBranch.values.sum(),
             purchases = purchases,
@@ -161,7 +207,11 @@ class BranchResultViewModel(
                 employees = employees,
                 payrollRecords = payroll,
                 delivery = delivery,
-                transfers = transfersD.await()
+                transfers = transfersD.await(),
+                splits = splits,
+                restaurantSalesByBranch = restaurantSales,
+                ingredientSoldCost = ingredientSoldCost,
+                restaurantSupplies = restaurantSupplies
             ),
             standardCostFrozen = frozenD.await() != null
         )

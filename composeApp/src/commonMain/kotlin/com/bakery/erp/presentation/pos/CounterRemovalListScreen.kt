@@ -167,7 +167,8 @@ fun CounterRemovalListScreen(
                                     CounterRemovalKind.ACCIDENT to "Accidentes", CounterRemovalKind.COURTESY to "Regalos",
                                     CounterRemovalKind.STAFF_BREAD to "Pan de colaborador",
                                     CounterRemovalKind.ADMIN_ACCOUNT to "Administrador",
-                                    CounterRemovalKind.RESTAURANT to "Restaurante"
+                                    CounterRemovalKind.RESTAURANT to "Restaurante",
+                                    CounterRemovalKind.FOR_PACHES to "Paches"
                                 ).forEach { (k, label) ->
                                     FilterChip(selected = kindFilter == k, onClick = { kindFilter = k }, label = { Text(label) })
                                 }
@@ -309,7 +310,8 @@ private fun RemovalCard(
                         when (r.kind) {
                             CounterRemovalKind.ACCIDENT -> if (r.forgiven) ChipTone.NEUTRAL else ChipTone.DANGER
                             CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD -> ChipTone.BRAND
-                            CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT -> ChipTone.NEUTRAL
+                            CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT,
+                            CounterRemovalKind.FOR_PACHES -> ChipTone.NEUTRAL
                             else -> ChipTone.ATTENTION
                         }
                     )

@@ -60,6 +60,7 @@ import com.bakery.erp.ui.ImagePickerButton
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmtMoney
 import com.bakery.erp.util.fmtTrim
+import com.bakery.erp.model.area
 
 /**
  * "Sacar de estantería" (antes "Sacar del mostrador", que no se entendía): primero ¿qué pasó?, después qué y cuánto, y el control propio de
@@ -144,6 +145,10 @@ fun CounterRemovalDialog(
                 val k = kind
                 if (k == null) {
                     KindChoice(
+                        // Solo la planta de los paches: produce y tiene paches asignados.
+                        isPacheriaPlant = products.any {
+                            it.area == com.bakery.erp.model.ProductionArea.PACHERIA && it.id in state.producingAssignedIds
+                        },
                         quota = state.courtesyQuota,
                         used = state.courtesyUsedToday,
                         staffBreadLimit = state.staffBreadLimit,
@@ -261,6 +266,14 @@ fun CounterRemovalDialog(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
+                    CounterRemovalKind.FOR_PACHES -> {
+                        Text(
+                            (if (draft.totalCost > 0.0) "Q ${draft.totalCost.fmtMoney(2)} a costo. " else "Sale a costo. ") +
+                                "Es pan de la tienda que va a la receta de los paches; el de la merma no se anota aquí.",
+                            color = BrandColors.TextSlate,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     CounterRemovalKind.RESTAURANT -> {
                         Text(
                             (if (draft.totalCost > 0.0) "Q ${draft.totalCost.fmtMoney(2)} a costo. " else "Sale a costo. ") +
@@ -295,6 +308,7 @@ fun CounterRemovalDialog(
                             CounterRemovalKind.STAFF_BREAD -> "Ej: para el almuerzo"
                             CounterRemovalKind.SPOILED -> "Ej: pan de ayer, ya estaba duro"
                             CounterRemovalKind.RESTAURANT -> "Ej: para los desayunos"
+                            CounterRemovalKind.FOR_PACHES -> "Ej: paches del jueves"
                             else -> "Ej: venían aplastados en la canasta"
                         })
                     },
@@ -334,11 +348,13 @@ private fun kindTitle(kind: String) = when (kind) {
     CounterRemovalKind.STAFF_BREAD -> "Pan de colaborador"
     CounterRemovalKind.ADMIN_ACCOUNT -> "A cuenta del administrador"
     CounterRemovalKind.RESTAURANT -> "Sacar para restaurante"
+    CounterRemovalKind.FOR_PACHES -> "Para paches"
     else -> "Lo regalé"
 }
 
 @Composable
 private fun KindChoice(
+    isPacheriaPlant: Boolean,
     quota: Double,
     used: Double,
     staffBreadLimit: Double,
@@ -395,6 +411,11 @@ private fun KindChoice(
         title = "Para restaurante",
         body = "Lo que la cocina se lleva del mostrador, como el cartón de huevos. Sale a costo.",
         onClick = { onPick(CounterRemovalKind.RESTAURANT) }
+    )
+    if (isPacheriaPlant) KindOption(
+        title = "Para paches",
+        body = "Pan de la tienda que las pacheras usan en la receta, como el francés. Sale a costo.",
+        onClick = { onPick(CounterRemovalKind.FOR_PACHES) }
     )
 }
 
