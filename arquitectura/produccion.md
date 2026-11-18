@@ -640,6 +640,10 @@ manda hacer antes de que se acaben y las sucursales piden de lo que ya hay. Lóg
   - Pedido: `RecipeRef.orderBatch` (`Recipe.orderBatchFor`) → `BatchStepper` "− 2 +" y la fila dice
     "2 quintales = 292 bolsa". Se guarda en piezas (tandas × rendimiento): lote, despacho e
     inventario no cambian. Lo que llega siempre es múltiplo, así que no sale el diálogo de sobrante.
+  - **Solo en el pedido de la planta a sí misma** (`batchOrderingEnabled`: vendedora == productora).
+    Quién lo ve lo decide `isMadeForStock` + la planta que lo tiene asignado (`isOrderableIn`); la
+    guarda es por si un producto por tanda queda sin marcar: otra sucursal lo pediría por pieza.
+  - El encabezado de esa masa va en `AccentSoft` con borde naranja y chip sólido "Por quintal".
   - Completar lote: esas líneas **no se rellenan** con lo planeado; campo abierto y vacío con
     "Se hizo 2 quintales · esperado 292. Cuéntalos." y el botón no se habilita hasta contarlas.
     El 146 no es el teórico (176.5 % × 100 lb / 524 g = 153): es lo que de verdad sale.

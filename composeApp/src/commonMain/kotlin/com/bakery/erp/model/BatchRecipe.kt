@@ -64,6 +64,8 @@ data class OrderBatch(val spec: BatchSpec, val unitsPerBatch: Double) {
     fun unitsFor(batches: Int): Double = batches.coerceAtLeast(0) * unitsPerBatch
     /** "2 quintales" */
     fun label(batches: Int): String = spec.label(batches)
+    /** "quintal", "receta": cómo se llama una tanda. */
+    val unitName: String get() = spec.unitName.trim().ifEmpty { "tanda" }
 }
 
 /** Componente que es un producto del inventario (pan molde), no un insumo. */

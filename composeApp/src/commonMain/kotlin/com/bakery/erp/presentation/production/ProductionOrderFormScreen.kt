@@ -636,6 +636,14 @@ fun ProductionOrderFormScreen(
                 onNotesChange = { notesText = it },
                 products = displayProducts,
                 recipeRefByProductId = state.recipeRefByProductId,
+                // Por tanda solo en el pedido de la planta a sí misma: lo que se hace de
+                // antemano lo produce y lo guarda ella. Cualquier otra sucursal, si llegara a
+                // ver el producto, lo pediría por pieza como siempre.
+                batchOrderingEnabled = run {
+                    val selling = if (isEdit) state.selectedOrder?.sellingBranchId else selectedSellingBranch?.id
+                    val producing = if (isEdit) state.selectedOrder?.producingBranchId else selectedProducingBranch?.id
+                    !selling.isNullOrEmpty() && selling == producing
+                },
                 searchQuery = searchQuery,
                 onSearchChange = { searchQuery = it },
                 draftLines = state.draftOrderLines,
@@ -1058,6 +1066,8 @@ private fun OrderFormStep2(
     products: List<Product>,
     /** `productId` → masa, para agrupar la lista por tipo de masa. */
     recipeRefByProductId: Map<String, RecipeRef>,
+    /** Pedido de la planta a sí misma: lo que se hace por tanda se pide en tandas. */
+    batchOrderingEnabled: Boolean = false,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     draftLines: List<ProductionOrderLine>,
@@ -1205,6 +1215,9 @@ private fun OrderFormStep2(
                             RecipeGroupHeader(
                                 title = group.title,
                                 productCount = group.items.size,
+                                batchUnitName = if (!batchOrderingEnabled) null else group.items
+                                    .firstNotNullOfOrNull { recipeRefByProductId[it.id]?.orderBatch }
+                                    ?.unitName,
                                 // Los especiales de esta masa suman acá aunque no
                                 // tengan fila propia en la lista: es el mismo número
                                 // que después decide si la amasada llega al mínimo,
@@ -1229,7 +1242,8 @@ private fun OrderFormStep2(
                             ProductOrderRow(
                                 product = product,
                                 quantity = existingLine?.requestedQuantity ?: 0.0,
-                                orderBatch = recipeRefByProductId[product.id]?.orderBatch,
+                                orderBatch = recipeRefByProductId[product.id]?.orderBatch
+                                    ?.takeIf { batchOrderingEnabled },
                                 expectedQuantity = expectedQuantityByProduct[product.id],
                                 rainExtraUnits = rainExtraUnitsByProduct[product.id] ?: 0,
                                 stockInfo = stockOrderInfoByProduct[product.id],
@@ -1693,13 +1707,16 @@ private fun groupReviewLinesByRecipe(
 private fun RecipeGroupHeader(
     title: String,
     productCount: Int,
+    /** La masa se pide por tanda entera ("quintal", "receta"): distintivo y color propio. */
+    batchUnitName: String? = null,
     unitsInOrder: Int,
     collapsed: Boolean,
     onToggle: () -> Unit
 ) {
     Surface(
-        color = Color(0xFFEAF3F8),
+        color = if (batchUnitName != null) BrandColors.AccentSoft else Color(0xFFEAF3F8),
         shape = RoundedCornerShape(8.dp),
+        border = if (batchUnitName != null) BorderStroke(1.dp, BrandColors.Accent) else null,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle)
     ) {
         Row(
@@ -1725,6 +1742,14 @@ private fun RecipeGroupHeader(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (batchUnitName != null) {
+                com.bakery.erp.ui.theme.BrandChip(
+                    text = "Por $batchUnitName",
+                    tone = com.bakery.erp.ui.theme.ChipTone.ATTENTION,
+                    emphasis = com.bakery.erp.ui.theme.ChipEmphasis.SOLID
+                )
+                Spacer(Modifier.width(6.dp))
             }
             if (unitsInOrder > 0) {
                 Surface(shape = RoundedCornerShape(20.dp), color = BrandColors.Accent) {
