@@ -42,6 +42,13 @@ data class Recipe(
      * `false` = la tanda va siempre entera (la bandeja de torta). Ver [BatchSpec.factorFor].
      */
     val batchProportional: Boolean = false,
+    /**
+     * Se pide en tandas enteras y no en piezas (pan molde por quintal, galletas por receta): el
+     * pedido muestra "Quintales − 2 + = 292" y el sistema multiplica, para que nadie tenga que
+     * saberse de memoria cuánto sale de cada receta. Solo receta por tanda no proporcional.
+     * Ver [orderBatchFor] en `model/BatchRecipe.kt`.
+     */
+    val orderByBatch: Boolean = false,
     val active: Boolean = true,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,

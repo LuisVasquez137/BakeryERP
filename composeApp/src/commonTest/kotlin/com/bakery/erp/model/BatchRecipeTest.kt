@@ -248,4 +248,22 @@ class BatchRecipeTest {
         assertTrue(usage.unconvertible.isEmpty())
         assertEquals(4.0, gramsToUnitOrNull(usage.ingredientGrams.getValue("mx"), "unidad", maxan.countingWeightGrams))
     }
+
+    // Pan molde por quintal: se pide en tandas y el sistema multiplica (146 por quintal).
+    @Test
+    fun orderBatchMultipliesWholeBatches() {
+        val molde = Recipe(
+            id = "molde", name = "Pan Molde", inputMode = RECIPE_MODE_BATCH,
+            batchYield = 146.0, batchUnitName = "quintal", orderByBatch = true,
+            yields = listOf(RecipeYield(id = "y", productId = "pm", productName = "Pan de molde"))
+        )
+        val ob = assertNotNull(molde.orderBatchFor("pm"))
+        assertEquals(438.0, ob.unitsFor(3))
+        assertEquals(2, ob.batchesIn(292.0))
+        assertEquals(0, ob.batchesIn(0.0))
+        assertEquals("2 quintales", ob.label(2))
+        // Sin la marca, o si se escala a lo pedido, se sigue pidiendo por pieza.
+        assertEquals(null, molde.copy(orderByBatch = false).orderBatchFor("pm"))
+        assertEquals(null, molde.copy(batchProportional = true).orderBatchFor("pm"))
+    }
 }

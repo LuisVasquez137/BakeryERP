@@ -117,11 +117,17 @@ import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.batchUsage
 import com.bakery.erp.model.recipePiecesFor
 import com.bakery.erp.model.isBatch
+import com.bakery.erp.model.orderBatchFor
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.model.scaledBatchText
 
 /** Referencia liviana a la masa de la que sale un producto. */
-data class RecipeRef(val id: String, val name: String)
+data class RecipeRef(
+    val id: String,
+    val name: String,
+    /** El producto se pide en tandas enteras (pan molde por quintal); null = por pieza. */
+    val orderBatch: com.bakery.erp.model.OrderBatch? = null
+)
 
 data class ProductionUiState(
     // ── Lista de pedidos ──────────────────────────────────────────────────────
@@ -1572,8 +1578,9 @@ class ProductionViewModel(
         }.getOrElse { emptyList() }
         val refs = buildMap {
             recipes.forEach { recipe ->
-                val ref = RecipeRef(recipe.id, recipe.name)
-                recipe.yields.forEach { y -> put(y.productId, ref) }
+                recipe.yields.forEach { y ->
+                    put(y.productId, RecipeRef(recipe.id, recipe.name, recipe.orderBatchFor(y.productId)))
+                }
             }
         }
         if (refs.isNotEmpty()) {

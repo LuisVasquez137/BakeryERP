@@ -630,8 +630,19 @@ manda hacer antes de que se acaben y las sucursales piden de lo que ya hay. Lóg
   despacho a sí misma ("Marcar como recibida en mostrador") lo deja en el inventario de la
   planta. **Se quitó el "Lote para existencia" aparte** (el dueño lo pidió así: "no por
   aparte"); `ProductionLot.isForStock` y sus guardas quedan solo para leer lotes viejos.
-- **Se pide por unidad, como todo** (la receta escalada sale de las unidades × peso en
-  crudo). Se probó pedir por quintal y el dueño lo descartó el 18 oct: no lo agregues de nuevo.
+- **Se pide por tanda entera (18 nov 2026; reemplaza "por unidad" del 18 oct).** El dueño lo
+  retomó: en temporada alta la encargada tenía que multiplicar 146 × quintales de cabeza, y el
+  campo de piezas aceptaba cualquier número (160 de un quintal, imposible a 18.5 oz). Ahora es
+  una **receta por tanda** (`BATCH`, el mismo mecanismo de la torta de leche) con
+  `Recipe.orderByBatch`: "Pan Molde" = 1 quintal, salen 146 (script
+  `functions/tools/pan-molde-by-quintal-2026-11-18.js`; las cantidades ya estaban por quintal).
+  Galletas, chiquiadores, espumillas y roscas van igual, "por receta", cuando se ingresen.
+  - Pedido: `RecipeRef.orderBatch` (`Recipe.orderBatchFor`) → `BatchStepper` "− 2 +" y la fila dice
+    "2 quintales = 292 bolsa". Se guarda en piezas (tandas × rendimiento): lote, despacho e
+    inventario no cambian. Lo que llega siempre es múltiplo, así que no sale el diálogo de sobrante.
+  - Completar lote: esas líneas **no se rellenan** con lo planeado; campo abierto y vacío con
+    "Se hizo 2 quintales · esperado 292. Cuéntalos." y el botón no se habilita hasta contarlas.
+    El 146 no es el teórico (176.5 % × 100 lb / 524 g = 153): es lo que de verdad sale.
   La fila muestra "Hay 12 · mínimo 20" (`StockOrderInfo`, `loadStockOrderInfo`).
 - **Aviso en el Home** (`AlertTarget.STOCK_REPLENISHMENT`, permiso `MANAGE_PRODUCTION_LOTS`):
   "Toca hacer Pan molde — quedan 12 de 20 (Bombero)". Sin mínimo no avisa nunca.

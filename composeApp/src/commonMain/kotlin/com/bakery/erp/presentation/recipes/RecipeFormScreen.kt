@@ -453,6 +453,7 @@ private fun RecipeFormContent(
     }
     var batchUnitName by rememberSaveable { mutableStateOf(existing?.batchUnitName ?: "") }
     var batchProportional by rememberSaveable { mutableStateOf(existing?.batchProportional ?: false) }
+    var orderByBatch by rememberSaveable { mutableStateOf(existing?.orderByBatch ?: false) }
     var showProductComponentPicker by remember { mutableStateOf(false) }
     var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
     // Mínimo de la amasadora, en libras (internamente gramos). Vacío = sin mínimo.
@@ -570,6 +571,7 @@ private fun RecipeFormContent(
                 batchYield.replace(',', '.').toDoubleOrNull() ?: 0.0 else 0.0,
             batchUnitName = if (inputMode == RECIPE_MODE_BATCH) batchUnitName.trim() else "",
             batchProportional = inputMode == RECIPE_MODE_BATCH && batchProportional,
+            orderByBatch = inputMode == RECIPE_MODE_BATCH && !batchProportional && orderByBatch,
             active = active,
             components = builtComponents,
             steps = builtSteps,
@@ -931,7 +933,9 @@ private fun RecipeFormContent(
                     unitName = batchUnitName,
                     onUnitNameChange = { batchUnitName = it },
                     proportional = batchProportional,
-                    onProportionalChange = { batchProportional = it }
+                    onProportionalChange = { batchProportional = it },
+                    orderByBatch = orderByBatch,
+                    onOrderByBatchChange = { orderByBatch = it }
                 )
             }
 
@@ -1410,7 +1414,9 @@ private fun BatchYieldSection(
     unitName: String,
     onUnitNameChange: (String) -> Unit,
     proportional: Boolean,
-    onProportionalChange: (Boolean) -> Unit
+    onProportionalChange: (Boolean) -> Unit,
+    orderByBatch: Boolean,
+    onOrderByBatchChange: (Boolean) -> Unit
 ) {
     val decimal = Regex("^\\d*[.,]?\\d*$")
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1451,8 +1457,27 @@ private fun BatchYieldSection(
                 )
             }
         }
+        if (!proportional) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onOrderByBatchChange(!orderByBatch) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = orderByBatch, onCheckedChange = onOrderByBatchChange)
+                Column(Modifier.weight(1f)) {
+                    Text("Se pide por ${unit} entera", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "En el pedido se pide por $unit (1, 2, 3…) y el sistema calcula las piezas " +
+                            "(pan molde por quintal, galletas por receta). Al terminar el lote el " +
+                            "panadero cuenta las que salieron.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
         Text(
             if (proportional) "La receta se multiplica por lo que pidan las sucursales; no sobra nada que repartir."
+            else if (orderByBatch) "Se pide de $unit en $unit: nunca sobra nada que repartir."
             else "Siempre se hace la $unit entera. Las sucursales piden los que quieran; al armar el " +
                 "lote, si lo pedido no completa la $unit, la encargada reparte lo que sobra " +
                 "o lo deja en la planta.",

@@ -62,6 +62,8 @@ fun ProductionLotCompleteScreen(
     }
     LaunchedEffect(companyId) {
         if (companyId.isNotEmpty()) productViewModel.loadProducts(companyId)
+        // Para saber qué se pidió por tanda (pan molde por quintal): eso lo cuenta el panadero.
+        if (companyId.isNotEmpty()) viewModel.loadRecipeRefByProductIdIfNeeded(companyId)
     }
     LaunchedEffect(productState.productList) {
         viewModel.updateProductsCache(productState.productList)
@@ -98,9 +100,23 @@ fun ProductionLotCompleteScreen(
     // Prefill una sola vez por carga: si una línea tiene producedQuantity = 0 y
     // plannedQuantity > 0, asumimos "salió lo mismo que se pidió" (el panadero
     // no registró durante el turno). Quedan editables si difiere.
-    LaunchedEffect(lines.size, prefilled) {
-        if (!prefilled && lines.isNotEmpty()) {
+    // Lo que se pide por tanda (pan molde por quintal, galletas por receta) NO se rellena: lo que
+    // sale varía y el panadero tiene que contarlo. Rellenarlo con lo esperado era dejar pasar
+    // cualquier número sin que nadie contara.
+    val batchHintByLineId = remember(lines, state.recipeRefByProductId) {
+        lines.mapNotNull { line ->
+            val ob = state.recipeRefByProductId[line.productId]?.orderBatch ?: return@mapNotNull null
+            val n = ob.batchesIn(line.plannedQuantity)
+            line.id to "Se hizo ${ob.label(n)} · esperado ${line.plannedQuantity.toInt()}. Cuéntalos."
+        }.toMap()
+    }
+    val uncountedBatchLines = lines.count {
+        it.id in batchHintByLineId && it.producedQuantity + it.extraQuantity <= 0.0
+    }
+    LaunchedEffect(lines.size, prefilled, state.recipeRefByProductId.isNotEmpty()) {
+        if (!prefilled && lines.isNotEmpty() && state.recipeRefByProductId.isNotEmpty()) {
             lines.forEach { line ->
+                if (line.id in batchHintByLineId) return@forEach
                 if (line.producedQuantity == 0.0 && line.plannedQuantity > 0.0) {
                     viewModel.updateEditableLotLine(
                         line.copy(producedQuantity = line.plannedQuantity)
@@ -253,6 +269,7 @@ fun ProductionLotCompleteScreen(
                     CompleteTable(
                         lines = lines,
                         editMode = editMode,
+                        batchHintByLineId = batchHintByLineId,
                         onProducedQuantityChange = { line, qty ->
                             viewModel.setPhysicalCount(line, qty)
                         },
@@ -268,6 +285,7 @@ fun ProductionLotCompleteScreen(
                             LotLineSummaryCard(
                                 line = line,
                                 editMode = editMode,
+                                batchHint = batchHintByLineId[line.id],
                                 onProducedQuantityChange = { qty ->
                                     viewModel.setPhysicalCount(line, qty)
                                 }
@@ -278,13 +296,24 @@ fun ProductionLotCompleteScreen(
 
                 // Botón confirmar fijo abajo.
                 Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { showConfirmDialog = true },
-                        modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                        enabled = !state.isLoading && lines.isNotEmpty()
-                    ) {
-                        Text("Terminar lote y descontar stock", fontWeight = FontWeight.Bold)
+                    Column {
+                        if (uncountedBatchLines > 0) {
+                            Text(
+                                "Falta contar $uncountedBatchLines producto(s) que se hacen por tanda.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BrandColors.AccentDeep,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                            )
+                        }
+                        Button(
+                            onClick = { showConfirmDialog = true },
+                            modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                            enabled = !state.isLoading && lines.isNotEmpty() && uncountedBatchLines == 0
+                        ) {
+                            Text("Terminar lote y descontar stock", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -343,6 +372,7 @@ private fun CompletingLotOverlay() {
 private fun CompleteTable(
     lines: List<ProductionLotLine>,
     editMode: Boolean,
+    batchHintByLineId: Map<String, String>,
     onProducedQuantityChange: (ProductionLotLine, Double) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -385,6 +415,7 @@ private fun CompleteTable(
             CompleteTableRow(
                 line = line,
                 editMode = editMode,
+                batchHint = batchHintByLineId[line.id],
                 rowBg = if (index % 2 == 0) Color.White else Color(0xFFFBF9F3),
                 onProducedQuantityChange = { qty -> onProducedQuantityChange(line, qty) }
             )
@@ -397,6 +428,8 @@ private fun CompleteTable(
 private fun CompleteTableRow(
     line: ProductionLotLine,
     editMode: Boolean,
+    /** Se pidió por tanda: el panadero cuenta siempre (campo abierto y vacío). */
+    batchHint: String? = null,
     rowBg: Color,
     onProducedQuantityChange: (Double) -> Unit
 ) {
@@ -428,6 +461,10 @@ private fun CompleteTableRow(
                 if (line.productUnit.isNotEmpty()) {
                     Text(line.productUnit, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                 }
+                if (batchHint != null) {
+                    Text(batchHint, style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold, color = BrandColors.AccentDeep)
+                }
             }
             Text(
                 line.recipeName.ifEmpty { "—" },
@@ -442,8 +479,10 @@ private fun CompleteTableRow(
                 color = Color(0xFF555555),
                 modifier = Modifier.width(80.dp)
             )
-            if (editMode) {
-                var qtyText by remember(line.id) { mutableStateOf(produced.toString()) }
+            if (editMode || batchHint != null) {
+                var qtyText by remember(line.id) {
+                    mutableStateOf(if (batchHint != null && produced <= 0) "" else produced.toString())
+                }
                 OutlinedTextField(
                     value = qtyText,
                     onValueChange = { text ->
@@ -451,6 +490,7 @@ private fun CompleteTableRow(
                         qtyText = filtered
                         onProducedQuantityChange(filtered.toDoubleOrNull() ?: 0.0)
                     },
+                    placeholder = if (batchHint != null) ({ Text("¿Cuántos?") }) else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.width(120.dp),
@@ -484,6 +524,8 @@ private fun CompleteTableRow(
 private fun LotLineSummaryCard(
     line: ProductionLotLine,
     editMode: Boolean,
+    /** Se pidió por tanda: el panadero cuenta siempre (campo abierto y vacío). */
+    batchHint: String? = null,
     onProducedQuantityChange: (Double) -> Unit
 ) {
     val planned = line.plannedQuantity.toInt()
@@ -516,9 +558,15 @@ private fun LotLineSummaryCard(
                             color = Color(0xFF1565C0)
                         )
                     }
+                    if (batchHint != null) {
+                        Text(batchHint, style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold, color = BrandColors.AccentDeep)
+                    }
                 }
-                if (editMode) {
-                    var qtyText by remember(line.id) { mutableStateOf(produced.toString()) }
+                if (editMode || batchHint != null) {
+                    var qtyText by remember(line.id) {
+                        mutableStateOf(if (batchHint != null && produced <= 0) "" else produced.toString())
+                    }
                     OutlinedTextField(
                         value = qtyText,
                         onValueChange = { text ->
@@ -527,6 +575,7 @@ private fun LotLineSummaryCard(
                             onProducedQuantityChange(filtered.toDoubleOrNull() ?: 0.0)
                         },
                         label = { Text("Real") },
+                        placeholder = if (batchHint != null) ({ Text("¿Cuántos?") }) else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.width(110.dp),
                         singleLine = true,

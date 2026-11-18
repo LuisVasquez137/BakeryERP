@@ -130,6 +130,9 @@ sistema le da la masa a batir. Lógica pura en `model/BakePlan.kt` (`BakePlanTes
 - **Lote**: sin peso en crudo (`linesMissingRawWeight` lo excluye), panel con "2 bandejas · salen 70" y cantidades en su unidad (`ScaledRecipeRow.displayQuantity`). Bandejas = `batchesFor` (la más cercana: contar 34 o 36 sigue siendo una). `completeLot` agrupa por receta, descuenta insumos al mismo agregado y el pan molde del terminado de la planta (`TRANSFORMACION` + referencia `PRODUCTION_LOT`, a su costo promedio; si no alcanza avisa, no bloquea).
 - **Costo**: `productMaterialCost` = (insumos + productos a su costo de receta) ÷ `batchYield`.
 - Pendiente: en planta de 2 turnos el reparto por turnos parte la torta y cada turno pide completar su bandeja.
+- **"Se pide por {tanda} entera"** (`Recipe.orderByBatch`, 18 nov 2026, solo no proporcional): en el
+  pedido se pide en tandas y no en piezas (pan molde por quintal, galletas por receta) y el panadero
+  cuenta lo que salió al completar el lote. Ver "Producción para existencia" en `produccion.md`.
 
 **Legacy**: si existe `stages/` con `stageId≠""`, `FirebaseRecipeRepository.getRecipe` hidrata `recipe.stages` Y aplana en `components`/`steps`. Al editar y guardar, persiste plana; los docs viejos de `stages/` quedan huérfanos.
 

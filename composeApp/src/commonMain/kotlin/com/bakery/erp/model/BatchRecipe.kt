@@ -46,6 +46,26 @@ fun Recipe.recipePiecesFor(productId: String, quantity: Double): Double {
     return if (own <= 0.0 || own == spec.fullYield) quantity else quantity * spec.fullYield / own
 }
 
+/**
+ * Cómo se pide [productId] cuando su receta se pide por tanda entera ([Recipe.orderByBatch]):
+ * nombre de la tanda y piezas que salen de una. null = se pide por pieza, como todo.
+ */
+fun Recipe.orderBatchFor(productId: String): OrderBatch? {
+    val spec = batchSpec ?: return null
+    if (!orderByBatch || spec.proportional) return null
+    val units = recipeUnitsFor(productId)
+    return if (units > 0.0) OrderBatch(spec, units) else null
+}
+
+/** Tanda en que se pide un producto: "quintal" de 146 moldes. */
+data class OrderBatch(val spec: BatchSpec, val unitsPerBatch: Double) {
+    /** Tandas enteras a las que corresponden [quantity] piezas ya pedidas (0 si nada). */
+    fun batchesIn(quantity: Double): Int = spec.batchesFor(quantity)
+    fun unitsFor(batches: Int): Double = batches.coerceAtLeast(0) * unitsPerBatch
+    /** "2 quintales" */
+    fun label(batches: Int): String = spec.label(batches)
+}
+
 /** Componente que es un producto del inventario (pan molde), no un insumo. */
 val RecipeComponent.isProduct: Boolean get() = productId.isNotEmpty()
 

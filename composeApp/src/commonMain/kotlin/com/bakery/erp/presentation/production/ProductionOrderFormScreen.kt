@@ -17,7 +17,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ExpandLess
@@ -1227,6 +1229,7 @@ private fun OrderFormStep2(
                             ProductOrderRow(
                                 product = product,
                                 quantity = existingLine?.requestedQuantity ?: 0.0,
+                                orderBatch = recipeRefByProductId[product.id]?.orderBatch,
                                 expectedQuantity = expectedQuantityByProduct[product.id],
                                 rainExtraUnits = rainExtraUnitsByProduct[product.id] ?: 0,
                                 stockInfo = stockOrderInfoByProduct[product.id],
@@ -1769,6 +1772,8 @@ private fun ProductOrderRow(
     product: Product,
     quantity: Double,
     onQuantityChange: (Double) -> Unit,
+    /** Se pide en tandas enteras (pan molde por quintal): contador en vez de campo de piezas. */
+    orderBatch: com.bakery.erp.model.OrderBatch? = null,
     /** Cantidad típica histórica de este producto ese día (null = sin historial suficiente). */
     expectedQuantity: Double? = null,
     /** Unidades de más (de las ya sugeridas) por el ajuste de lluvia — 0 = no aplica a este producto. */
@@ -1833,7 +1838,12 @@ private fun ProductOrderRow(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                OutlinedTextField(
+                if (orderBatch != null) {
+                    BatchStepper(
+                        batches = orderBatch.batchesIn(quantity),
+                        onChange = { n -> onQuantityChange(orderBatch.unitsFor(n)) }
+                    )
+                } else OutlinedTextField(
                     value = qtyText,
                     onValueChange = { text ->
                         qtyText = text
@@ -1853,7 +1863,18 @@ private fun ProductOrderRow(
                     singleLine = true
                 )
             }
-            if (unusualMessage != null) {
+            if (orderBatch != null) {
+                val n = orderBatch.batchesIn(quantity)
+                Text(
+                    if (n > 0) "${orderBatch.label(n)} = ${orderBatch.unitsFor(n).fmtTrim(0)} ${product.unit}"
+                    else "1 ${orderBatch.label(1).substringAfter(' ')} = ${orderBatch.unitsPerBatch.fmtTrim(0)} ${product.unit}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (n > 0) BrandColors.Primary else BrandColors.MutedSlate,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            if (unusualMessage != null && orderBatch == null) {
                 Text(
                     "⚠ $unusualMessage",
                     style = MaterialTheme.typography.labelSmall,
@@ -1871,6 +1892,30 @@ private fun ProductOrderRow(
                     onChange = onEarlyShiftChange
                 )
             }
+        }
+    }
+}
+
+/**
+ * Tandas enteras de un producto que se pide por tanda: − 2 +. Las piezas las calcula la fila
+ * ("2 quintales = 292 moldes"); así nadie multiplica de cabeza en temporada alta.
+ */
+@Composable
+private fun BatchStepper(batches: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onChange(batches - 1) }, enabled = batches > 0) {
+            Icon(Icons.Default.Remove, contentDescription = "Una tanda menos")
+        }
+        Text(
+            batches.toString(),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = BrandColors.TextSlate,
+            modifier = Modifier.width(32.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        IconButton(onClick = { onChange(batches + 1) }) {
+            Icon(Icons.Default.Add, contentDescription = "Una tanda más")
         }
     }
 }

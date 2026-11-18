@@ -213,6 +213,7 @@ class FirebaseRecipeRepository(
         "batchYield" to batchYield,
         "batchUnitName" to batchUnitName,
         "batchProportional" to batchProportional,
+        "orderByBatch" to orderByBatch,
         "active" to active,
         "createdAt" to if (createdAt == 0L) Clock.System.now().toEpochMilliseconds() else createdAt,
         "updatedAt" to Clock.System.now().toEpochMilliseconds()
@@ -281,6 +282,7 @@ class FirebaseRecipeRepository(
         batchYield = runCatching { get<Double?>("batchYield") }.getOrNull() ?: 0.0,
         batchUnitName = runCatching { get<String?>("batchUnitName") }.getOrNull() ?: "",
         batchProportional = runCatching { get<Boolean?>("batchProportional") }.getOrNull() ?: false,
+        orderByBatch = runCatching { get<Boolean?>("orderByBatch") }.getOrNull() ?: false,
         active = get<Boolean?>("active") ?: true,
         createdAt = readTimestampAsMillis("createdAt"),
         updatedAt = readTimestampAsMillis("updatedAt")
