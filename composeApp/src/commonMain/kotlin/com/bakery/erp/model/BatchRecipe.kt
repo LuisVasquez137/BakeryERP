@@ -30,7 +30,9 @@ val Recipe.batchSpec: BatchSpec?
  */
 fun Recipe.recipeUnitsFor(productId: String): Double {
     val spec = batchSpec ?: return 0.0
-    if (!spec.proportional) return spec.fullYield
+    // Lo propio de cada tamaño también vale cuando se pide por tanda entera: de la masa de
+    // rosca de panela salen 300 grandes o 600 pequeñas.
+    if (!spec.proportional && !orderByBatch) return spec.fullYield
     val own = yields.firstOrNull { it.productId == productId }?.unitsPerBatch ?: 0.0
     return if (own > 0.0) own else spec.fullYield
 }
@@ -54,18 +56,57 @@ fun Recipe.orderBatchFor(productId: String): OrderBatch? {
     val spec = batchSpec ?: return null
     if (!orderByBatch || spec.proportional) return null
     val units = recipeUnitsFor(productId)
-    return if (units > 0.0) OrderBatch(spec, units) else null
+    // Una masa con varios tamaños se reparte en medias recetas (½ grande + ½ pequeña); una de un
+    // solo producto (pan molde) va de tanda en tanda.
+    val step = if (yields.size > 1) 0.5 else 1.0
+    return if (units > 0.0) OrderBatch(spec, units, step) else null
 }
 
-/** Tanda en que se pide un producto: "quintal" de 146 moldes. */
-data class OrderBatch(val spec: BatchSpec, val unitsPerBatch: Double) {
-    /** Tandas enteras a las que corresponden [quantity] piezas ya pedidas (0 si nada). */
-    fun batchesIn(quantity: Double): Int = spec.batchesFor(quantity)
-    fun unitsFor(batches: Int): Double = batches.coerceAtLeast(0) * unitsPerBatch
-    /** "2 quintales" */
-    fun label(batches: Int): String = spec.label(batches)
+/**
+ * Tanda en que se pide un producto: "quintal" de 146 moldes. [step] = de cuánto en cuánto se pide
+ * (1 tanda, o ½ en una masa con varios tamaños). Las cantidades en tandas son `Double` por eso.
+ */
+data class OrderBatch(val spec: BatchSpec, val unitsPerBatch: Double, val step: Double = 1.0) {
+    /** Tandas (en pasos de [step]) a las que corresponden [quantity] piezas ya pedidas. */
+    fun batchesIn(quantity: Double): Double {
+        if (quantity <= 0.0 || unitsPerBatch <= 0.0) return 0.0
+        val steps = kotlin.math.round(quantity / unitsPerBatch / step)
+        return (steps * step).coerceAtLeast(step)
+    }
+    /** Piezas de [batches] tandas: ½ de 301 = 151 (se redondea a pieza entera). */
+    fun unitsFor(batches: Double): Double =
+        kotlin.math.round(batches.coerceAtLeast(0.0) * unitsPerBatch)
+    /** "2 quintales", "½ receta", "1½ recetas". */
+    fun label(batches: Double): String = batchCountLabel(batches, spec)
     /** "quintal", "receta": cómo se llama una tanda. */
     val unitName: String get() = spec.unitName.trim().ifEmpty { "tanda" }
+}
+
+/** "½ receta", "1 receta", "1½ recetas", "2 quintales". */
+fun batchCountLabel(batches: Double, spec: BatchSpec): String {
+    val whole = kotlin.math.floor(batches + 1e-9).toInt()
+    val half = batches - whole > 0.25
+    if (!half) return spec.label(whole)
+    val number = if (whole == 0) "½" else "$whole½"
+    val plural = spec.label(2).substringAfter(' ')
+    val singular = spec.label(1).substringAfter(' ')
+    return "$number ${if (whole == 0) singular else plural}"
+}
+
+/**
+ * Recetas que suma una masa pedida por tanda: Σ piezas / lo que sale de cada tamaño. La masa va
+ * siempre en recetas enteras, así que lo que no cierre ([missingToWhole]) bloquea el pedido.
+ */
+fun batchTotalOf(quantityByProduct: Map<String, Double>, batchByProduct: Map<String, OrderBatch>): Double =
+    quantityByProduct.entries.sumOf { (pid, q) ->
+        val ob = batchByProduct[pid] ?: return@sumOf 0.0
+        if (q <= 0.0) 0.0 else q / ob.unitsPerBatch
+    }
+
+/** Lo que le falta a [total] para llegar a la siguiente receta entera (0 si ya es entera). */
+fun missingToWhole(total: Double): Double {
+    val frac = total - kotlin.math.floor(total + 1e-6)
+    return if (frac < 1e-6) 0.0 else 1.0 - frac
 }
 
 /** Componente que es un producto del inventario (pan molde), no un insumo. */

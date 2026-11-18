@@ -1088,6 +1088,23 @@ private fun OrderFormStep2(
      *  pedidos de revendedores pendientes que la encargada puede incluir. */
     resellerPanel: @Composable () -> Unit = {}
 ) {
+    // Masas que se piden por tanda: cuántas recetas suma cada una y si cierra en recetas
+    // enteras (½ grande + ½ pequeña = 1). Una masa a medias no se puede amasar: bloquea el envío.
+    val batchByProduct = remember(recipeRefByProductId, batchOrderingEnabled) {
+        if (!batchOrderingEnabled) emptyMap()
+        else recipeRefByProductId.mapNotNull { (pid, ref) -> ref.orderBatch?.let { pid to it } }.toMap()
+    }
+    val batchTotalByRecipe: Map<String, Double> = draftLines
+        .filter { it.productId in batchByProduct }
+        .groupBy { recipeRefByProductId[it.productId]?.id.orEmpty() }
+        .mapValues { (_, ls) ->
+            com.bakery.erp.model.batchTotalOf(ls.associate { it.productId to it.requestedQuantity }, batchByProduct)
+        }
+    val incompleteMasas: List<String> = batchTotalByRecipe
+        .filter { (_, total) -> com.bakery.erp.model.missingToWhole(total) > 0.0 }
+        .keys.map { id -> recipeRefByProductId.values.firstOrNull { it.id == id }?.name ?: "una masa" }
+        .sorted()
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         // En edición + pantalla ancha: dos columnas (info izquierda, productos derecha).
         // En crear o pantalla angosta: una sola columna con el container adaptativo.
@@ -1218,6 +1235,19 @@ private fun OrderFormStep2(
                                 batchUnitName = if (!batchOrderingEnabled) null else group.items
                                     .firstNotNullOfOrNull { recipeRefByProductId[it.id]?.orderBatch }
                                     ?.unitName,
+                                batchTotalText = group.items
+                                    .firstNotNullOfOrNull { batchByProduct[it.id] }
+                                    ?.let { ob ->
+                                        val total = batchTotalByRecipe[group.key] ?: 0.0
+                                        if (total <= 0.0) null
+                                        else {
+                                            val missing = com.bakery.erp.model.missingToWhole(total)
+                                            "Total: ${ob.label(total)}" +
+                                                if (missing > 0.0) " · falta ${ob.label(missing)} para completar la masa" else ""
+                                        }
+                                    },
+                                batchIncomplete = (batchTotalByRecipe[group.key] ?: 0.0)
+                                    .let { com.bakery.erp.model.missingToWhole(it) > 0.0 },
                                 // Los especiales de esta masa suman acá aunque no
                                 // tengan fila propia en la lista: es el mismo número
                                 // que después decide si la amasada llega al mínimo,
@@ -1296,11 +1326,21 @@ private fun OrderFormStep2(
                         }
                     }
                 }
+                if (incompleteMasas.isNotEmpty()) {
+                    Text(
+                        "Completa la receta entera de ${incompleteMasas.joinToString(", ")}: la masa no se " +
+                            "puede hacer a medias.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BrandColors.Danger,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
                 Button(
                     onClick = onConfirm,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Primary),
-                    enabled = draftLines.isNotEmpty() && !isLoading
+                    enabled = draftLines.isNotEmpty() && !isLoading && incompleteMasas.isEmpty()
                 ) {
                     Text(
                         if (isEdit) "Revisar cambios (${draftLines.size} productos) →"
@@ -1709,6 +1749,9 @@ private fun RecipeGroupHeader(
     productCount: Int,
     /** La masa se pide por tanda entera ("quintal", "receta"): distintivo y color propio. */
     batchUnitName: String? = null,
+    /** "Total: 1½ recetas · falta ½ receta para completar la masa". */
+    batchTotalText: String? = null,
+    batchIncomplete: Boolean = false,
     unitsInOrder: Int,
     collapsed: Boolean,
     onToggle: () -> Unit
@@ -1742,6 +1785,14 @@ private fun RecipeGroupHeader(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (batchTotalText != null) {
+                    Text(
+                        batchTotalText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (batchIncomplete) BrandColors.Danger else BrandColors.Primary
+                    )
+                }
             }
             if (batchUnitName != null) {
                 com.bakery.erp.ui.theme.BrandChip(
@@ -1866,6 +1917,7 @@ private fun ProductOrderRow(
                 if (orderBatch != null) {
                     BatchStepper(
                         batches = orderBatch.batchesIn(quantity),
+                        step = orderBatch.step,
                         onChange = { n -> onQuantityChange(orderBatch.unitsFor(n)) }
                     )
                 } else OutlinedTextField(
@@ -1892,7 +1944,8 @@ private fun ProductOrderRow(
                 val n = orderBatch.batchesIn(quantity)
                 Text(
                     if (n > 0) "${orderBatch.label(n)} = ${orderBatch.unitsFor(n).fmtTrim(0)} ${product.unit}"
-                    else "1 ${orderBatch.label(1).substringAfter(' ')} = ${orderBatch.unitsPerBatch.fmtTrim(0)} ${product.unit}",
+                    else "${orderBatch.label(1.0)} = ${orderBatch.unitsPerBatch.fmtTrim(0)} ${product.unit}" +
+                        if (orderBatch.step < 1.0) " · se pide de ½ en ½" else "",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (n > 0) BrandColors.Primary else BrandColors.MutedSlate,
@@ -1926,20 +1979,25 @@ private fun ProductOrderRow(
  * ("2 quintales = 292 moldes"); así nadie multiplica de cabeza en temporada alta.
  */
 @Composable
-private fun BatchStepper(batches: Int, onChange: (Int) -> Unit) {
+private fun BatchStepper(batches: Double, step: Double, onChange: (Double) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onChange(batches - 1) }, enabled = batches > 0) {
+        IconButton(onClick = { onChange((batches - step).coerceAtLeast(0.0)) }, enabled = batches > 0.0) {
             Icon(Icons.Default.Remove, contentDescription = "Una tanda menos")
         }
+        val whole = kotlin.math.floor(batches + 1e-9).toInt()
         Text(
-            batches.toString(),
+            when {
+                batches - whole > 0.25 && whole == 0 -> "½"
+                batches - whole > 0.25 -> "$whole½"
+                else -> whole.toString()
+            },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = BrandColors.TextSlate,
             modifier = Modifier.width(32.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
-        IconButton(onClick = { onChange(batches + 1) }) {
+        IconButton(onClick = { onChange(batches + step) }) {
             Icon(Icons.Default.Add, contentDescription = "Una tanda más")
         }
     }

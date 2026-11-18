@@ -544,7 +544,9 @@ private fun RecipeFormContent(
     fun buildRecipe(): Recipe {
         val builtComponents = toPercentageComponents(components, inputMode, unitWeightById, sections)
         val builtSteps = steps.toRecipeSteps()
-        val ownYields = inputMode == RECIPE_MODE_BATCH && batchProportional
+        // Cada tamaño dice cuánto sale: paches (espinazo) y lo que se pide por tanda (rosca de
+        // panela grande 300 / pequeña 600).
+        val ownYields = inputMode == RECIPE_MODE_BATCH && (batchProportional || orderByBatch)
         val builtYields = yields.map { y ->
             RecipeYield(
                 id = y.id, productId = y.productId, productName = y.productName,
@@ -960,7 +962,7 @@ private fun RecipeFormContent(
                     YieldFormCard(
                         yield_ = yld,
                         // Paches: de la misma masa pueden salir de otro tamaño (espinazo).
-                        recipeYield = if (inputMode == RECIPE_MODE_BATCH && batchProportional)
+                        recipeYield = if (inputMode == RECIPE_MODE_BATCH && (batchProportional || orderByBatch))
                             batchYield.ifBlank { "?" } else null,
                         onUnitsChange = { txt ->
                             yields = yields.map { if (it.id == yld.id) it.copy(unitsPerBatch = txt) else it }

@@ -258,12 +258,44 @@ class BatchRecipeTest {
             yields = listOf(RecipeYield(id = "y", productId = "pm", productName = "Pan de molde"))
         )
         val ob = assertNotNull(molde.orderBatchFor("pm"))
-        assertEquals(438.0, ob.unitsFor(3))
-        assertEquals(2, ob.batchesIn(292.0))
-        assertEquals(0, ob.batchesIn(0.0))
-        assertEquals("2 quintales", ob.label(2))
+        assertEquals(1.0, ob.step)
+        assertEquals(438.0, ob.unitsFor(3.0))
+        assertEquals(2.0, ob.batchesIn(292.0))
+        assertEquals(0.0, ob.batchesIn(0.0))
+        assertEquals("2 quintales", ob.label(2.0))
         // Sin la marca, o si se escala a lo pedido, se sigue pidiendo por pieza.
         assertEquals(null, molde.copy(orderByBatch = false).orderBatchFor("pm"))
         assertEquals(null, molde.copy(batchProportional = true).orderBatchFor("pm"))
+    }
+
+    // Rosca de panela: una masa, dos tamaños (300 grandes o 600 pequeñas), de ½ en ½ receta, y
+    // la masa siempre en recetas enteras.
+    @Test
+    fun twoSizesOrderInHalvesAndMustCloseWhole() {
+        val rosca = Recipe(
+            id = "rp", name = "Rosca de panela", inputMode = RECIPE_MODE_BATCH,
+            batchYield = 300.0, batchUnitName = "receta", orderByBatch = true,
+            yields = listOf(
+                RecipeYield(id = "g", productId = "grande", productName = "Grande", unitsPerBatch = 300.0),
+                RecipeYield(id = "p", productId = "peq", productName = "Pequeña", unitsPerBatch = 600.0)
+            )
+        )
+        val g = assertNotNull(rosca.orderBatchFor("grande"))
+        val p = assertNotNull(rosca.orderBatchFor("peq"))
+        assertEquals(0.5, g.step)
+        assertEquals(150.0, g.unitsFor(0.5))
+        assertEquals(300.0, p.unitsFor(0.5))
+        assertEquals("½ receta", g.label(0.5))
+        assertEquals("1½ recetas", g.label(1.5))
+        val byProduct = mapOf("grande" to g, "peq" to p)
+        // ½ + ½ = 1 receta: cierra.
+        val one = batchTotalOf(mapOf("grande" to 150.0, "peq" to 300.0), byProduct)
+        assertEquals(1.0, one, 1e-9)
+        assertEquals(0.0, missingToWhole(one))
+        // Solo ½ pequeña: falta ½.
+        assertEquals(0.5, missingToWhole(batchTotalOf(mapOf("peq" to 300.0), byProduct)), 1e-9)
+        // El lote escala la masa a 1 receta con los dos tamaños juntos.
+        val pieces = rosca.recipePiecesFor("grande", 150.0) + rosca.recipePiecesFor("peq", 300.0)
+        assertEquals(1.0, assertNotNull(rosca.batchSpec).factorFor(pieces))
     }
 }

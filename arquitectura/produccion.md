@@ -644,6 +644,13 @@ manda hacer antes de que se acaben y las sucursales piden de lo que ya hay. Lóg
     Quién lo ve lo decide `isMadeForStock` + la planta que lo tiene asignado (`isOrderableIn`); la
     guarda es por si un producto por tanda queda sin marcar: otra sucursal lo pediría por pieza.
   - El encabezado de esa masa va en `AccentSoft` con borde naranja y chip sólido "Por quintal".
+  - **Una masa, varios tamaños** (rosca de panela: 300 grandes o 600 pequeñas, 18 nov): cada
+    producto dice cuánto sale de 1 receta (`RecipeYield.unitsPerBatch`, que ahora también vale con
+    `orderByBatch`, no solo en proporcionales). Con más de un producto se pide de ½ en ½
+    (`OrderBatch.step`). La masa va **siempre en recetas enteras** (decisión del dueño):
+    `batchTotalOf` suma recetas por masa, el encabezado dice "Total: 1½ recetas · falta ½" y
+    "Revisar pedido" no se habilita mientras alguna masa no cierre (`missingToWhole`).
+    `checkRecipeBatchMinimums` cuenta piezas "de la receta" (`recipePiecesFor`): 300 pequeñas son ½.
   - Completar lote: esas líneas **no se rellenan** con lo planeado; campo abierto y vacío con
     "Se hizo 2 quintales · esperado 292. Cuéntalos." y el botón no se habilita hasta contarlas.
     El 146 no es el teórico (176.5 % × 100 lb / 524 g = 153): es lo que de verdad sale.

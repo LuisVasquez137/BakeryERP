@@ -120,7 +120,9 @@ fun checkRecipeBatchMinimums(
         val recipe = recipesById[recipeId] ?: return@mapNotNull null
         // Por tanda: lo pedido se completa a bandejas enteras (50 → 70).
         recipe.batchSpec?.let { spec ->
-            val pieces = recipeLines.sumOf { it.plannedQuantity }
+            // Llevado a piezas "de la receta": 300 pequeñas de una masa que da 300 grandes o
+            // 600 pequeñas son media receta, no 300.
+            val pieces = recipeLines.sumOf { recipe.recipePiecesFor(it.productId, it.plannedQuantity) }
             val target = spec.roundUp(pieces)
             return@mapNotNull if (pieces <= 0.0 || target <= pieces + 1e-9) null
             else RecipeBatchCheck(

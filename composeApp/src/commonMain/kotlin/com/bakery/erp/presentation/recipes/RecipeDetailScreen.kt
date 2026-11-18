@@ -299,7 +299,7 @@ fun RecipeDetailScreen(
                         recipe.yields.forEach { yld ->
                             val product = productState.productList.find { it.id == yld.productId }
                             YieldDetailRow(yld, product, isLarge, recipe.recipeUnitsFor(yld.productId).takeIf {
-                                yld.unitsPerBatch > 0.0 && recipe.batchProportional
+                                yld.unitsPerBatch > 0.0 && (recipe.batchProportional || recipe.orderByBatch)
                             })
                             Spacer(Modifier.height(6.dp))
                         }
