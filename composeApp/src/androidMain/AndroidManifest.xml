@@ -33,6 +33,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <!-- El escáner de códigos de ML Kit (GmsBarcodeScanningDelegateActivity) se declara en
+         vertical fijo, y eso hace que Android exija pantalla vertical: Play dejaba fuera
+         tablets, Chromebooks y Android XR. La app no lo necesita. -->
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
 
     <application
         android:name=".BakeryApp"
