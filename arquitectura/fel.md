@@ -161,6 +161,12 @@ junto con el pan, BakeOS.
 - `externalDeliveryFee`: el domicilio no viaja como línea; `lineasDeVenta` lo agrega como
   "Servicio a domicilio", o la factura salía por menos de lo cobrado. Si el detalle no cuadra
   con el total de las ventas queda un warning en el log.
+- **Rondas agregadas a la orden (fix 18 nov 2026)**: el `linesOf` del puente de ComandaYa solo
+  mandaba `o.dishes` (primera ronda) y no las `updates` no canceladas, que `totalAmount` sí suma.
+  130 de 1,033 cuentas llegaron con líneas por menos del total; 33 se facturaron por menos (ticket
+  con "Monto facturado" menor que el TOTAL). Arreglado en `OrderApp/functions/sabreopanBridge.js`
+  y, como red, `lineasFacturables` completa una venta `COMANDAYA` con el renglón "Consumo
+  restaurante" por lo que falte contra `sale.total`. Revisión: `tools/check-comandaya-line-mismatch.js`.
 - La cuenta del restaurante queda SOLICITADA al recibirse en el cobro
   (`CheckoutPayment.invoiceReceptorId/Name` → `collectPendingSale`), igual que el pan.
 - **Operación decidida (2026-09-27)**: en Sabreopan todo se marca "Pagado" en ComandaYa y **se

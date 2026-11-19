@@ -156,6 +156,33 @@ test("oferta + descuento de colaborador: los dos se respetan", () => {
   assert.equal(granTotal, 21.6);
 });
 
+test("cuenta de ComandaYa con detalle incompleto: la factura completa el total cobrado", () => {
+  // Orden 21 de Democracia (12 nov 2026): llegó solo la primera ronda.
+  const ventaLineas = [
+    { productName: "Pollo rostizado", quantity: 1, unitPrice: 30, subtotal: 30 },
+    { productName: "Sabro churrasco", quantity: 1, unitPrice: 40, subtotal: 40 },
+    { productName: "Fresco", quantity: 1, unitPrice: 9, subtotal: 9 },
+    { productName: "Caldo de res", quantity: 1, unitPrice: 39.5, subtotal: 39.5 },
+  ];
+  const ls = lineasFacturables(ventaLineas, { source: "COMANDAYA", total: 195.5, discount: 0 });
+  assert.equal(ls.length, 5);
+  assert.equal(ls[4].description, "Consumo restaurante");
+  assert.equal(ls[4].unitPrice, 77);
+  assert.equal(buildItems(ls).granTotal, 195.5);
+});
+
+test("cuenta de ComandaYa que cuadra (con descuento y domicilio) no lleva renglón extra", () => {
+  const ventaLineas = [{ productName: "Sabro Delux", quantity: 1, unitPrice: 38, subtotal: 38 }];
+  const ls = lineasFacturables(ventaLineas, { source: "COMANDAYA", total: 40.4, discount: 7.6, externalDeliveryFee: 10 });
+  assert.ok(!ls.some((l) => l.description === "Consumo restaurante"));
+  assert.equal(buildItems(ls).granTotal, 40.4);
+});
+
+test("venta del POS: las líneas mandan, no se completa contra el total", () => {
+  const ls = lineasFacturables([{ productName: "Pan", quantity: 2, unitPrice: 1, subtotal: 2 }], { total: 5, discount: 0 });
+  assert.equal(ls.length, 1);
+});
+
 test("oferta + recargo de tarjeta: no se duplica el descuento al partir la línea", () => {
   const ventaLineas = [
     { productName: "Pan de muerto", quantity: 3, unitPrice: 3, subtotal: 9, promotionId: "o1", listUnitPrice: 5 },

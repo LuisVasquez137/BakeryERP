@@ -313,10 +313,24 @@ function lineasFacturables(todas, sale) {
     ? { ...l, discount: r2((Number(l.discount) || 0) + ofertaPorUnidad * (Number(l.qty) || 0)) }
     : l));
   const domicilio = Number(sale.externalDeliveryFee) || 0;
-  return domicilio > 0.004
+  const conDomicilio = domicilio > 0.004
     ? [...conOferta, { description: "Servicio a domicilio", qty: 1, unitPrice: domicilio, discount: 0 }]
     : conOferta;
+  // Cuenta del restaurante cuyo detalle no llega al total (ComandaYa mandaba solo la primera
+  // ronda de la orden): la factura tiene que decir lo que se cobró, así que lo que falta va como
+  // consumo. Solo para lo que viene de ComandaYa: en el POS las líneas son la fuente del total.
+  if (sale.source === "COMANDAYA") {
+    const facturado = conDomicilio.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0) - (Number(l.discount) || 0), 0);
+    const faltante = r2((Number(sale.total) || 0) - facturado);
+    if (faltante > 0.009) {
+      return [...conDomicilio, { description: DESCRIPCION_CONSUMO_RESTAURANTE, qty: 1, unitPrice: faltante, discount: 0 }];
+    }
+  }
+  return conDomicilio;
 }
+
+/** Renglón que completa una cuenta del restaurante cuyo detalle no llegó entero. */
+const DESCRIPCION_CONSUMO_RESTAURANTE = "Consumo restaurante";
 
 // ── Emisor / receptor ───────────────────────────────────────────────────────
 
