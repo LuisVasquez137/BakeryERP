@@ -396,7 +396,12 @@ fun POSScreen(
     // Productos filtrados por categoría seleccionada
     // El orden de ventas es clave: sin él, si llegaba después de los productos la lista se
     // quedaba alfabética hasta que otra cosa la obligara a recalcular.
-    val productsToShow = remember(state.products, state.posCategories, selectedFilter, state.popularityByKey) {
+    // Lo "solo para revendedores" (bolsa x16 del mayorista) no sale en venta de mostrador.
+    val forReseller = state.resellerSale != null
+    val counterProducts = remember(state.products, forReseller) {
+        if (forReseller) state.products else state.products.filterNot { it.resellerOnly }
+    }
+    val productsToShow = remember(counterProducts, state.posCategories, selectedFilter, state.popularityByKey) {
         if (selectedFilter == FILTER_ALL) {
             // Los panes de un grupo de precio no salen sueltos en "Todos": se cobran por su
             // botón de grupo. Vendidos uno por uno funcionarían, pero invitan a la cajera a
@@ -404,15 +409,15 @@ fun POSScreen(
             val grouped = state.posCategories.filter { it.sellAsGroup }
                 .flatMap { it.productIds }.toSet()
             // El pan que solo se vende en bolsa/cajita no tiene botón suelto.
-            state.products.filterNot { it.id in grouped || it.soldOnlyInPacks }
+            counterProducts.filterNot { it.id in grouped || it.soldOnlyInPacks }
                 .sortedWith(
                     compareByDescending<Product> { state.popularityByKey[it.id] ?: 0.0 }
                         .thenBy { it.name }
                 )
         } else {
             val cat = state.posCategories.find { it.id == selectedFilter }
-            if (cat == null) state.products
-            else state.products.filter { it.id in cat.productIds && !it.soldOnlyInPacks }
+            if (cat == null) counterProducts
+            else counterProducts.filter { it.id in cat.productIds && !it.soldOnlyInPacks }
         }
     }
 
@@ -962,7 +967,7 @@ fun POSScreen(
     if (pickerSearchOpen) {
         ProductPickerDialog(
             title = "Buscar producto",
-            products = state.products,
+            products = counterProducts,
             stockOf = { viewModel.stockOf(it) },
             showSearch = true,
             onDismiss = { pickerSearchOpen = false },

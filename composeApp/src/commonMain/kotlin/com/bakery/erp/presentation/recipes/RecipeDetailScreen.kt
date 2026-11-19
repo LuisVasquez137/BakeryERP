@@ -62,6 +62,7 @@ import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.isBatch
 import com.bakery.erp.model.batchQuantityText
 import com.bakery.erp.model.recipeUnitsFor
+import com.bakery.erp.model.presentationsLabel
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.util.fmtTrim
 import com.bakery.erp.model.RecipeStep
@@ -301,6 +302,15 @@ fun RecipeDetailScreen(
                             YieldDetailRow(yld, product, isLarge, recipe.recipeUnitsFor(yld.productId).takeIf {
                                 yld.unitsPerBatch > 0.0 && (recipe.batchProportional || recipe.orderByBatch)
                             })
+                            val soldIn = presentationsLabel(yld.productId, productState.productList)
+                            if (soldIn.isNotEmpty()) {
+                                Text(
+                                    "Se vende en: $soldIn",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 12.dp)
+                                )
+                            }
                             Spacer(Modifier.height(6.dp))
                         }
                     }

@@ -238,6 +238,7 @@ fun ProductFormScreen(
         mutableStateOf(existingProduct?.stockUnitsPerSale?.takeIf { it > 0.0 }?.fmtTrim(2) ?: "")
     }
     var soldOnlyInPacks by rememberSaveable { mutableStateOf(existingProduct?.soldOnlyInPacks ?: false) }
+    var resellerOnly by rememberSaveable { mutableStateOf(existingProduct?.resellerOnly ?: false) }
     // Porción de un pastel entero (se corta en la tienda). Vacío = producto normal.
     var portionOfProductId by rememberSaveable { mutableStateOf(existingProduct?.portionOfProductId ?: "") }
     var portionOfProductName by rememberSaveable { mutableStateOf(existingProduct?.portionOfProductName ?: "") }
@@ -398,6 +399,7 @@ fun ProductFormScreen(
                 stockUnitsPerSale.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
             else 0.0,
             soldOnlyInPacks = soldOnlyInPacks && stockFromProductId.isEmpty(),
+            resellerOnly = resellerOnly,
             // La porción sale de un pastel nuestro; la reventa no se corta.
             portionOfProductId = if (isInHouseProduced) portionOfProductId else "",
             portionOfProductName = if (isInHouseProduced && portionOfProductId.isNotEmpty()) portionOfProductName else "",
@@ -649,6 +651,27 @@ fun ProductFormScreen(
                                         }
                                         Switch(checked = soldOnlyInPacks, onCheckedChange = { soldOnlyInPacks = it })
                                     }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Solo para revendedores",
+                                            color = BrandColors.Primary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            "No sale en la venta de mostrador. La cajera lo ve al pasar a " +
+                                                "venta a revendedor, si su lista le da precio.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(checked = resellerOnly, onCheckedChange = { resellerOnly = it })
                                 }
                                 if (isInHouseProduced && stockFromProductId.isEmpty()) {
                                     PortionOfSection(

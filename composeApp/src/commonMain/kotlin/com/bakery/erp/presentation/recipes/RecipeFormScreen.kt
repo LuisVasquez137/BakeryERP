@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.bakery.erp.model.Ingredient
 import com.bakery.erp.model.Product
+import com.bakery.erp.model.isPresentation
+import com.bakery.erp.model.presentationsLabel
 import com.bakery.erp.model.toGramsOrNull
 import com.bakery.erp.model.Recipe
 import com.bakery.erp.model.RecipeComponent
@@ -636,7 +638,9 @@ private fun RecipeFormContent(
     if (showYieldDialog) {
         YieldDialog(
             existingYieldIds = yields.map { it.productId }.toSet(),
-            products = productState.productList,
+            // La bolsa x5 / x16 no sale del horno: se arma con el pan suelto, que es lo que genera
+            // la receta. Se muestra debajo de ese pan ("Se vende en …").
+            products = productState.productList.filter { !it.isPresentation },
             onConfirm = { nuevos ->
                 yields = yields + nuevos
                 showYieldDialog = false
@@ -959,8 +963,12 @@ private fun RecipeFormContent(
                 )
             } else {
                 yields.forEach { yld ->
+                    val product = productState.productList.firstOrNull { it.id == yld.productId }
                     YieldFormCard(
                         yield_ = yld,
+                        soldIn = presentationsLabel(yld.productId, productState.productList),
+                        presentationOf = product?.takeIf { it.isPresentation }?.stockFromProductName
+                            ?.ifBlank { "otro pan" },
                         // Paches: de la misma masa pueden salir de otro tamaño (espinazo).
                         recipeYield = if (inputMode == RECIPE_MODE_BATCH && (batchProportional || orderByBatch))
                             batchYield.ifBlank { "?" } else null,
@@ -1123,7 +1131,11 @@ private fun YieldFormCard(
     onDelete: () -> Unit,
     /** Lo que rinde la receta (texto del campo) si se puede poner uno propio; null = no aplica. */
     recipeYield: String? = null,
-    onUnitsChange: (String) -> Unit = {}
+    onUnitsChange: (String) -> Unit = {},
+    /** "bolsa x14 Q15 · bolsa x16 Q14"; vacío si el pan no tiene presentaciones. */
+    soldIn: String = "",
+    /** Nombre del pan si este producto es una bolsa de él (receta vieja): hay que quitarla. */
+    presentationOf: String? = null
 ) {
     Card(
         shape = RoundedCornerShape(10.dp),
@@ -1146,7 +1158,23 @@ private fun YieldFormCard(
                     tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
             }
         }
-        if (recipeYield != null) {
+        if (presentationOf != null) {
+            Text(
+                "Es una bolsa de $presentationOf: no sale del horno, se arma con el pan suelto. " +
+                    "Quítala de aquí; la receta genera $presentationOf.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+            )
+        } else if (soldIn.isNotEmpty()) {
+            Text(
+                "Se vende en: $soldIn",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+            )
+        }
+        if (recipeYield != null && presentationOf == null) {
             OutlinedTextField(
                 value = yield_.unitsPerBatch,
                 onValueChange = { if (it.isEmpty() || it.matches(Regex("^\\d*[.,]?\\d*$"))) onUnitsChange(it) },

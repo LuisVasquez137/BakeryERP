@@ -1,5 +1,7 @@
 package com.bakery.erp.model
 
+import com.bakery.erp.util.fmtTrim
+
 data class ProductCharacteristics(
     val crustColor: String? = null,
     val crumbColor: String? = null,
@@ -183,6 +185,11 @@ data class Product(
      * como botón en caja, pero sigue en inventario, pedido, despacho, conteo y merma.
      */
     val soldOnlyInPacks: Boolean = false,
+    /**
+     * Solo se le vende a revendedores (la bolsa x16 de rosca a Q14 del mayorista). En caja no
+     * sale en venta de mostrador; aparece al pasar a "venta a revendedor" con su lista.
+     */
+    val resellerOnly: Boolean = false,
     val notes: String? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
@@ -198,6 +205,21 @@ val Product.isIngredientBacked: Boolean
 /** `true` si es una presentación de venta de otro producto (ver [Product.stockFromProductId]). */
 val Product.isPresentation: Boolean
     get() = stockFromProductId.isNotEmpty() && stockUnitsPerSale > 0.0
+
+/**
+ * "bolsa x14 Q15 · bolsa x16 Q14": las presentaciones activas de [baseId], de la más chica a la
+ * más grande. Vacío si no tiene. La receta lo muestra debajo del pan: la bolsa no sale del horno,
+ * se arma con el pan suelto.
+ */
+fun presentationsLabel(baseId: String, products: List<Product>): String =
+    products.filter { it.active && it.isPresentation && it.stockFromProductId == baseId }
+        .sortedBy { it.stockUnitsPerSale }
+        .joinToString(" · ") { p ->
+            val unit = p.unit.ifBlank { "bolsa" }
+            val units = p.stockUnitsPerSale.fmtTrim(2)
+            val price = if (p.salePrice > 0.0) " Q${p.salePrice.fmtTrim(2)}" else ""
+            "$unit x$units$price"
+        }
 
 /** `true` si el producto tiene inventario de terminado propio (no huevo, no presentación). */
 val Product.hasOwnFinishedStock: Boolean

@@ -864,6 +864,13 @@ class POSViewModel(
 
     fun addProductToCart(product: Product, quantity: Double) {
         val resale = _uiState.value.resellerSale
+        // Bolsa del mayorista: por código de barras también llega aquí sin pasar por los botones.
+        if (resale == null && product.resellerOnly) {
+            _uiState.update {
+                it.copy(error = "${product.name} es solo para revendedores. Pasá a venta a revendedor para cobrarlo.")
+            }
+            return
+        }
         // A un revendedor no se le cobra un pan que no tiene precio en su lista: caer al precio
         // público le cobraría de más, y adivinar uno le cobraría lo que nadie decidió.
         if (resale != null && resellerPriceFor(product) == null) {

@@ -651,6 +651,17 @@ manda hacer antes de que se acaben y las sucursales piden de lo que ya hay. Lóg
     `batchTotalOf` suma recetas por masa, el encabezado dice "Total: 1½ recetas · falta ½" y
     "Revisar pedido" no se habilita mientras alguna masa no cierre (`missingToWhole`).
     `checkRecipeBatchMinimums` cuenta piezas "de la receta" (`recipePiecesFor`): 300 pequeñas son ½.
+    Dos recetas del mismo tamaño = 2 en ese producto (cuatro toques de ½) y 0 en el otro.
+  - **Las bolsas no son "tipos de producto que genera"** (18 nov): la receta lista solo panes en
+    unidades; la bolsa x14/x16 es presentación (`stockFromProductId`) y se arma con el pan suelto.
+    El selector de la receta ya no ofrece presentaciones, una vieja sale en rojo para quitarla y
+    debajo de cada pan dice "Se vende en: bolsa x14 Q15 · bolsa x16 Q14" (`presentationsLabel`).
+    Rosca de panela grande pasó de bolsa a unidades (existencia ×14, costo ÷14, solo en bolsa) y
+    rosquitas a "para existencia" en Calvario: `functions/tools/rosca-panela-presentations-2026-11-18.js`.
+    La bolsa x16 del mayorista lleva precio fijo Q14 en la lista "roscas" (su escalón Q14 → Q10.50
+    se la bajaría) y `Product.resellerOnly` ("Solo para revendedores" en el form): la caja no la
+    muestra en mostrador (botones, lupa, y `addProductToCart` la rechaza por código de barras);
+    sale al pasar a venta a revendedor (Antonio Castro tiene la lista "roscas").
   - Completar lote: esas líneas **no se rellenan** con lo planeado; campo abierto y vacío con
     "Se hizo 2 quintales · esperado 292. Cuéntalos." y el botón no se habilita hasta contarlas.
     El 146 no es el teórico (176.5 % × 100 lb / 524 g = 153): es lo que de verdad sale.
