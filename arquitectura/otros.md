@@ -94,3 +94,31 @@ Problema: en el kiosko (`ShiftClockInScreen`) cualquiera tocaba el nombre de otr
 ### Día agregado a mano en asistencia (13 nov 2026)
 En la pestaña Asistencia de la ficha, quien tiene `MANAGE_EMPLOYEES` puede "Agregar día que no marcó" (hasta hoy, Presente o Medio día, nota opcional). Se guarda como `AttendanceRecord` con `verificationMethod = "MANUAL"` (`MANUAL_ATTENDANCE`) y nota "Agregado a mano por X"; un día que ya tiene marca no se duplica. Solo esas marcas se pueden quitar desde la ficha. Cuentan igual en `workedDaysOf` (quien cobra por día). Nació para cargar los días de las pacheras antes de usar el kiosko.
 
+
+## Costo de Firestore: lecturas acotadas en el servidor (19 nov 2026)
+
+Factura de ~US$15/mes: casi todo eran **lecturas de consultas** (16.8 M en 30 días, ~0.8–1 M/día;
+lo gratis son 50 mil/día). Medido con Cloud Monitoring (`firestore.googleapis.com/document/read_ops_count`,
+script de una vez en el scratchpad). Storage ya había bajado (fotos achicadas el 9–10 nov) y las
+funciones programadas usan consultas filtradas. Un listener cobra TODOS sus documentos cada vez que
+se abre; después, solo lo que cambia. Una lectura `.get()` sin filtro cobra la colección entera.
+
+| Qué | Antes por apertura | Ahora |
+|---|---|---|
+| Campana (`observeNotifications`) — se reabría con cada PIN en tablets de sucursal | 3,434 (todos los avisos) | ≤ 50 (`orderBy createdAt desc limit`) y un listener por empresa, no por persona |
+| Lista de producción del panadero (`observeLotDetail`) | ~1,250 (todos los lotes + pedidos) | lotes/pedidos ±3 días del lote |
+| Pedidos del mes (`observeOrdersForMonth`) | ~1,250 | el mes (lotes ±3 días) |
+| Inicio con cada PIN: pedidos tardíos | 1,046 | solo `status == PENDING` (`observePendingOrders`) |
+| Inicio: existencias de insumos por sucursal | 134 × sucursales | `where branchId` |
+| Inicio/recepción: notas por sucursal destino | todas las de la sucursal (historia) | rango de `productionDate`, sucursal en memoria |
+| `ProductionRepository.get*` (pedidos/lotes) | colección entera | igualdades (`status`, sucursal) o rango de fecha |
+| Reporte financiero (`aggregateMovementsInRange`) | 41,829 movimientos | rango `createdAt` |
+| Tablero de Reparto (`observeRuns`/`getRunsInRange`) | 237 viajes | rango `plannedDate` |
+
+Antes de acotar por fecha se revisó en producción que el campo fuera número en todos los docs
+(`count()` con `where campo >= -1e15` contra el total). Igualdades combinadas no piden índice
+compuesto; igualdad + rango sí, por eso esos casos filtran la fecha en el servidor y lo demás en memoria.
+
+Queda (no se tocó, costo menor o pide índice compuesto): `SaleHistoryViewModel` escucha las ventas
+del DÍA de toda la empresa (índice `branchId + createdAt` lo bajaría a la sucursal); compras,
+traslados y conteos de pan leen su colección entera (cientos de docs, pantallas poco frecuentes).

@@ -98,15 +98,50 @@ class FirebaseProductionRepository(
 
     // ── Pedidos ───────────────────────────────────────────────────────────────
 
-    override fun observeOrders(companyId: String): Flow<List<ProductionOrder>> =
-        ordersCol(companyId).snapshots.map { snapshot ->
+    // Lecturas acotadas en el servidor (19 nov 2026). Antes casi todo leía la colección entera
+    // de pedidos (1,000+) o de lotes y filtraba en memoria: cada pantalla de producción que se
+    // abría eran ~1,250 lecturas. Todas las fechas de pedidos y lotes son números (revisado
+    // 19 nov 2026), así que el rango por fecha es seguro; las igualdades no piden índice
+    // compuesto. Los filtros en memoria se quedan igual, como red.
+
+    override fun observeOrders(
+        companyId: String, fromMillis: Long?, untilMillis: Long?
+    ): Flow<List<ProductionOrder>> =
+        ordersInRange(companyId, fromMillis, untilMillis).snapshots.map { snapshot ->
             snapshot.documents.map { it.toOrder() }
         }
 
-    override fun observeLots(companyId: String): Flow<List<ProductionLot>> =
-        lotsCol(companyId).snapshots.map { snapshot ->
+    override fun observePendingOrders(companyId: String): Flow<List<ProductionOrder>> =
+        ordersCol(companyId).where { "status" equalTo ProductionOrderStatus.PENDING }.snapshots.map { snapshot ->
+            snapshot.documents.map { it.toOrder() }.filter { it.status == ProductionOrderStatus.PENDING }
+        }
+
+    override fun observeLots(
+        companyId: String, fromMillis: Long?, untilMillis: Long?
+    ): Flow<List<ProductionLot>> =
+        lotsInRange(companyId, fromMillis, untilMillis).snapshots.map { snapshot ->
             snapshot.documents.map { it.toLot() }
         }
+
+    /** `requestedDate` en `[from, until)`; sin límites = toda la colección. */
+    private fun ordersInRange(companyId: String, fromMillis: Long?, untilMillis: Long?) =
+        if (fromMillis == null || untilMillis == null) ordersCol(companyId)
+        else ordersCol(companyId).where {
+            ("requestedDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("requestedDate" lessThan untilMillis.toDouble())
+        }
+
+    /** `productionDate` en `[from, until)`; sin límites = toda la colección. */
+    private fun lotsInRange(companyId: String, fromMillis: Long?, untilMillis: Long?) =
+        if (fromMillis == null || untilMillis == null) lotsCol(companyId)
+        else lotsCol(companyId).where {
+            ("productionDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("productionDate" lessThan untilMillis.toDouble())
+        }
+
+    /** El día de [millis] con un día de margen a cada lado (el filtro fino es en memoria). */
+    private fun dayWindow(millis: Long): Pair<Long, Long> =
+        (millis - DAY_MS) to (millis + 2 * DAY_MS)
 
     override fun observeLotLines(companyId: String, lotId: String): Flow<List<ProductionLotLine>> =
         lotLinesCol(companyId, lotId).snapshots.map { snapshot ->
@@ -114,7 +149,7 @@ class FirebaseProductionRepository(
         }
 
     override suspend fun getOrdersForBranch(companyId: String, branchId: String): List<ProductionOrder> =
-        ordersCol(companyId).get().documents
+        ordersCol(companyId).where { "sellingBranchId" equalTo branchId }.get().documents
             .map { it.toOrder() }
             .filter { it.sellingBranchId == branchId }
             .sortedByDescending { it.requestedDate }
@@ -124,7 +159,9 @@ class FirebaseProductionRepository(
         producingBranchId: String,
         requestedDate: Long
     ): List<ProductionOrder> =
-        ordersCol(companyId).get().documents
+        ordersCol(companyId).where {
+            ("producingBranchId" equalTo producingBranchId) and ("requestedDate" equalTo requestedDate.toDouble())
+        }.get().documents
             .map { it.toOrder() }
             .filter { it.producingBranchId == producingBranchId && it.requestedDate == requestedDate }
             .sortedBy { it.sellingBranchName }
@@ -135,7 +172,7 @@ class FirebaseProductionRepository(
         fromMillis: Long,
         untilMillis: Long
     ): List<ProductionOrder> =
-        ordersCol(companyId).get().documents
+        ordersInRange(companyId, fromMillis, untilMillis).get().documents
             .map { it.toOrder() }
             .filter {
                 it.sellingBranchId == sellingBranchId &&
@@ -149,7 +186,7 @@ class FirebaseProductionRepository(
         fromMillis: Long,
         untilMillis: Long
     ): List<ProductionOrder> =
-        ordersCol(companyId).get().documents
+        ordersInRange(companyId, fromMillis, untilMillis).get().documents
             .map { it.toOrder() }
             .filter {
                 it.producingBranchId == producingBranchId &&
@@ -162,7 +199,9 @@ class FirebaseProductionRepository(
         producingBranchId: String,
         area: String
     ): List<ProductionOrder> =
-        ordersCol(companyId).get().documents
+        ordersCol(companyId).where {
+            ("status" equalTo ProductionOrderStatus.PENDING) and ("producingBranchId" equalTo producingBranchId)
+        }.get().documents
             .map { it.toOrder() }
             .filter {
                 it.producingBranchId == producingBranchId && it.status == ProductionOrderStatus.PENDING &&
@@ -180,7 +219,9 @@ class FirebaseProductionRepository(
     ): ProductionOrder? {
         val tz = TimeZone.currentSystemDefault()
         val targetDay = Instant.fromEpochMilliseconds(requestedDate).toLocalDateTime(tz).date
-        return ordersCol(companyId).get().documents
+        return ordersCol(companyId).where {
+            ("status" equalTo ProductionOrderStatus.PENDING) and ("sellingBranchId" equalTo sellingBranchId)
+        }.get().documents
             .map { it.toOrder() }
             .firstOrNull {
                 it.status == ProductionOrderStatus.PENDING &&
@@ -734,7 +775,7 @@ class FirebaseProductionRepository(
     // ── Lotes ─────────────────────────────────────────────────────────────────
 
     override suspend fun getLotsForBranch(companyId: String, branchId: String): List<ProductionLot> =
-        lotsCol(companyId).get().documents
+        lotsCol(companyId).where { "producingBranchId" equalTo branchId }.get().documents
             .map { it.toLot() }
             .filter { it.producingBranchId == branchId }
             .sortedByDescending { it.productionDate }
@@ -745,7 +786,7 @@ class FirebaseProductionRepository(
         fromMillis: Long,
         untilMillis: Long
     ): List<ProductionLot> =
-        lotsCol(companyId).get().documents
+        lotsInRange(companyId, fromMillis, untilMillis).get().documents
             .map { it.toLot() }
             .filter {
                 it.productionDate in fromMillis until untilMillis &&
@@ -762,7 +803,8 @@ class FirebaseProductionRepository(
     ): ProductionLot? {
         val tz = TimeZone.currentSystemDefault()
         val targetDay = Instant.fromEpochMilliseconds(productionDate).toLocalDateTime(tz).date
-        return lotsCol(companyId).get().documents
+        val (from, until) = dayWindow(productionDate)
+        return lotsInRange(companyId, from, until).get().documents
             .map { it.toLot() }
             .firstOrNull {
                 it.status != ProductionLotStatus.CANCELLED &&
@@ -782,7 +824,8 @@ class FirebaseProductionRepository(
     ): List<ProductionLot> {
         val tz = TimeZone.currentSystemDefault()
         val targetDay = Instant.fromEpochMilliseconds(productionDate).toLocalDateTime(tz).date
-        return lotsCol(companyId).get().documents
+        val (from, until) = dayWindow(productionDate)
+        return lotsInRange(companyId, from, until).get().documents
             .map { it.toLot() }
             .filter {
                 it.status != ProductionLotStatus.CANCELLED &&
@@ -1370,3 +1413,5 @@ class FirebaseProductionRepository(
             ?: runCatching { get<Long?>(field) }.getOrNull()
             ?: 0L
 }
+
+private const val DAY_MS = 24L * 60 * 60 * 1000

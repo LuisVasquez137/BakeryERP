@@ -214,8 +214,10 @@ class FirebaseIngredientRepository(
 
     // ── Stock por sucursal ───────────────────────────────────────────────────
 
+    // Filtrado en el servidor: Inicio lo pide por cada sucursal y leía todas las existencias
+    // de todas las sucursales cada vez (19 nov 2026).
     override suspend fun getBranchStocksForBranch(companyId: String, branchId: String): Map<String, Double> =
-        branchStocksCol(companyId).get().documents
+        branchStocksCol(companyId).where { "branchId" equalTo branchId }.get().documents
             .filter { it.get<String?>("branchId") == branchId }
             .associate { doc ->
                 (doc.get<String?>("ingredientId") ?: "") to (runCatching { doc.get<Double?>("currentStock") }.getOrNull() ?: 0.0)
@@ -224,7 +226,7 @@ class FirebaseIngredientRepository(
     override suspend fun getBranchStocksForIngredient(
         companyId: String, ingredientId: String, branchIds: List<String>
     ): List<BranchStock> {
-        val all = branchStocksCol(companyId).get().documents
+        val all = branchStocksCol(companyId).where { "ingredientId" equalTo ingredientId }.get().documents
             .filter { it.get<String?>("ingredientId") == ingredientId }
             .map { it.toBranchStock() }
         return if (branchIds.isEmpty()) all else all.filter { it.branchId in branchIds }

@@ -470,10 +470,12 @@ class ProductionViewModel(
                 .map { it.id }
                 .toSet()
 
+            // Solo el mes (los lotes con unos días de margen: un lote puede ser del día
+            // anterior al pedido). Antes eran todos los pedidos y lotes de la historia.
             combine(
-                productionRepository.observeOrders(companyId)
+                productionRepository.observeOrders(companyId, fromMillis, untilMillis)
                     .catch { _uiState.update { s -> s.copy(error = it.message) } },
-                productionRepository.observeLots(companyId)
+                productionRepository.observeLots(companyId, fromMillis - LOT_MARGIN_MS, untilMillis + LOT_MARGIN_MS)
                     .catch { _uiState.update { s -> s.copy(error = it.message) } }
             ) { orders, lots ->
                 val filtered = orders
@@ -536,12 +538,19 @@ class ProductionViewModel(
             // lotBranch se limpia: si venimos de un lote de otra planta, su orden
             // de productos no aplica acá.
             _uiState.update { it.copy(isDetailLoading = true, lotBranch = null) }
+            // Los lotes y pedidos de los días alrededor del lote, no los de toda la historia
+            // (eran ~1,250 lecturas cada vez que un panadero abría su lista). La fecha de un
+            // lote no cambia, así que basta leerla una vez para acotar.
+            val anchor = runCatching { productionRepository.getLot(companyId, lotId) }.getOrNull()
+                ?.productionDate ?: Clock.System.now().toEpochMilliseconds()
+            val windowFrom = anchor - LOT_MARGIN_MS
+            val windowUntil = anchor + LOT_MARGIN_MS
             combine(
-                productionRepository.observeLots(companyId)
+                productionRepository.observeLots(companyId, windowFrom, windowUntil)
                     .catch { _uiState.update { s -> s.copy(error = it.message) } },
                 productionRepository.observeLotLines(companyId, lotId)
                     .catch { _uiState.update { s -> s.copy(error = it.message) } },
-                productionRepository.observeOrders(companyId)
+                productionRepository.observeOrders(companyId, windowFrom, windowUntil)
                     .catch { _uiState.update { s -> s.copy(error = it.message) } }
             ) { lots, lines, orders ->
                 Triple(lots.firstOrNull { it.id == lotId }, lines, orders)
@@ -5567,3 +5576,6 @@ class ProductionViewModel(
         return result
     }
 }
+
+/** Margen alrededor de una fecha para acotar lotes/pedidos en el servidor (el filtro fino es en memoria). */
+private const val LOT_MARGIN_MS = 3L * 24 * 60 * 60 * 1000

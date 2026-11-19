@@ -4,6 +4,7 @@ import com.bakery.erp.domain.NotificationRepository
 import com.bakery.erp.model.AppNotification
 import com.bakery.erp.model.NotificationTarget
 import com.bakery.erp.model.NotificationType
+import dev.gitlive.firebase.firestore.Direction
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
@@ -23,11 +24,14 @@ class FirebaseNotificationRepository(
         firestore.collection("companies/$companyId/deviceTokens")
 
     override fun observeNotifications(companyId: String, limit: Int): Flow<List<AppNotification>> =
-        col(companyId).snapshots.map { snapshot ->
+        // Las [limit] más recientes, en el servidor. Escuchar la colección entera leía los
+        // 3,400+ avisos de la historia cada vez que se abría la campana (y en las tablets de
+        // sucursal eso era con cada PIN): ~580 mil lecturas al día, la mayor parte de la
+        // factura de Firestore (19 nov 2026). Todos los avisos guardan `createdAt` como número.
+        col(companyId).orderBy("createdAt", Direction.DESCENDING).limit(limit).snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toNotification() }
                 .sortedByDescending { it.createdAt }
-                .take(limit)
         }
 
     override suspend fun push(companyId: String, notification: AppNotification) {

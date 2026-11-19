@@ -27,13 +27,28 @@ interface ProductionRepository {
      * Reemplaza el polling múltiple por sucursal y mantiene la lista actualizada
      * en tiempo real (las nuevas órdenes aparecen sin recargar).
      */
-    fun observeOrders(companyId: String): Flow<List<ProductionOrder>>
+    fun observeOrders(
+        companyId: String,
+        /** `requestedDate` desde (incluido). Sin límites = todos los pedidos de la historia. */
+        fromMillis: Long? = null,
+        /** `requestedDate` hasta (excluido). */
+        untilMillis: Long? = null
+    ): Flow<List<ProductionOrder>>
+
+    /** Solo los pedidos PENDING (filtrado en el servidor). */
+    fun observePendingOrders(companyId: String): Flow<List<ProductionOrder>>
 
     /**
      * Flow en vivo de todos los lotes de la organización. Usado para enriquecer
      * los pedidos con el estado del lote ("Lote abierto", "En producción", ...).
      */
-    fun observeLots(companyId: String): Flow<List<ProductionLot>>
+    fun observeLots(
+        companyId: String,
+        /** `productionDate` desde (incluido). Sin límites = todos los lotes de la historia. */
+        fromMillis: Long? = null,
+        /** `productionDate` hasta (excluido). */
+        untilMillis: Long? = null
+    ): Flow<List<ProductionLot>>
 
     /**
      * Flow en vivo de las líneas de un lote específico. Empuja cambios cuando se

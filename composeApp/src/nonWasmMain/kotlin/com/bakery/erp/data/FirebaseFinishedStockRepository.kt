@@ -197,7 +197,13 @@ class FirebaseFinishedStockRepository(
         fromMillis: Long,
         untilMillis: Long
     ): StockMovementSummary {
-        val moves = movementsCol(companyId).get().documents
+        // Rango en el servidor: el Kardex de terminado tiene 40,000+ movimientos y el reporte
+        // financiero los leía TODOS cada vez que se abría (19 nov 2026). `createdAt` es número
+        // en todos (revisado ese día); el filtro en memoria se queda como red.
+        val moves = movementsCol(companyId).where {
+            ("createdAt" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("createdAt" lessThan untilMillis.toDouble())
+        }.get().documents
             .map { it.toMovement() }
             .filter {
                 it.createdAt in fromMillis until untilMillis &&

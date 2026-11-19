@@ -339,7 +339,9 @@ class HomeViewModel(
         }
         val ordersAsync = async {
             if (user.hasPermission(Permission.MANAGE_PRODUCTION_LOTS))
-                productionRepository.observeOrders(companyId).first()
+                // Solo se usan los pendientes (pedidos tardíos sin aprobar): filtrado en el
+                // servidor en vez de leer los 1,000+ pedidos de la historia con cada PIN.
+                productionRepository.observePendingOrders(companyId).first()
             else emptyList()
         }
         val lotsAsync = async {

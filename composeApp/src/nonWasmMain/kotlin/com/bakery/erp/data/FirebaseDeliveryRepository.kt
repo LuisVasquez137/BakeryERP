@@ -8,6 +8,7 @@ import com.bakery.erp.model.DispatchStatus
 import com.bakery.erp.model.User
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
+import dev.gitlive.firebase.firestore.where
 import dev.gitlive.firebase.firestore.Timestamp
 import dev.gitlive.firebase.firestore.toMilliseconds
 import kotlin.time.Clock
@@ -27,10 +28,21 @@ class FirebaseDeliveryRepository(
         return if (doc.exists) doc.toRun() else null
     }
 
+    /**
+     * `plannedDate` en `[from, until]`, en el servidor: el tablero de Reparto escuchaba todos los
+     * viajes de la historia para mostrar los del día (19 nov 2026). Todos guardan la fecha como
+     * número (revisado ese día).
+     */
+    private fun runsInRange(companyId: String, fromMillis: Long, untilMillis: Long) =
+        runsCol(companyId).where {
+            ("plannedDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("plannedDate" lessThanOrEqualTo untilMillis.toDouble())
+        }
+
     override suspend fun getRunsInRange(
         companyId: String, fromMillis: Long, untilMillis: Long
     ): List<DeliveryRun> =
-        runsCol(companyId).get().documents
+        runsInRange(companyId, fromMillis, untilMillis).get().documents
             .map { it.toRun() }
             .filter { it.plannedDate in fromMillis..untilMillis }
             .sortedByDescending { it.plannedDate }
@@ -38,7 +50,7 @@ class FirebaseDeliveryRepository(
     override fun observeRuns(
         companyId: String, fromMillis: Long, untilMillis: Long
     ): Flow<List<DeliveryRun>> =
-        runsCol(companyId).snapshots.map { snapshot ->
+        runsInRange(companyId, fromMillis, untilMillis).snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toRun() }
                 .filter { it.plannedDate in fromMillis..untilMillis }

@@ -35,7 +35,9 @@ class NotificationViewModel(
     val uiState: StateFlow<NotificationUiState> = _uiState.asStateFlow()
 
     private var observationJob: Job? = null
-    private var observedKey: Pair<String, User>? = null
+    private var observedCompanyId: String? = null
+    private var currentUser: User? = null
+    private var latest: List<AppNotification> = emptyList()
     private var registeredDeviceKey: Pair<String, String>? = null
 
     /**
@@ -45,32 +47,42 @@ class NotificationViewModel(
      */
     fun observe(companyId: String, user: User) {
         if (companyId.isEmpty()) return
-        // Home lo llama cada vez que vuelve a entrar en composición (al regresar
-        // de cualquier pantalla). Reabrir el listener releía la colección entera
-        // de avisos justo mientras Home se dibujaba.
-        val key = companyId to user
-        if (observedKey == key && observationJob?.isActive == true) return
-        observedKey = key
+        currentUser = user
+        // Un listener por EMPRESA, no por usuario: en las tablets de sucursal el usuario cambia
+        // con cada PIN, y reabrir el listener releía los avisos con cada cambio de cajera.
+        // Cambiar de persona solo vuelve a filtrar lo que ya está en memoria.
+        if (observedCompanyId == companyId && observationJob?.isActive == true) {
+            publish()
+            return
+        }
+        observedCompanyId = companyId
         observationJob?.cancel()
         observationJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             notificationRepository.observeNotifications(companyId)
-                // Decodificar la colección de avisos fuera del hilo de UI.
+                // Decodificar los avisos fuera del hilo de UI.
                 .flowOn(Dispatchers.Default)
                 .catch { err -> _uiState.update { it.copy(error = err.message, isLoading = false) } }
                 .collect { all ->
-                    // El propio autor no recibe su aviso: ya sabe lo que hizo.
-                    val mine = all
-                        .filter { it.createdByUserId != user.id }
-                        .filter { it.isVisibleTo(user) }
-                    _uiState.update {
-                        it.copy(
-                            notifications = mine,
-                            unreadCount = mine.count { n -> !n.isReadBy(user.id) },
-                            isLoading = false
-                        )
-                    }
+                    latest = all
+                    publish()
                 }
+        }
+    }
+
+    /** Filtra los avisos de la empresa para la persona que está usando el equipo ahora. */
+    private fun publish() {
+        val user = currentUser ?: return
+        // El propio autor no recibe su aviso: ya sabe lo que hizo.
+        val mine = latest
+            .filter { it.createdByUserId != user.id }
+            .filter { it.isVisibleTo(user) }
+        _uiState.update {
+            it.copy(
+                notifications = mine,
+                unreadCount = mine.count { n -> !n.isReadBy(user.id) },
+                isLoading = false
+            )
         }
     }
 

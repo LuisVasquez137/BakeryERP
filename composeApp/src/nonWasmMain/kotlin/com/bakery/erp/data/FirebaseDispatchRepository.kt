@@ -101,8 +101,11 @@ class FirebaseDispatchRepository(
     override suspend fun getNotesForDestination(
         companyId: String, destinationBranchId: String, fromMillis: Long, untilMillis: Long
     ): List<DispatchNote> = coroutineScope {
-        notesCol(companyId).where { "destinationBranchId" equalTo destinationBranchId }.get().documents
-            .map { it.toNote() }
+        // Por fecha en el servidor y la sucursal en memoria: por sucursal traía todas sus notas
+        // de la historia (cientos, y crece cada día) para quedarse con las de uno o dos días.
+        // Inicio lo llama con cada PIN (19 nov 2026).
+        notesInRange(companyId, fromMillis, untilMillis)
+            .filter { it.destinationBranchId == destinationBranchId }
             .filter { it.productionDate >= fromMillis && it.productionDate < untilMillis }
             .map { note ->
                 async {
