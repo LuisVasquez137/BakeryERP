@@ -11,6 +11,7 @@ import dev.gitlive.firebase.firestore.DocumentReference
 import dev.gitlive.firebase.firestore.FieldValue
 import dev.gitlive.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -386,7 +387,10 @@ class FirebaseSaleRepository(
         // 3. Subir. El paquete ya quedó aplicado en el equipo al llamar commit(); lo que se
         //    espera es solo el acuse del servidor, y esa espera vive fuera de este cobro.
         ConnectionStatus.salePending()
-        val upload = uploadScope.async {
+        // UNDISPATCHED: `commit()` se llama aquí mismo, antes de devolver el cobro, y deja el
+        // paquete en la cola local del equipo; lo que queda en segundo plano es solo el acuse.
+        // Sin esto, con CONFIRM_WAIT_MS = 0 el vuelto podía salir antes de entregar el paquete.
+        val upload = uploadScope.async(start = CoroutineStart.UNDISPATCHED) {
             val error = runCatching { batch.commit() }.exceptionOrNull()
             ConnectionStatus.saleSettled()
             if (error == null) {
@@ -634,13 +638,18 @@ class FirebaseSaleRepository(
     override fun observePendingCollections(
         companyId: String, branchId: String, fromMillis: Long, untilMillis: Long
     ): Flow<List<Sale>> =
-        // Se consulta por rango de fecha (índice de un solo campo) y se filtran estado y
-        // sucursal en memoria. Al revés —filtrar el estado en el servidor y la fecha acá—
-        // haría que el listener creciera con cada cuenta que alguien nunca entregó.
-        salesInRange(companyId, fromMillis, untilMillis).snapshots.map { snapshot ->
+        // Estado + sucursal en el servidor (dos igualdades: no piden índice compuesto) y la
+        // fecha en memoria. Antes era al revés: el rango del día traía TODAS las ventas de la
+        // empresa de hoy, y cada cobro de cualquier caja re-leía cientos (miles al final del
+        // día) en cada tablet. Las cuentas pendientes de días viejos que nadie entregó sí
+        // entran en la consulta, pero son pocas y solo de esta sucursal; el filtro las saca.
+        salesCol(companyId).where {
+            ("status" equalTo SaleStatus.PENDING_COLLECTION) and ("branchId" equalTo branchId)
+        }.snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toSale() }
                 .filter { it.branchId == branchId && it.status == SaleStatus.PENDING_COLLECTION }
+                .filter { it.createdAt in fromMillis..untilMillis }
                 .sortedBy { it.externalOrderAt.takeIf { t -> t > 0 } ?: it.createdAt }
         }
 
@@ -1140,14 +1149,23 @@ class FirebaseSaleRepository(
             ?: 0L
 
     private companion object {
-        /** Cuánto se espera al servidor para leer costo/saldo antes de usar lo del equipo. */
-        const val QUICK_READ_MS = 2_000L
+        /**
+         * Cuánto se espera al servidor para leer costo/saldo cuando el equipo no lo tiene. Solo
+         * pasa con un producto sin existencia en la sucursal (sin documento): eran hasta 2 s
+         * antes del vuelto. Con internet el servidor contesta mucho antes; sin él, costo 0.
+         */
+        const val QUICK_READ_MS = 600L
         /**
          * Cuánto espera el cobro el acuse del servidor antes de dejar la venta "por subir".
          * Era 4 s y con internet lento el vuelto tardaba eso en salir (10 nov 2026). La venta ya
          * quedó en el equipo al llamar commit(); un rechazo tardío lo avisa
          * [ConnectionStatus.failedSales] en cualquier pantalla.
+         *
+         * 19 nov 2026: 0. Los 700 ms se sentían como "se congeló antes del vuelto" en cada
+         * cobro. El paquete ya está aplicado en el equipo (inventario, caja, totales) y el
+         * camino sin internet ya funciona así; la espera solo adelantaba el aviso de un rechazo
+         * del servidor, que es rarísimo y igual sale por `failedSales`.
          */
-        const val CONFIRM_WAIT_MS = 700L
+        const val CONFIRM_WAIT_MS = 0L
     }
 }

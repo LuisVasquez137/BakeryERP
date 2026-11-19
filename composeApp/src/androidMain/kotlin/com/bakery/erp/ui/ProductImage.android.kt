@@ -9,6 +9,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -28,13 +29,18 @@ actual fun ProductImage(
 ) {
     if (!imageUrl.isNullOrEmpty()) {
         val context = LocalContext.current
-        AsyncImage(
-            model = ImageRequest.Builder(context)
+        // Una sola petición por foto: armarla en cada redibujo de la ficha obligaba a Coil a
+        // comparar y re-resolver la imagen cada vez que cambiaba el carrito.
+        val request = remember(imageUrl) {
+            ImageRequest.Builder(context)
                 .data(imageUrl)
                 // Inexacto: una foto ya decodificada más grande (la precargada) sirve para
                 // cualquier ficha más chica sin volver a decodificar.
                 .precision(Precision.INEXACT)
-                .build(),
+                .build()
+        }
+        AsyncImage(
+            model = request,
             contentDescription = contentDescription,
             // Fondo mientras carga: la ficha no "salta" de vacío a foto.
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),

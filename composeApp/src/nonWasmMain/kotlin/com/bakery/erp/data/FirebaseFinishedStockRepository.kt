@@ -50,7 +50,10 @@ class FirebaseFinishedStockRepository(
     override fun observeStocksForBranch(
         companyId: String, branchId: String
     ): Flow<List<FinishedProductStock>> =
-        stocksCol(companyId).snapshots.map { snapshot ->
+        // Solo la sucursal, filtrada en el servidor. Escuchar la colección entera (todas las
+        // sucursales) hacía que CADA venta de cualquier caja de la empresa re-leyera cientos de
+        // existencias en todas las tablets: la caja se trababa 1-2 s varias veces por minuto.
+        stocksCol(companyId).where { "branchId" equalTo branchId }.snapshots.map { snapshot ->
             snapshot.documents.map { it.toStock() }.filter { it.branchId == branchId }
         }
 

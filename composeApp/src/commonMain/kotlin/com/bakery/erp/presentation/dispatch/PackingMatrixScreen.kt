@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,8 +61,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -67,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -908,42 +910,28 @@ private fun PackingBranchTabs(
     var editTarget by remember { mutableStateOf<EditTarget?>(null) }
     var unmarkTarget by remember { mutableStateOf<UnmarkTarget?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScrollableTabRow(
-            selectedTabIndex = safeIdx,
-            containerColor = WarmIvory,
-            contentColor = DeepSeaBlue,
-            edgePadding = 4.dp
-        ) {
-            notes.forEachIndexed { i, note ->
-                val pending = note.lines.count { it.lineCheckedAt == null }
-                val total = note.lines.size
-                val label = if (pending == 0) note.destinationBranchName + " ✓"
-                            else "${note.destinationBranchName} ($pending/$total)"
-                Tab(
-                    selected = i == safeIdx,
-                    onClick = { selectedIdx = i },
-                    text = {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (i == safeIdx) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                )
-            }
+    // Agrupado por masa de TODAS las notas, una sola vez por cambio de datos: cambiar de
+    // pestaña es solo cambiar el índice, sin recalcular nada.
+    val groupedByNote = remember(notes, recipeRefByProductId) {
+        notes.associate { note ->
+            note.id to groupByMasa(
+                items = note.lines,
+                recipeIdOf = { dispatchLineRecipeId(it, recipeRefByProductId) },
+                recipeNameOf = { dispatchLineRecipeName(it, recipeRefByProductId) },
+                nameOf = { it.productName }
+            )
         }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        BranchPillRow(notes = notes, selectedIdx = safeIdx, onSelect = { selectedIdx = it })
         val selectedNote = notes.getOrNull(safeIdx)
         if (selectedNote != null) {
-            val groupedLines = remember(selectedNote.lines, recipeRefByProductId) {
-                groupByMasa(
-                    items = selectedNote.lines,
-                    recipeIdOf = { dispatchLineRecipeId(it, recipeRefByProductId) },
-                    recipeNameOf = { dispatchLineRecipeName(it, recipeRefByProductId) },
-                    nameOf = { it.productName }
-                )
-            }
+            val groupedLines = groupedByNote[selectedNote.id].orEmpty()
+            // Lista propia por sucursal: al cambiar de pestaña arranca arriba, no a media lista.
+            key(selectedNote.id) {
             LazyColumn(
+                state = rememberLazyListState(),
                 modifier = Modifier.fillMaxSize().padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -996,6 +984,7 @@ private fun PackingBranchTabs(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1022,6 +1011,73 @@ private fun PackingBranchTabs(
                 unmarkTarget = null
             }
         )
+    }
+}
+
+/**
+ * Sucursales como pastillas: la elegida en azul con letra blanca, las demás con borde
+ * azul. Con las pestañas de texto plano el nombre se perdía entre el resto de la
+ * pantalla. Se desliza sola para que la elegida quede a la vista.
+ */
+@Composable
+private fun BranchPillRow(
+    notes: List<DispatchNote>,
+    selectedIdx: Int,
+    onSelect: (Int) -> Unit
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedIdx) {
+        if (selectedIdx in notes.indices) listState.animateScrollToItem((selectedIdx - 1).coerceAtLeast(0))
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(notes, key = { _, n -> n.id }) { i, note ->
+            val selected = i == selectedIdx
+            val pending = note.lines.count { it.lineCheckedAt == null }
+            val total = note.lines.size
+            val done = pending == 0 && total > 0
+            Surface(
+                onClick = { onSelect(i) },
+                shape = RoundedCornerShape(50),
+                color = if (selected) DeepSeaBlue else Color.White,
+                border = BorderStroke(1.5.dp, if (done && !selected) BrandColors.Success else DeepSeaBlue),
+                shadowElevation = if (selected) 3.dp else 0.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (done) {
+                        Icon(
+                            Icons.Default.CheckCircle, null,
+                            tint = if (selected) Color.White else BrandColors.Success,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        note.destinationBranchName.ifEmpty { "(sin nombre)" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) Color.White else DeepSeaBlue,
+                        maxLines = 1
+                    )
+                    if (!done) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "$pending/$total",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else BrandColors.MutedSlate
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

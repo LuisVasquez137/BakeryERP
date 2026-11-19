@@ -28,9 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -61,8 +61,8 @@ class CartFlightState {
      * mientras se desplaza la cuadrícula, y nadie lo dibuja —solo se consulta al tocar—. Como
      * estado observable, cada una de esas escrituras pasaba por el sistema de instantáneas.
      */
-    val sources = HashMap<String, Rect>()
-    var target: Rect? = null
+    val sources = HashMap<String, LayoutCoordinates>()
+    var target: LayoutCoordinates? = null
     internal val flights = mutableStateListOf<CartFlight>()
     private var nextId = 0
 
@@ -81,8 +81,10 @@ class CartFlightState {
      * o no hay carrito visible, el renglón se ilumina igual, sin vuelo.
      */
     fun launch(sourceKey: String, itemId: String, imageUrl: String?, label: String) {
-        val from = sources[sourceKey]
-        val to = target
+        // La posición se calcula recién al tocar: antes cada ficha calculaba su rectángulo en
+        // pantalla en CADA cuadro del scroll, para usarlo solo en el toque.
+        val from = sources[sourceKey]?.takeIf { it.isAttached }?.boundsInWindow()
+        val to = target?.takeIf { it.isAttached }?.boundsInWindow()
         if (from == null || to == null) { arrive(itemId); return }
         flights += CartFlight(nextId++, from.center, Offset(to.center.x, to.top + minOf(to.height, 120f) / 2f), itemId, imageUrl, label)
     }
@@ -110,7 +112,7 @@ val LocalCartFlight = staticCompositionLocalOf<CartFlightState?> { null }
 fun Modifier.cartFlightSource(key: String): Modifier {
     val state = LocalCartFlight.current ?: return this
     DisposableEffect(key) { onDispose { state.sources.remove(key) } }
-    return this.onGloballyPositioned { state.sources[key] = it.boundsInWindow() }
+    return this.onGloballyPositioned { state.sources[key] = it }
 }
 
 /** Marca el carrito (panel o ícono) como destino del vuelo. */
@@ -118,7 +120,7 @@ fun Modifier.cartFlightSource(key: String): Modifier {
 fun Modifier.cartFlightTarget(): Modifier {
     val state = LocalCartFlight.current ?: return this
     DisposableEffect(Unit) { onDispose { state.target = null } }
-    return this.onGloballyPositioned { state.target = it.boundsInWindow() }
+    return this.onGloballyPositioned { state.target = it }
 }
 
 /** Capa encima de toda la pantalla donde se dibujan los vuelos. */

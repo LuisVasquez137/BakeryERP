@@ -33,7 +33,7 @@ class FirebaseCashRegisterRepository(
             .sortedBy { it.name }
 
     override fun observeForBranch(companyId: String, branchId: String): Flow<List<CashRegister>> =
-        col(companyId).snapshots.map { snapshot ->
+        col(companyId).where { "branchId" equalTo branchId }.snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toRegister() }
                 .filter { it.branchId == branchId && !it.deleted }

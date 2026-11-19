@@ -378,12 +378,12 @@ internal fun PlantRemainderCountDialog(
                     val baker = remainder?.bakerCount
                     if (baker == null) {
                         Text(
-                            "El panadero todavía no termina de contar este pan: no hay contra qué comparar.",
+                            "Este pan todavía no se ha contado en el paso anterior: no hay contra qué comparar.",
                             style = MaterialTheme.typography.bodySmall,
                             color = BrandColors.MutedSlate
                         )
                     } else {
-                        CountLine("Contó el panadero", baker)
+                        CountLine("Contado en el paso anterior", baker)
                         CountLine("Se fue a las sucursales", -(remainder.sentToBranches))
                     }
                     CountLine("Ya está en la tienda", -(remainder?.pulledToCounter ?: line.counterPulledQuantity))
@@ -395,8 +395,8 @@ internal fun PlantRemainderCountDialog(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it.filter { c -> c.isDigit() }.take(4) },
-                    label = { Text("Cuántos quedan en el estante") },
-                    supportingText = { Text("Sin contar lo que ya está en la tienda") },
+                    label = { Text("¿Cuántos quedaron? (contados ahora)") },
+                    supportingText = { Text("Los que hay de verdad, sin contar lo que ya está en la tienda") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -404,7 +404,7 @@ internal fun PlantRemainderCountDialog(
                 if (counted != null) {
                     val (text, color) = when {
                         difference == null -> "Se queda en la planta: ${(counted + line.counterPulledQuantity).fmt(0)}" to BrandColors.MutedSlate
-                        plantRemainderReason(difference) == null -> "Cuadra con el panadero" to BrandColors.Success
+                        plantRemainderReason(difference) == null -> "✓ Cuadra con lo contado en el paso anterior" to BrandColors.Success
                         difference < 0 -> plantRemainderReason(difference)!! to BrandColors.Danger
                         else -> plantRemainderReason(difference)!! to BrandColors.AccentDeep
                     }

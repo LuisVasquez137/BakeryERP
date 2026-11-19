@@ -77,7 +77,7 @@ class FirebaseDailyCashCloseRepository(
 
     override fun observeCloseForDate(
         companyId: String, branchId: String, closeDate: String
-    ): Flow<DailyCashClose?> = closesCol(companyId).snapshots.map { snap ->
+    ): Flow<DailyCashClose?> = closesCol(companyId).where { "branchId" equalTo branchId }.snapshots.map { snap ->
         snap.documents
             .map { it.toClose() }
             .firstOrNull { it.branchId == branchId && it.closeDate == closeDate }

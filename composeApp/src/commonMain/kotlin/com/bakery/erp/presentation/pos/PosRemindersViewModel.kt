@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.bakery.erp.util.offMain
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -87,9 +88,9 @@ class PosRemindersViewModel(
         job?.cancel()
         watching = companyId to branchId
         _uiState.value = PosRemindersUiState()
-        val deposits = depositRepository.observeOpen(companyId).catch { emit(emptyList()) }
-        val orders = customerOrderRepository.observeForDeliveryBranch(companyId, branchId).catch { emit(emptyList()) }
-        val transfers = stockTransferRepository.observeIncoming(companyId, branchId).catch { emit(emptyList()) }
+        val deposits = depositRepository.observeOpen(companyId).offMain().catch { emit(emptyList()) }
+        val orders = customerOrderRepository.observeForDeliveryBranch(companyId, branchId).offMain().catch { emit(emptyList()) }
+        val transfers = stockTransferRepository.observeIncoming(companyId, branchId).offMain().catch { emit(emptyList()) }
         // El reloj mueve la urgencia sola ("en una hora" → "atrasado") aunque nada cambie en Firestore.
         val ticker = flow { while (true) { emit(now()); delay(30_000) } }
         job = viewModelScope.launch {

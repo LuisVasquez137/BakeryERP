@@ -1108,22 +1108,13 @@ class DispatchViewModel(
             }
         }
         packingObserveJob = viewModelScope.launch {
-            // El observer del listener vivo trae las notas HEADER. Necesitamos también las
-            // líneas, así que las hidratamos por cada cambio — en paralelo, porque
-            // marcar un solo pan dispara la recarga de TODAS las notas del turno y en
-            // serie eso se sentía como un segundo de espera.
+            // El listener ya trae encabezados + líneas en vivo (un listener de líneas por
+            // nota, servido desde la caché local). Antes se re-bajaba cada nota del turno
+            // con sus líneas en cada cambio, y marcar un pan congelaba la app 1-2 s.
             repository.observePackingViewForBranchDateShift(
                 companyId, s.producingBranchId, s.dayMillis, s.shiftId
             ).catch { e -> _packingState.update { it.copy(isLoading = false, error = e.message) } }
-                .collect { headers ->
-                    val withLines = coroutineScope {
-                        headers.map { header ->
-                            async {
-                                runCatching { repository.getNote(companyId, header.id) ?: header }
-                                    .getOrElse { header }
-                            }
-                        }.awaitAll()
-                    }
+                .collect { withLines ->
                     // El repositorio las trae alfabéticas; el orden que manda es el
                     // que configuró la planta (ver `dispatchBranchOrder`). Se aplica
                     // acá y no en cada pantalla para que la matriz de tablet y las

@@ -63,8 +63,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.bakery.erp.util.offMain
 import kotlinx.coroutines.withTimeoutOrNull
 import com.bakery.erp.model.FelCertifyResult
 import com.bakery.erp.model.ExternalCustomer
@@ -453,10 +456,13 @@ class POSViewModel(
         stockObserveJob?.cancel()
         stockObserveJob = viewModelScope.launch {
             finishedStockRepository.observeStocksForBranch(companyId, branchId)
+                .map { list -> list.associateBy { s -> s.productId } }
+                // Cada venta propia ya cambia el saldo localmente: si el mapa sale igual (p. ej.
+                // otro campo del documento), no se publica y la cuadrícula no se redibuja.
+                .distinctUntilChanged()
+                .offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
-                .collect { list ->
-                    _uiState.update { it.copy(stocksByProductId = list.associateBy { s -> s.productId }) }
-                }
+                .collect { byId -> _uiState.update { it.copy(stocksByProductId = byId) } }
         }
     }
 
@@ -504,7 +510,7 @@ class POSViewModel(
     private fun observePromotions(companyId: String, branchId: String) {
         promotionsObserveJob?.cancel()
         promotionsObserveJob = viewModelScope.launch {
-            promotionRepository.observeForBranch(companyId, branchId)
+            promotionRepository.observeForBranch(companyId, branchId).offMain()
                 .catch { emit(emptyList()) }
                 .collect { list ->
                     _uiState.update { it.copy(promotions = list) }
@@ -548,7 +554,7 @@ class POSViewModel(
     private fun observePOSCategories(companyId: String, branchId: String) {
         categoriesObserveJob?.cancel()
         categoriesObserveJob = viewModelScope.launch {
-            posCategoryRepository.observeActiveForBranch(companyId, branchId)
+            posCategoryRepository.observeActiveForBranch(companyId, branchId).offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
                 .collect { categories -> _uiState.update { it.copy(posCategories = categories) } }
         }
@@ -562,7 +568,7 @@ class POSViewModel(
     private fun observePackagingItems(companyId: String) {
         packagingObserveJob?.cancel()
         packagingObserveJob = viewModelScope.launch {
-            packagingItemRepository.observeActive(companyId)
+            packagingItemRepository.observeActive(companyId).offMain()
                 .catch { emit(emptyList()) }
                 .collect { items -> _uiState.update { it.copy(packagingItems = items) } }
         }
@@ -575,7 +581,7 @@ class POSViewModel(
     private fun observeCardRules(companyId: String) {
         cardRulesObserveJob?.cancel()
         cardRulesObserveJob = viewModelScope.launch {
-            paymentRulesRepository.observeCardRules(companyId)
+            paymentRulesRepository.observeCardRules(companyId).offMain()
                 .catch { emit(com.bakery.erp.model.CardPaymentRules()) }
                 .collect { rules -> _uiState.update { it.copy(cardRules = rules) } }
         }
@@ -584,7 +590,7 @@ class POSViewModel(
     private fun observeHeldCarts(companyId: String, sessionId: String) {
         heldObserveJob?.cancel()
         heldObserveJob = viewModelScope.launch {
-            heldCartRepository.observeForSession(companyId, sessionId)
+            heldCartRepository.observeForSession(companyId, sessionId).offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
                 .collect { list -> _uiState.update { it.copy(heldCarts = list) } }
         }
@@ -742,7 +748,7 @@ class POSViewModel(
     private fun observeSession(companyId: String, sessionId: String) {
         sessionObserveJob?.cancel()
         sessionObserveJob = viewModelScope.launch {
-            cashSessionRepository.observeSession(companyId, sessionId)
+            cashSessionRepository.observeSession(companyId, sessionId).offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
                 .collect { session -> _uiState.update { it.copy(session = session) } }
         }
@@ -763,7 +769,7 @@ class POSViewModel(
         val from = today.atStartOfDayIn(tz).toEpochMilliseconds()
         val until = today.plus(DatePeriod(days = 1)).atStartOfDayIn(tz).toEpochMilliseconds()
         pendingObserveJob = viewModelScope.launch {
-            saleRepository.observePendingCollections(companyId, branchId, from, until)
+            saleRepository.observePendingCollections(companyId, branchId, from, until).offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
                 .collect { list ->
                     val stillPending = list.map { it.id }.toSet()

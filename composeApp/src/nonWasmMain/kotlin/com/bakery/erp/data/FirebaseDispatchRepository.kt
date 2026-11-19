@@ -37,7 +37,14 @@ import kotlin.time.Instant
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -108,12 +115,17 @@ class FirebaseDispatchRepository(
     override fun observeNotes(
         companyId: String, fromMillis: Long, untilMillis: Long
     ): Flow<List<DispatchNote>> =
-        notesCol(companyId).snapshots.map { snapshot ->
+        // Rango filtrado en el servidor: escuchar la colección entera bajaba y
+        // deserializaba cientos de notas de otros días con cada marca de empaque.
+        notesCol(companyId).where {
+            ("productionDate" greaterThanOrEqualTo fromMillis.toDouble()) and
+                ("productionDate" lessThanOrEqualTo untilMillis.toDouble())
+        }.snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toNote() }
                 .filter { it.productionDate in fromMillis..untilMillis }
                 .sortedByDescending { it.productionDate }
-        }
+        }.flowOn(Dispatchers.Default)
 
     // ── Creación automática desde lote completado ─────────────────────────────
 
@@ -484,6 +496,21 @@ class FirebaseDispatchRepository(
         return created
     }
 
+    /**
+     * Encabezados + líneas del turno, todo por listeners vivos.
+     *
+     * Antes escuchaba la colección ENTERA de notas (todas las de todos los días) y, con
+     * cada cambio, el ViewModel volvía a bajar cada nota del turno con sus líneas. Marcar
+     * un pan disparaba eso dos veces (línea + encabezado) y la deserialización corría en
+     * el hilo principal: la app se congelaba 1-2 s por check. Ahora:
+     *  - el encabezado se filtra por día en el servidor (solo las notas de ese día);
+     *  - cada nota tiene su propio listener de líneas, que Firestore resuelve desde la
+     *    caché local al instante (también con la escritura todavía pendiente);
+     *  - los listeners de líneas solo se rehacen si cambia QUÉ notas hay, no con cada
+     *    cambio de `packedUnits`/`updatedAt` del encabezado;
+     *  - todo el armado corre fuera del hilo principal.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observePackingViewForBranchDateShift(
         companyId: String,
         producingBranchId: String,
@@ -491,7 +518,10 @@ class FirebaseDispatchRepository(
         shiftId: String
     ): Flow<List<DispatchNote>> {
         val (from, until) = calendarDayBounds(dayMillis)
-        return notesCol(companyId).snapshots.map { snapshot ->
+        val headers: Flow<List<DispatchNote>> = notesCol(companyId).where {
+            ("productionDate" greaterThanOrEqualTo from.toDouble()) and
+                ("productionDate" lessThanOrEqualTo until.toDouble())
+        }.snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toNote() }
                 .filter {
@@ -501,7 +531,23 @@ class FirebaseDispatchRepository(
                         it.productionDate in from..until
                 }
                 .sortedBy { it.destinationBranchName }
-        }
+        }.distinctUntilChanged()
+        val linesByNote: Flow<Map<String, List<DispatchNoteLine>>> = headers
+            .map { list -> list.map { it.id } }
+            .distinctUntilChanged()
+            .flatMapLatest { ids ->
+                if (ids.isEmpty()) flowOf(emptyMap())
+                else combine(ids.map { id ->
+                    linesCol(companyId, id).snapshots.map { snap ->
+                        id to snap.documents.map { it.toLine() }
+                    }
+                }) { pairs -> pairs.toMap() }
+            }
+        return combine(headers, linesByNote) { hs, lines ->
+            // Una nota recién aparecida espera a que llegue su primer lote de líneas
+            // (unos milisegundos) en vez de mostrarse vacía.
+            hs.mapNotNull { h -> lines[h.id]?.let { l -> h.copy(lines = l, lineCount = l.size) } }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
     }
 
     override suspend fun closePackingForBranchDateShift(
@@ -512,7 +558,10 @@ class FirebaseDispatchRepository(
         currentUser: User
     ): PackingCloseResult {
         val (from, until) = calendarDayBounds(dayMillis)
-        val notes = notesCol(companyId).get().documents
+        val notes = notesCol(companyId).where {
+            ("productionDate" greaterThanOrEqualTo from.toDouble()) and
+                ("productionDate" lessThanOrEqualTo until.toDouble())
+        }.get().documents
             .map { it.toNote() }
             .filter {
                 it.status == DispatchStatus.DRAFT &&

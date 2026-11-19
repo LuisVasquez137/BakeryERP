@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.bakery.erp.util.offMain
 import kotlinx.datetime.DatePeriod
 import com.bakery.erp.domain.PurchaseRepository
 import com.bakery.erp.model.Purchase
@@ -276,7 +277,7 @@ class CashSessionViewModel(
     private fun observeOpenSessions(companyId: String) {
         openSessionsJob?.cancel()
         openSessionsJob = viewModelScope.launch {
-            sessionRepository.observeOpenSessions(companyId)
+            sessionRepository.observeOpenSessions(companyId).offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
                 .collect { open ->
                     _uiState.update {
@@ -532,7 +533,7 @@ class CashSessionViewModel(
     fun observeSession(companyId: String, sessionId: String) {
         sessionObserveJob?.cancel()
         sessionObserveJob = viewModelScope.launch {
-            sessionRepository.observeSession(companyId, sessionId)
+            sessionRepository.observeSession(companyId, sessionId).offMain()
                 .catch { e -> _uiState.update { it.copy(error = e.message) } }
                 .collect { session ->
                     _uiState.update { it.copy(currentSession = session) }

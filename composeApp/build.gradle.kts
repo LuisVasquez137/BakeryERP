@@ -147,8 +147,8 @@ android {
         applicationId = "com.bakery.erp"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 45
-        versionName = "45"
+        versionCode = 46
+        versionName = "46"
     }
     packaging {
         resources {
@@ -167,10 +167,24 @@ android {
     }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            // R8 (19 nov 2026): Compose sin optimizar se sentía trabado en las tablets de caja.
+            // Reglas en proguard-rules.pro; el mapping para Play queda en build/outputs/mapping.
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+        // Igual que release (R8 incluido) pero firmada con la llave de debug: se instala encima
+        // de la versión de desarrollo de un aparato de prueba sin borrarle los datos.
+        // `./gradlew composeApp:installReleaseTest`
+        create("releaseTest") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
     compileOptions {

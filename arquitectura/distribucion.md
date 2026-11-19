@@ -549,3 +549,19 @@ Paches de Jardines y La Esperanza: los lleva el dueño o el repartidor, **fuera 
 - **Cobro**: en la cuenta de crédito, "Registrar pago" ahora pregunta "¿A dónde entra el dinero?" (caja general primero, bancos, o "a ninguna"). Con cuenta elegida escribe además un `TreasuryMovement` `CREDIT_COLLECTION` ("Cobro de crédito", id `cobro_{movimiento}`): entra directo a caja general sin pasar por una gaveta. Requiere `MANAGE_TREASURY` (reglas); sin acceso a tesorería el diálogo no muestra la opción.
 - Datos: lista "Paches mayoreo" (escalón Q11→Q9, Q16→Q14), revendedores y cuentas creados con `functions/tools/create-paches-wholesale-clients-2026-11-13.js` y marcados con `flag-paches-customers-2026-11-13.js`.
 
+
+### Empaque fluido: listener por día + líneas en vivo (19 nov 2026)
+
+Marcar un pan congelaba la app 1-2 s. Causa: `observePackingViewForBranchDateShift` escuchaba la
+colección **entera** de `dispatchNotes` (todas las de todos los días) y con cada cambio el
+ViewModel volvía a bajar cada nota del turno con sus líneas (`getNote` × N). Un check dispara dos
+cambios (línea + `packedUnits`/`updatedAt` del encabezado), y la deserialización corría en el hilo
+principal. Ahora:
+- encabezados filtrados por `productionDate` del día **en el servidor** (mismo filtro en
+  `observeNotes` y `closePackingForBranchDateShift`);
+- un listener de `lines` por nota, combinado en el repo; solo se rehacen si cambia QUÉ notas hay
+  (`distinctUntilChanged` de ids + `flatMapLatest`), no con cada cambio de encabezado;
+- el armado corre con `flowOn(Dispatchers.Default)`;
+- el ViewModel ya no hidrata nada: usa lo que trae el flujo + `withPendingEdits()`.
+UI: sucursales como pastillas (elegida en azul/blanco), agrupado por masa precalculado para todas
+las notas (cambiar de sucursal es solo cambiar el índice), velo `LoadingOverlay` al cerrar turno.

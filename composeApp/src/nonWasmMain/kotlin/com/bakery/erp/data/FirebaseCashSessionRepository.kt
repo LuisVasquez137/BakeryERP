@@ -95,7 +95,10 @@ class FirebaseCashSessionRepository(
         .sortedByDescending { it.openedAt }
 
     override fun observeOpenSessions(companyId: String): Flow<List<CashSession>> =
-        sessionsCol(companyId).snapshots.map { snapshot ->
+        // Solo las abiertas, en el servidor: la colección guarda todos los turnos de la historia
+        // y cada venta sube los totales de su sesión, así que escucharla entera re-leía miles
+        // de turnos viejos con cada cobro de cualquier caja.
+        sessionsCol(companyId).where { "status" equalTo CashSessionStatus.OPEN }.snapshots.map { snapshot ->
             snapshot.documents
                 .map { it.toSession() }
                 .filter { it.status == CashSessionStatus.OPEN }

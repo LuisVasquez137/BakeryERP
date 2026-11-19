@@ -50,6 +50,7 @@ fun DispatchNoteListScreen(
     productionViewModel: ProductionViewModel
 ) {
     val state by viewModel.uiState.collectAsState()
+    val packingState by viewModel.packingState.collectAsState()
     val authState by authViewModel.uiState.collectAsState()
     val user = authState.user
     val companyId = user?.orgId ?: ""
@@ -90,5 +91,8 @@ fun DispatchNoteListScreen(
             }
         }
         LoadingOverlay(visible = state.isLoading)
+        // Cerrar el turno escribe varias notas seguidas: el velo a pantalla completa (encima
+        // también de la barra superior) evita que se toque otra cosa mientras tanto.
+        LoadingOverlay(visible = packingState.isClosing, message = "Cerrando turno...")
     }
 }

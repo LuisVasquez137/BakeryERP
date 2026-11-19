@@ -432,16 +432,24 @@ fun POSScreen(
         state.cart.filter { it.isGroup }.associate { it.quickGroupId to it.quantity }
     }
 
-    fun handleProductTap(product: Product) {
-        val existing = cartByProductId[product.id]
-        if (existing != null) {
-            // Ya está en el carrito → quitar (sin importar la cantidad)
-            viewModel.removeLine(existing.key)
-        } else {
-            // No está → abrir diálogo de cantidad
-            quantityFor = product
+    // Lee el carrito del momento sin ser una función nueva en cada redibujo: con `::fun` local
+    // la cuadrícula recibía un callback distinto cada vez y rearmaba TODAS las fichas (con sus
+    // fotos) en cada toque, en vez de solo la que cambió.
+    val latestCartByProductId by rememberUpdatedState(cartByProductId)
+    val handleProductTap: (Product) -> Unit = remember(viewModel) {
+        { product ->
+            val existing = latestCartByProductId[product.id]
+            if (existing != null) {
+                // Ya está en el carrito → quitar (sin importar la cantidad)
+                viewModel.removeLine(existing.key)
+            } else if (quantityFor == null) {
+                // No está → abrir diálogo de cantidad. Un segundo toque mientras se abre no
+                // abre otro encima.
+                quantityFor = product
+            }
         }
     }
+    val onGroupTap: (POSCategory) -> Unit = remember { { g -> if (groupQuantityFor == null) groupQuantityFor = g } }
 
     CompositionLocalProvider(LocalCartFlight provides cartFlight) {
     BoxWithConstraints {
@@ -709,11 +717,11 @@ fun POSScreen(
                                 categoriesEmpty = state.posCategories.isEmpty(),
                                 totalCategoriesCount = state.totalCategoriesCount,
                                 branchName = state.branch?.name.orEmpty(),
-                                onProductClick = ::handleProductTap,
+                                onProductClick = handleProductTap,
                                 groups = groupTilesInAll,
                                 groupQtyInCart = groupQtyInCart,
                                 popularity = state.popularityByKey,
-                                onGroupClick = { groupQuantityFor = it },
+                                onGroupClick = onGroupTap,
                                 priceOf = { viewModel.unitPriceFor(it) },
                                 promoOf = { viewModel.activePromotionFor(it) },
                                 groupPriceOf = { viewModel.groupPriceFor(it) },
@@ -778,11 +786,11 @@ fun POSScreen(
                             categoriesEmpty = state.posCategories.isEmpty(),
                             totalCategoriesCount = state.totalCategoriesCount,
                             branchName = state.branch?.name.orEmpty(),
-                            onProductClick = ::handleProductTap,
+                            onProductClick = handleProductTap,
                             groups = groupTilesInAll,
                             groupQtyInCart = groupQtyInCart,
                             popularity = state.popularityByKey,
-                            onGroupClick = { groupQuantityFor = it },
+                            onGroupClick = onGroupTap,
                             priceOf = { viewModel.unitPriceFor(it) },
                             promoOf = { viewModel.activePromotionFor(it) },
                             groupPriceOf = { viewModel.groupPriceFor(it) },
