@@ -97,13 +97,20 @@ class NotificationViewModel(
         }
     }
 
+    /** (aviso, persona) que ya se están marcando: la pestaña Avisos lo pide cada vez que llega uno. */
+    private val marking = mutableSetOf<Pair<String, String>>()
+
     fun markAllAsRead(companyId: String, userId: String) {
         val unread = _uiState.value.notifications
             .filter { !it.isReadBy(userId) }
             .map { it.id }
+            .filter { (it to userId) !in marking }
         if (unread.isEmpty()) return
+        marking += unread.map { it to userId }
         viewModelScope.launch {
             runCatching { notificationRepository.markAllAsRead(companyId, unread, userId) }
+            // Si falló, el siguiente intento lo vuelve a pedir.
+            marking -= unread.map { it to userId }.toSet()
         }
     }
 

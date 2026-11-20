@@ -61,96 +61,123 @@ internal fun NotificationsSheet(
         sheetState = sheetState,
         containerColor = BrandColors.Ivory
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        NotificationsContent(
+            notifications = notifications,
+            currentUserId = currentUserId,
+            onMarkAllRead = onMarkAllRead,
+            onOpen = onOpen,
+            listModifier = Modifier.heightIn(max = 480.dp)
+        )
+    }
+}
+
+/**
+ * La lista de avisos sin el contenedor: la usa la pestaña Avisos del Home (a pantalla
+ * completa) y la hoja modal (con alto máximo).
+ */
+@Composable
+internal fun NotificationsContent(
+    notifications: List<AppNotification>,
+    currentUserId: String,
+    onMarkAllRead: () -> Unit,
+    onOpen: (AppNotification) -> Unit,
+    listModifier: Modifier = Modifier,
+    /**
+     * Qué se pinta como nuevo. La pestaña Avisos marca todo leído al abrirse (para que el
+     * número del botón se limpie) pero sigue resaltando lo que llegó sin ver durante esa visita.
+     */
+    isUnread: (AppNotification) -> Boolean = { !it.isReadBy(currentUserId) },
+    showMarkAllRead: Boolean = true
+) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Avisos",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = BrandColors.Primary
+            )
+            if (showMarkAllRead && notifications.any { !it.isReadBy(currentUserId) }) {
+                TextButton(onClick = onMarkAllRead) {
+                    Text("Marcar todo leído", color = BrandColors.Primary)
+                }
+            }
+        }
+
+        if (notifications.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().height(180.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    "Avisos",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = BrandColors.Primary
-                )
-                if (notifications.any { !it.isReadBy(currentUserId) }) {
-                    TextButton(onClick = onMarkAllRead) {
-                        Text("Marcar todo leído", color = BrandColors.Primary)
-                    }
-                }
-            }
-
-            if (notifications.isEmpty()) {
-                Box(
-                    Modifier.fillMaxWidth().height(180.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Default.NotificationsNone,
-                            contentDescription = null,
-                            modifier = Modifier.size(40.dp),
-                            tint = MaterialTheme.colorScheme.outline
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "No tienes avisos",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                return@Column
-            }
-
-            LazyColumn(modifier = Modifier.heightIn(max = 480.dp)) {
-                items(notifications, key = { it.id }) { notification ->
-                    val unread = !notification.isReadBy(currentUserId)
-                    Surface(
-                        color = if (unread) Color(0xFFEAF3F8) else Color.Transparent,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .clickable { onOpen(notification) }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 6.dp, end = 10.dp)
-                                    .size(8.dp)
-                                    .background(
-                                        if (unread) notification.type.accentColor() else Color.Transparent,
-                                        CircleShape
-                                    )
-                            )
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    notification.title,
-                                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                                    color = BrandColors.Primary,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    notification.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    relativeTime(notification.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.outline
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.NotificationsNone,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.outline
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "No tienes avisos",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+            return@Column
+        }
+
+        LazyColumn(modifier = listModifier) {
+            items(notifications, key = { it.id }) { notification ->
+                val unread = isUnread(notification)
+                Surface(
+                    color = if (unread) Color(0xFFEAF3F8) else Color.Transparent,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .clickable { onOpen(notification) }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 6.dp, end = 10.dp)
+                                .size(8.dp)
+                                .background(
+                                    if (unread) notification.type.accentColor() else Color.Transparent,
+                                    CircleShape
+                                )
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                notification.title,
+                                fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                                color = BrandColors.Primary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                notification.body,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                relativeTime(notification.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
             }
         }
     }

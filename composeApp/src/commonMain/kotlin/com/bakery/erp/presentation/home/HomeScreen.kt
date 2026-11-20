@@ -24,6 +24,13 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,9 +53,10 @@ import com.bakery.erp.model.Permission
 import com.bakery.erp.model.User
 import com.bakery.erp.model.UserRole
 import com.bakery.erp.model.hasPermission
+import com.bakery.erp.model.isReadBy
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.notifications.NotificationViewModel
-import com.bakery.erp.presentation.notifications.NotificationsSheet
+import com.bakery.erp.presentation.notifications.NotificationsContent
 import com.bakery.erp.presentation.reports.canSeeAnyReport
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -346,7 +354,7 @@ private fun hasModuleAccess(title: String, user: User) = with(user) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun HomeScreen(
     onNavigateToProducts: () -> Unit,
@@ -415,8 +423,9 @@ fun HomeScreen(
     val homeState by homeViewModel.uiState.collectAsState()
     val notificationState by notificationViewModel.uiState.collectAsState()
     val user = state.user
-    var menuExpanded by remember { mutableStateOf(false) }
-    var showNotifications by remember { mutableStateOf(false) }
+    // Pestaña del Home. rememberSaveable: al volver de un módulo se cae en la misma pestaña.
+    var homeTab by rememberSaveable { mutableStateOf(HomeTab.INICIO.name) }
+    var scrollToTopRequest by remember { mutableStateOf(0) }
     var showInviteCodeDialog by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var showBirthdays by remember { mutableStateOf(false) }
@@ -450,20 +459,6 @@ fun HomeScreen(
         InviteCodeDialog(
             code = state.inviteCode,
             onDismiss = { showInviteCodeDialog = false }
-        )
-    }
-
-    if (showNotifications && user != null) {
-        NotificationsSheet(
-            notifications = notificationState.notifications,
-            currentUserId = user.id,
-            onDismiss = { showNotifications = false },
-            onMarkAllRead = { notificationViewModel.markAllAsRead(user.orgId, user.id) },
-            onOpen = { notification ->
-                notificationViewModel.markAsRead(user.orgId, notification.id, user.id)
-                showNotifications = false
-                onNavigateToNotificationTarget(notification.targetScreen, notification.targetId)
-            }
         )
     }
 
@@ -593,6 +588,13 @@ fun HomeScreen(
             onOpenYear = { showBirthdays = false; onNavigateToBirthdays() }
         )
     }
+    // Cada pestaña guarda su propio scroll: al volver de Módulos, Inicio sigue donde iba.
+    val modulesListState = rememberLazyListState()
+    val meListState = rememberLazyListState()
+    val tab = HomeTab.entries.firstOrNull { it.name == homeTab } ?: HomeTab.INICIO
+    // Atrás desde otra pestaña regresa a Inicio en vez de cerrar la app.
+    BackHandler(enabled = tab != HomeTab.INICIO) { homeTab = HomeTab.INICIO.name }
+
     Scaffold(
         containerColor = BrandColors.Ivory,
         topBar = {
@@ -608,99 +610,152 @@ fun HomeScreen(
                         modifier = Modifier.height(32.dp)
                     )
                 },
-                actions = {
-                    BadgedBox(
-                        badge = {
-                            if (notificationState.unreadCount > 0) {
-                                Badge(containerColor = BrandColors.Accent, contentColor = BrandColors.OnAccent) {
-                                    Text(
-                                        if (notificationState.unreadCount > 9) "9+"
-                                        else "${notificationState.unreadCount}",
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    ) {
-                        IconButton(onClick = { showNotifications = true }) {
-                            Icon(
-                                Icons.Default.Notifications,
-                                "Avisos",
-                                tint = if (notificationState.unreadCount > 0) Color.White
-                                       else Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Default.MoreVert, null, tint = Color.White)
-                    }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Compartir código de la panadería") },
-                            leadingIcon = { Icon(Icons.Default.Share, null, tint = PrimaryBlue) },
-                            onClick = { menuExpanded = false; showInviteCodeDialog = true }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Cerrar sesión") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null, tint = PrimaryBlue) },
-                            onClick = { menuExpanded = false; viewModel.signOut() }
-                        )
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PrimaryBlue)
+            )
+        },
+        bottomBar = {
+            HomeBottomBar(
+                selected = tab,
+                unreadCount = notificationState.unreadCount,
+                onSelect = { picked ->
+                    focusManager.clearFocus()
+                    // Tocar la pestaña en la que ya se está sube al principio, como en cualquier app.
+                    if (picked == tab) scrollToTopRequest++
+                    homeTab = picked.name
+                }
             )
         }
     ) { padding ->
-        // Deslizar hacia abajo desde arriba vuelve a pedir todo: alertas, gráficas,
-        // pendientes y cumpleaños. Sin esto el Home se quedaba con lo de la mañana.
-        PullToRefreshBox(
-            isRefreshing = homeState.isRefreshing,
-            onRefresh = { user?.let { homeViewModel.pullToRefresh(it) } },
-            modifier = Modifier.fillMaxSize().padding(padding)
-        ) {
-        LazyColumn(
-            state = homeListState,
-            modifier = Modifier
-                .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)
-        ) {
-            item {
-                GreetingHeader(
-                    user = user,
-                    orgName = state.orgName,
-                    positionTitle = homeState.profileEmployee?.positionTitle.orEmpty(),
-                    photoUrl = avatarUrl,
-                    onAvatarClick = { showProfile = true }
-                )
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-                    UpdatedAgo(
-                        lastUpdatedAt = homeState.lastUpdatedAt,
-                        refreshing = homeState.isRefreshing,
-                        onRefresh = { user?.let { homeViewModel.pullToRefresh(it) } }
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                state.operator?.let { op ->
-                    OperatorBar(
-                        name = op.name,
-                        device = state.accountUser?.displayName.orEmpty(),
-                        onSwitch = viewModel::lockOperator
-                    )
-                    Spacer(Modifier.height(16.dp))
+        LaunchedEffect(scrollToTopRequest) {
+            if (scrollToTopRequest == 0) return@LaunchedEffect
+            when (tab) {
+                HomeTab.INICIO  -> homeListState.animateScrollToItem(0)
+                HomeTab.MODULOS -> modulesListState.animateScrollToItem(0)
+                HomeTab.YO      -> meListState.animateScrollToItem(0)
+                HomeTab.AVISOS  -> Unit
+            }
+        }
+        when (tab) {
+            HomeTab.INICIO -> {
+                // Deslizar hacia abajo desde arriba vuelve a pedir todo: alertas, gráficas,
+                // pendientes y cumpleaños. Sin esto el Home se quedaba con lo de la mañana.
+                PullToRefreshBox(
+                    isRefreshing = homeState.isRefreshing,
+                    onRefresh = { user?.let { homeViewModel.pullToRefresh(it) } },
+                    modifier = Modifier.fillMaxSize().padding(padding)
+                ) {
+                    LazyColumn(
+                        state = homeListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)
+                    ) {
+                        item {
+                            GreetingHeader(
+                                user = user,
+                                orgName = state.orgName,
+                                positionTitle = homeState.profileEmployee?.positionTitle.orEmpty(),
+                                photoUrl = avatarUrl,
+                                onAvatarClick = { showProfile = true }
+                            )
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                                UpdatedAgo(
+                                    lastUpdatedAt = homeState.lastUpdatedAt,
+                                    refreshing = homeState.isRefreshing,
+                                    onRefresh = { user?.let { homeViewModel.pullToRefresh(it) } }
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            state.operator?.let { op ->
+                                OperatorBar(
+                                    name = op.name,
+                                    device = state.accountUser?.displayName.orEmpty(),
+                                    onSwitch = viewModel::lockOperator
+                                )
+                                Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                        // Los accesos van primero y en chico: es lo que la persona viene a tocar, y
+                        // así las gráficas todavía caben en la primera pantalla.
+                        // Hasta saber de quién son, no se pinta nada: si no, al cambiar de persona en
+                        // el equipo se verían un instante los accesos de la anterior.
+                        if (homeState.shortcutsLoaded && visibleTitles.isNotEmpty()) {
+                            item(key = "shortcuts") {
+                                ShortcutsSection(
+                                    items = shortcutItems,
+                                    onEdit = { showShortcutEditor = true },
+                                    onOpen = { navigate(it) }
+                                )
+                                Spacer(Modifier.height(20.dp))
+                            }
+                        }
+                        if (showDashboard) {
+                            item(key = "dashboard") {
+                                HomeDashboardSection(
+                                    dashboard = homeState.dashboard,
+                                    loading = homeState.dashboardLoading,
+                                    onSelectPeriod = homeViewModel::selectDashboardPeriod,
+                                    onOpenSalesReport = onNavigateToSalesReport.takeIf {
+                                        user?.hasPermission(Permission.VIEW_SALES_REPORT) == true
+                                    },
+                                    isHomeScrolling = { homeListState.isScrollInProgress }
+                                )
+                                Spacer(Modifier.height(24.dp))
+                            }
+                        }
+                        if (homeState.pendingTasks.isNotEmpty()) {
+                            item(key = "pending") {
+                                PendingTasksSection(
+                                    tasks = homeState.pendingTasks,
+                                    canOpen = { title -> visibleTitles.contains(title) },
+                                    onOpen = { navigate(it) }
+                                )
+                                Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                        if (homeState.alerts.isNotEmpty()) {
+                            item(key = "alerts") {
+                                AlertsBanner(
+                                    alerts = homeState.alerts,
+                                    onAlertClick = { alert -> navigateAlert(alert, ::navigate) }
+                                )
+                                Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                        if (homeState.birthdays != null) {
+                            item(key = "birthdays") {
+                                val greetState = birthdayGreetingViewModel?.uiState?.collectAsState()?.value
+                                val me = greetState?.me
+                                BirthdaysCard(
+                                    homeState.birthdays,
+                                    onOpenMonth = { showBirthdays = true },
+                                    onOpenYear = onNavigateToBirthdays,
+                                    greetable = if (me == null) emptyList() else homeState.birthdays?.thisWeek.orEmpty()
+                                        .filter { it.daysFromToday == 0 && it.employeeId != me.employeeId && it.employeeId !in greetState.greetedIds },
+                                    onGreet = { birthdayGreetingViewModel?.send(it) }
+                                )
+                            }
+                        }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
                 }
             }
-            if (visibleSections.isNotEmpty()) {
-                item(key = "search") {
-                    ModuleSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        onDone = { focusManager.clearFocus() }
-                    )
-                    Spacer(Modifier.height(16.dp))
+
+            HomeTab.MODULOS -> LazyColumn(
+                state = modulesListState,
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)
+            ) {
+                if (visibleSections.isNotEmpty()) {
+                    item(key = "search") {
+                        ModuleSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            onDone = { focusManager.clearFocus() }
+                        )
+                        Spacer(Modifier.height(16.dp))
+                    }
                 }
-            }
-            if (isSearching) {
-                if (searchSections.isEmpty()) {
+                if (isSearching && searchSections.isEmpty()) {
                     item(key = "search_empty") {
                         Text(
                             "Ningún módulo coincide con \"${searchQuery.trim()}\". Prueba con otra palabra, " +
@@ -711,15 +766,21 @@ fun HomeScreen(
                         )
                     }
                 }
-                searchSections.forEach { section ->
-                    item(key = "s_hdr_${section.title}") {
+                // Mientras se busca, el lanzador se reduce a lo que coincide, en sus mismas
+                // secciones (así el color sigue diciendo de dónde es cada módulo).
+                (if (isSearching) searchSections else visibleSections).forEach { section ->
+                    item(key = "hdr_${section.title}") {
                         SectionHeader(section)
                         Spacer(Modifier.height(12.dp))
                     }
-                    item(key = "s_grid_${section.title}") {
+                    item(key = "grid_${section.title}") {
                         ResponsiveGrid(
                             items = section.modules,
-                            onClick = { focusManager.clearFocus(); searchQuery = ""; navigate(it.title) }
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (isSearching) searchQuery = ""
+                                navigate(it.title)
+                            }
                         ) { module, modifier, onClick ->
                             ModuleCard(
                                 module = module,
@@ -733,91 +794,217 @@ fun HomeScreen(
                     }
                 }
             }
-            if (!isSearching && homeState.pendingTasks.isNotEmpty()) {
-                item(key = "pending") {
-                    PendingTasksSection(
-                        tasks = homeState.pendingTasks,
-                        canOpen = { title -> visibleTitles.contains(title) },
-                        onOpen = { navigate(it) }
-                    )
-                    Spacer(Modifier.height(16.dp))
-                }
-            }
-            if (!isSearching && showDashboard) {
-                item(key = "dashboard") {
-                    HomeDashboardSection(
-                        dashboard = homeState.dashboard,
-                        loading = homeState.dashboardLoading,
-                        onSelectPeriod = homeViewModel::selectDashboardPeriod,
-                        onOpenSalesReport = onNavigateToSalesReport.takeIf {
-                            user?.hasPermission(Permission.VIEW_SALES_REPORT) == true
+
+            HomeTab.AVISOS -> Box(Modifier.fillMaxSize().padding(padding).padding(top = 16.dp)) {
+                if (user != null) {
+                    // Abrir la bandeja = visto: el número del botón se limpia (antes solo bajaba al
+                    // tocar cada aviso, y con 10+ parecía que nunca se habían visto). Lo que llegó
+                    // sin ver se sigue resaltando mientras la persona está en la pestaña.
+                    val seenThisVisit = remember(user.id) { mutableStateListOf<String>() }
+                    LaunchedEffect(user.id, notificationState.notifications) {
+                        val unread = notificationState.notifications
+                            .filter { !it.isReadBy(user.id) }
+                            .map { it.id }
+                            .filter { it !in seenThisVisit }
+                        seenThisVisit += unread
+                        notificationViewModel.markAllAsRead(user.orgId, user.id)
+                    }
+                    NotificationsContent(
+                        notifications = notificationState.notifications,
+                        currentUserId = user.id,
+                        onMarkAllRead = { notificationViewModel.markAllAsRead(user.orgId, user.id) },
+                        isUnread = { it.id in seenThisVisit },
+                        showMarkAllRead = false,
+                        onOpen = { notification ->
+                            notificationViewModel.markAsRead(user.orgId, notification.id, user.id)
+                            onNavigateToNotificationTarget(notification.targetScreen, notification.targetId)
                         },
-                        isHomeScrolling = { homeListState.isScrollInProgress }
+                        listModifier = Modifier.fillMaxSize()
                     )
-                    Spacer(Modifier.height(24.dp))
                 }
             }
-            // Los avisos van después de las gráficas: con varios avisos arriba, las gráficas
-            // quedaban fuera de la primera pantalla.
-            if (!isSearching && homeState.alerts.isNotEmpty()) {
-                item(key = "alerts") {
-                    AlertsBanner(
-                        alerts = homeState.alerts,
-                        onAlertClick = { alert -> navigateAlert(alert, ::navigate) }
+
+            HomeTab.YO -> LazyColumn(
+                state = meListState,
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "me_card") {
+                    MeCard(
+                        user = user,
+                        orgName = state.orgName,
+                        positionTitle = homeState.profileEmployee?.positionTitle.orEmpty(),
+                        photoUrl = avatarUrl,
+                        onOpen = { showProfile = true }
                     )
-                    Spacer(Modifier.height(16.dp))
                 }
-            }
-            if (!isSearching && homeState.birthdays != null) {
-                item(key = "birthdays") {
-                    val greetState = birthdayGreetingViewModel?.uiState?.collectAsState()?.value
-                    val me = greetState?.me
-                    BirthdaysCard(
-                        homeState.birthdays,
-                        onOpenMonth = { showBirthdays = true },
-                        onOpenYear = onNavigateToBirthdays,
-                        greetable = if (me == null) emptyList() else homeState.birthdays?.thisWeek.orEmpty()
-                            .filter { it.daysFromToday == 0 && it.employeeId != me.employeeId && it.employeeId !in greetState.greetedIds },
-                        onGreet = { birthdayGreetingViewModel?.send(it) }
-                    )
-                    if (homeState.birthdays?.thisMonth?.isNotEmpty() == true) Spacer(Modifier.height(24.dp))
-                }
-            }
-            // Hasta saber de quién son, no se pinta nada: si no, al cambiar de persona en el
-            // equipo se verían un instante los accesos de la anterior.
-            if (!isSearching && homeState.shortcutsLoaded && visibleTitles.isNotEmpty()) {
-                item(key = "shortcuts") {
-                    ShortcutsSection(
-                        items = shortcutItems,
-                        onEdit = { showShortcutEditor = true },
-                        onOpen = { navigate(it) }
-                    )
-                    Spacer(Modifier.height(28.dp))
-                }
-            }
-            if (!isSearching) visibleSections.forEach { section ->
-                item(key = "hdr_${section.title}") {
-                    SectionHeader(section)
-                    Spacer(Modifier.height(12.dp))
-                }
-                item(key = "grid_${section.title}") {
-                    ResponsiveGrid(
-                        items = section.modules,
-                        onClick = { navigate(it.title) }
-                    ) { module, modifier, onClick ->
-                        ModuleCard(
-                            module = module,
-                            iconTint = section.iconColor,
-                            iconBg = section.container,
-                            modifier = modifier,
-                            onClick = onClick
+                state.operator?.let { op ->
+                    item(key = "me_operator") {
+                        OperatorBar(
+                            name = op.name,
+                            device = state.accountUser?.displayName.orEmpty(),
+                            onSwitch = viewModel::lockOperator
                         )
                     }
-                    Spacer(Modifier.height(28.dp))
+                }
+                item(key = "me_actions") {
+                    MeActionsCard(
+                        buildList {
+                            add(MeAction("Mi perfil", Icons.Default.Person) { showProfile = true })
+                            if ("Mi cuenta" in visibleTitles) {
+                                add(MeAction("Mi cuenta en la tienda", Icons.Default.Savings) { navigate("Mi cuenta") })
+                            }
+                            add(MeAction("Marcar asistencia", Icons.Default.Fingerprint) { navigate("Asistencia") })
+                            add(MeAction("Cumpleaños del equipo", Icons.Default.Cake) { onNavigateToBirthdays() })
+                            add(MeAction("Editar mis accesos directos", Icons.Default.Star) { showShortcutEditor = true })
+                            add(MeAction("Compartir código de la panadería", Icons.Default.Share) { showInviteCodeDialog = true })
+                        }
+                    )
+                }
+                item(key = "me_logout") {
+                    MeActionsCard(
+                        listOf(
+                            MeAction(
+                                "Cerrar sesión",
+                                Icons.AutoMirrored.Filled.ExitToApp,
+                                tint = BrandColors.Danger
+                            ) { viewModel.signOut() }
+                        )
+                    )
                 }
             }
-            item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+}
+
+/** Las 4 partes del Home. Va por nombre en rememberSaveable para sobrevivir al ir y volver. */
+private enum class HomeTab(val label: String, val icon: ImageVector, val iconSelected: ImageVector) {
+    INICIO("Inicio", Icons.Outlined.Home, Icons.Default.Home),
+    MODULOS("Módulos", Icons.Outlined.GridView, Icons.Default.GridView),
+    AVISOS("Avisos", Icons.Outlined.Notifications, Icons.Default.Notifications),
+    YO("Yo", Icons.Outlined.Person, Icons.Default.Person)
+}
+
+/**
+ * Barra inferior SOLO del Home: al entrar a un módulo desaparece, así no le quita alto al POS
+ * ni choca con las barras fijas de los formularios. Los mismos 4 botones para todos: lo que
+ * cambia por permisos es lo que hay dentro de cada pestaña, no la barra.
+ */
+@Composable
+private fun HomeBottomBar(selected: HomeTab, unreadCount: Int, onSelect: (HomeTab) -> Unit) {
+    NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+        HomeTab.entries.forEach { t ->
+            val isSelected = t == selected
+            NavigationBarItem(
+                selected = isSelected,
+                onClick = { onSelect(t) },
+                icon = {
+                    val icon = if (isSelected) t.iconSelected else t.icon
+                    if (t == HomeTab.AVISOS && unreadCount > 0) {
+                        BadgedBox(badge = {
+                            Badge(containerColor = BrandColors.Accent, contentColor = BrandColors.OnAccent) {
+                                Text(if (unreadCount > 9) "9+" else "$unreadCount", fontWeight = FontWeight.Bold)
+                            }
+                        }) { Icon(icon, contentDescription = t.label) }
+                    } else {
+                        Icon(icon, contentDescription = t.label)
+                    }
+                },
+                label = {
+                    Text(t.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
+                },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = PrimaryBlue,
+                    selectedTextColor = PrimaryBlue,
+                    indicatorColor = BrandColors.PrimaryContainer,
+                    unselectedIconColor = MutedText,
+                    unselectedTextColor = MutedText
+                )
+            )
+        }
+    }
+}
+
+/** Encabezado de la pestaña Yo: quién es, y al tocarlo abre su perfil para corregir sus datos. */
+@Composable
+private fun MeCard(
+    user: User?,
+    orgName: String?,
+    positionTitle: String,
+    photoUrl: String?,
+    onOpen: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, Color(0xFFEDE7E1))
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(name = user?.displayName.orEmpty(), photoUrl = photoUrl, size = 60)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    user?.displayName?.ifBlank { null } ?: "Usuario",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = SlateText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val label = positionTitle.ifBlank { roleLabel(user?.role ?: UserRole.EMPLOYEE) }
+                Text(
+                    if (!orgName.isNullOrBlank()) "$label · $orgName" else label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MutedText
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MutedText)
+        }
+    }
+}
+
+private class MeAction(
+    val title: String,
+    val icon: ImageVector,
+    val tint: Color = PrimaryBlue,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun MeActionsCard(actions: List<MeAction>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, Color(0xFFEDE7E1))
+    ) {
+        actions.forEachIndexed { i, a ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = a.onClick)
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(a.icon, null, tint = a.tint, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    a.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (a.tint == PrimaryBlue) SlateText else a.tint,
+                    fontWeight = if (a.tint == PrimaryBlue) FontWeight.Normal else FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (a.tint == PrimaryBlue) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MutedText)
+                }
+            }
+            if (i < actions.lastIndex) HorizontalDivider(color = Color(0xFFF5EFE6))
         }
     }
 }
@@ -1035,7 +1222,11 @@ private fun shortcutFor(title: String): ShortcutItem? {
 /**
  * Accesos directos de la PERSONA (no de la cuenta): en el equipo de una sucursal cada
  * colaborador ve los suyos al identificarse con su PIN. Solo se pueden escoger módulos que
- * ya le aparecen abajo en el lanzador.
+ * ya le aparecen en Módulos.
+ *
+ * Van en chico, como los íconos de la pantalla del teléfono (ícono arriba, nombre abajo, 4 por
+ * fila): son lo primero del Inicio y con las fichas grandes empujaban las gráficas fuera de la
+ * primera pantalla.
  */
 @Composable
 private fun ShortcutsSection(
@@ -1048,25 +1239,14 @@ private fun ShortcutsSection(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .background(BrandColors.PrimaryContainer, RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Star, null, tint = PrimaryBlue, modifier = Modifier.size(17.dp))
-            }
-            Spacer(Modifier.width(10.dp))
             Text(
-                text = "Accesos directos",
+                text = "Mis accesos",
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleSmall,
                 color = SlateText,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onEdit) {
-                Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp), tint = PrimaryBlue)
-                Spacer(Modifier.width(4.dp))
+            TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text(
                     if (items.isEmpty()) "Agregar" else "Editar",
                     color = PrimaryBlue,
@@ -1074,42 +1254,76 @@ private fun ShortcutsSection(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
         if (items.isEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = PrimaryBlue.copy(alpha = 0.04f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onEdit),
+                shape = RoundedCornerShape(12.dp),
+                color = PrimaryBlue.copy(alpha = 0.04f),
                 border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.18f))
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.AddCircleOutline, null, tint = PrimaryBlue)
+                    Icon(Icons.Default.AddCircleOutline, null, tint = PrimaryBlue, modifier = Modifier.size(20.dp))
                     Text(
                         "Escoge los módulos que más usas para tenerlos aquí a un toque.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = SlateText
                     )
                 }
             }
         } else {
-            ResponsiveGrid(
-                items = items,
-                onClick = { onOpen(it.module.title) }
-            ) { item, modifier, onClick ->
-                ModuleCard(
-                    module = item.module,
-                    iconTint = item.iconTint,
-                    iconBg = item.iconBg,
-                    modifier = modifier,
-                    onClick = onClick
-                )
+            BoxWithConstraints {
+                val cols = when {
+                    maxWidth >= 720.dp -> 8
+                    maxWidth >= 560.dp -> 6
+                    else               -> 4
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items.chunked(cols).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { item ->
+                                ShortcutTile(item, Modifier.weight(1f)) { onOpen(item.module.title) }
+                            }
+                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ShortcutTile(item: ShortcutItem, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .background(item.iconBg, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(item.module.icon, null, tint = item.iconTint, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            item.module.title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = SlateText,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            minLines = 2
+        )
     }
 }
 

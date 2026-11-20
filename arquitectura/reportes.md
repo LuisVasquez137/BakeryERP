@@ -156,6 +156,19 @@ Código: `home/HomePersonal.kt` (cálculos puros) y `home/HomePersonalUi.kt`.
 de auth piden oscuros con `StatusBarIcons(darkIcons = true)` y al salir vuelven a blancos
 (`DisposableEffect`). Antes el splash los dejaba negros toda la sesión.
 
+### Barra inferior del Home (20 nov 2026)
+
+El Home tiene 4 pestañas en una `NavigationBar` (`HomeBottomBar` en `HomeScreen.kt`): **Inicio**, **Módulos**, **Avisos**, **Yo**.
+
+- **Solo en el Home.** Al entrar a un módulo la barra desaparece: no le quita alto al POS ni choca con las barras fijas de los formularios. No hay pila de navegación por pestaña.
+- **La misma barra para todos.** Lo que cambia por permisos es lo que hay dentro de cada pestaña. Se descartó una pestaña "Panel" solo para quien ve gráficas: el dueño quiere las gráficas en Inicio, y una pestaña que aparece o desaparece según el PIN confunde en el equipo compartido.
+- **Inicio**: saludo → barra de operador → **Mis accesos en chico** (4 por fila, ícono + nombre, como la pantalla del teléfono) → gráficas → pendientes → avisos del banner → cumpleaños. Los accesos van primero pero en chico, para que las gráficas sigan cabiendo en la primera pantalla.
+- **Módulos**: buscador + las 4 secciones (el buscador ya no está en Inicio).
+- **Avisos**: la bandeja a pantalla completa (`NotificationsContent`, extraída de `NotificationsSheet`). La campana y el menú ⋮ de la barra superior se quitaron.
+- **Yo**: perfil (abre `ProfileDialog`), cambiar de persona, Mi cuenta, asistencia, cumpleaños, editar accesos, compartir código, cerrar sesión.
+- **Abrir Avisos = visto.** Al entrar a la pestaña se marca todo leído (`markAllAsRead`, con guarda `marking` en el ViewModel para no repetir escrituras), así el número del botón se limpia. Antes solo bajaba al tocar cada aviso y con 10+ parecía que nunca se habían visto. Lo que llegó sin ver se sigue resaltando durante esa visita (`seenThisVisit`).
+- La pestaña va por nombre en `rememberSaveable` (al volver de un módulo se cae en la misma), cada pestaña tiene su propio `LazyListState`, tocar la pestaña en la que ya se está sube al principio y Atrás fuera de Inicio regresa a Inicio (`BackHandler` de `org.jetbrains.compose.ui:ui-backhandler`).
+
 ### Banner de alertas (`presentation/home/AlertsBanner.kt`)
 Banner rotatorio cada 6s entre alertas. Tap → navega a módulo correspondiente. Pager dots si hay >1. Color de borde por severity. Si `alerts.isEmpty()` no se renderiza.
 
