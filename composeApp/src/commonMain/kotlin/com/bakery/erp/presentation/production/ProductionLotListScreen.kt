@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -31,7 +33,11 @@ import com.bakery.erp.model.Permission
 import com.bakery.erp.model.ProductionLot
 import com.bakery.erp.model.ProductionLotStatus
 import com.bakery.erp.model.hasPermission
+import com.bakery.erp.domain.BluetoothPrinterManager
+import com.bakery.erp.domain.DocumentPrinter
 import com.bakery.erp.presentation.auth.AuthViewModel
+import com.bakery.erp.presentation.products.ProductViewModel
+import com.bakery.erp.util.toPrintableDocument
 import com.bakery.erp.ui.LoadingOverlay
 import kotlin.time.Clock
 import kotlinx.datetime.Instant
@@ -49,9 +55,17 @@ fun ProductionLotListScreen(
     onNavigateToDetail: (lotId: String) -> Unit,
     onNavigateToForm: () -> Unit,
     authViewModel: AuthViewModel,
-    viewModel: ProductionViewModel
+    viewModel: ProductionViewModel,
+    /**
+     * Para imprimir la orden de un lote sin abrirlo: la encargada la deja impresa a los
+     * panaderos. Null (otra plataforma/llamador) = sin botón de imprimir.
+     */
+    productViewModel: ProductViewModel? = null,
+    documentPrinter: DocumentPrinter? = null,
+    bluetoothPrinterManager: BluetoothPrinterManager? = null
 ) {
     val state by viewModel.uiState.collectAsState()
+    val productState = productViewModel?.uiState?.collectAsState()?.value
     val authState by authViewModel.uiState.collectAsState()
     val user = authState.user
     val companyId = user?.orgId ?: ""
@@ -64,6 +78,20 @@ fun ProductionLotListScreen(
     LaunchedEffect(state.error) {
         state.error?.let { snackbarHostState.showSnackbar(it); viewModel.clearError() }
     }
+    // Productos: pesos en crudo (líneas viejas sin el dato) y unidades por bandeja del papel.
+    LaunchedEffect(companyId) {
+        if (companyId.isNotEmpty()) productViewModel?.loadProducts(companyId)
+        // Grupos de la hoja impresa: pasteles por la masa de su bizcocho.
+        if (companyId.isNotEmpty()) viewModel.loadRecipeRefByProductIdIfNeeded(companyId)
+    }
+    LaunchedEffect(productState?.productList) {
+        productState?.productList?.let { viewModel.updateProductsCache(it) }
+    }
+    val unitsPerTrayByProduct = remember(productState?.productList) {
+        productState?.productList.orEmpty().associate { it.id to it.unitsPerTray }
+    }
+    val canPrint = documentPrinter != null && bluetoothPrinterManager != null &&
+        user?.hasPermission(Permission.MANAGE_PRODUCTION_LOTS) == true
 
     // Día seleccionado para filtrar lotes — default = hoy. Persistido en
     // rememberSaveable para sobrevivir rotación.
@@ -134,9 +162,7 @@ fun ProductionLotListScreen(
             )
 
             when {
-                state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                state.isLoading && state.lots.isEmpty() -> ListSkeleton(leading = SkeletonLeading.ICON)
                 filteredLots.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.Factory, null, Modifier.size(48.dp), tint = Color.Gray)
@@ -166,14 +192,40 @@ fun ProductionLotListScreen(
                             )
                         }
                         items(lotsInShift, key = { it.id }) { lot ->
-                            ProductionLotCard(lot = lot, onClick = { onNavigateToDetail(lot.id) })
+                            ProductionLotCard(
+                                lot = lot,
+                                onClick = { onNavigateToDetail(lot.id) },
+                                trailing = if (canPrint && lot.status != ProductionLotStatus.CANCELLED) {
+                                    {
+                                        DocumentPrintButton(
+                                            documentPrinter = documentPrinter!!,
+                                            bluetoothPrinterManager = bluetoothPrinterManager!!,
+                                            snackbarHostState = snackbarHostState,
+                                            contentDescription = "Imprimir orden de producción",
+                                            emptyMessage = "No se pudo leer el lote o no tiene productos que imprimir.",
+                                            tint = BrandColors.Primary
+                                        ) {
+                                            // Se lee al tocar: el lote pudo cambiar desde que se abrió la lista.
+                                            val snap = viewModel.loadLotForPrint(companyId, lot.id) ?: return@DocumentPrintButton null
+                                            buildProductionOrderPrintData(
+                                                lot = snap.lot,
+                                                masaGroups = buildLotMasaGroups(snap.lines, snap.productionSortOrder) { viewModel.uiState.value.groupRefs[it] },
+                                                lines = snap.lines,
+                                                viewModel = viewModel,
+                                                unitsPerTrayByProduct = unitsPerTrayByProduct,
+                                                showProduced = snap.lot.status == ProductionLotStatus.COMPLETED
+                                            ).takeIf { it.groups.isNotEmpty() }?.toPrintableDocument()
+                                        }
+                                    }
+                                } else null
+                            )
                         }
                     }
                 }
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.lots.isNotEmpty())
     }
 }
 
@@ -323,11 +375,11 @@ private fun ShiftSectionHeader(shiftName: String, lotCount: Int) {
 }
 
 @Composable
-fun ProductionLotCard(lot: ProductionLot, onClick: () -> Unit) {
+fun ProductionLotCard(lot: ProductionLot, onClick: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
     val (statusColor, statusBg) = when (lot.status) {
-        ProductionLotStatus.OPEN        -> Color(0xFF1565C0) to Color(0xFFE3F2FD)
-        ProductionLotStatus.IN_PROGRESS -> Color(0xFFF57C00) to Color(0xFFFFF3E0)
-        ProductionLotStatus.COMPLETED   -> Color(0xFF2E7D32) to Color(0xFFE8F5E9)
+        ProductionLotStatus.OPEN        -> BrandColors.Info to BrandColors.InfoSoft
+        ProductionLotStatus.IN_PROGRESS -> Color(0xFFF57C00) to BrandColors.AccentSoft
+        ProductionLotStatus.COMPLETED   -> BrandColors.Success to BrandColors.SuccessSoft
         ProductionLotStatus.CANCELLED   -> Color.Gray to Color(0xFFF5F5F5)
         else                            -> Color.Gray to Color(0xFFF5F5F5)
     }
@@ -377,6 +429,7 @@ fun ProductionLotCard(lot: ProductionLot, onClick: () -> Unit) {
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+                trailing?.invoke()
             }
         }
     }

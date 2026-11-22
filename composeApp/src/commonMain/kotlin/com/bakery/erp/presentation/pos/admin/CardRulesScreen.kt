@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos.admin
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.*
@@ -226,4 +227,4 @@ private fun MoneyField(value: String, onChange: (String) -> Unit, label: String,
 }
 
 private fun Double.textOrEmpty(): String = if (this > 0.0) fmt(2).trimEnd('0').trimEnd('.') else ""
-private fun String.toMoney(): Double = trim().toDoubleOrNull() ?: 0.0
+private fun String.toMoney(): Double = trim().toDecimalOrNull() ?: 0.0

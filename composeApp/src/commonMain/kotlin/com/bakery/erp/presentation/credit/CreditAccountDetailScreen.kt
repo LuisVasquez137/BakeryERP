@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.credit
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -298,7 +299,7 @@ private fun StatementRow(m: CreditMovement, runningBalance: Double) {
             Text(
                 (if (m.amount > 0) "+ " else "− ") + "Q ${kotlin.math.abs(m.amount).fmtMoney(2)}",
                 fontWeight = FontWeight.Bold,
-                color = if (m.amount > 0) BrandColors.AccentDeep else androidx.compose.ui.graphics.Color(0xFF1B5E20)
+                color = if (m.amount > 0) BrandColors.AccentDeep else BrandColors.SuccessDeep
             )
             Text("Saldo Q ${runningBalance.fmtMoney(2)}", style = MaterialTheme.typography.labelSmall,
                 color = BrandColors.MutedSlate)
@@ -322,7 +323,7 @@ private fun AmountDialog(
     // Por defecto la caja general: el dueño cobra y el efectivo es suyo, no de una gaveta.
     var moneyId by remember(moneyAccounts) { mutableStateOf(moneyAccounts.firstOrNull()?.id) }
     var note by remember { mutableStateOf("") }
-    val amount = amountText.replace(",", "").toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -375,7 +376,7 @@ private fun AdjustDialog(onDismiss: () -> Unit, onConfirm: (signedAmount: Double
     var increase by remember { mutableStateOf(true) }
     var amountText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("Saldo anterior (cuaderno)") }
-    val amount = amountText.toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ajuste") },

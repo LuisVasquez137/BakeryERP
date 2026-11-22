@@ -34,6 +34,12 @@ data class RecipeComponent(
      * merma, y si lo toman de la tienda lo registran en "Sacar de estantería" (12 nov 2026).
      */
     val deductsFromStock: Boolean = true,
+    /**
+     * Solo del huevo: [EggPart.YOLK] o [EggPart.WHITE] cuando la receta lleva solo esa parte.
+     * El % se calcula con el peso de la parte y el inventario baja huevos enteros (ver
+     * `EggPart`). Vacío = entero.
+     */
+    val eggPart: String = "",
     val isBase: Boolean = false,
     val order: Int = 0
 )

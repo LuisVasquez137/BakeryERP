@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.recipes
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -77,7 +78,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.bakery.erp.model.EggPart
 import com.bakery.erp.model.Ingredient
+import com.bakery.erp.model.separatesIntoYolkAndWhite
 import com.bakery.erp.model.Product
 import com.bakery.erp.model.isPresentation
 import com.bakery.erp.model.presentationsLabel
@@ -112,7 +115,9 @@ private data class ComponentEntry(
     /** Producto del inventario: se descuenta de la planta al completar el lote. */
     val deductsFromStock: Boolean = true,
     /** Receta por tanda en partes: id de la [SectionEntry] a la que pertenece. */
-    val sectionId: String = MAIN_SECTION_ID
+    val sectionId: String = MAIN_SECTION_ID,
+    /** Solo del huevo: [EggPart.YOLK] / [EggPart.WHITE]; vacío = entero. */
+    val eggPart: String = ""
 )
 
 /** Parte de una receta por tanda ("Masa", "Recado"): el mismo insumo puede ir en las dos. */
@@ -171,7 +176,8 @@ private fun RecipeComponent.toComponentEntry(inputMode: String) = ComponentEntry
     order = order,
     productId = productId,
     productName = productName,
-    deductsFromStock = deductsFromStock
+    deductsFromStock = deductsFromStock,
+    eggPart = eggPart
 )
 
 private fun RecipeYield.toYieldEntry() = YieldEntry(
@@ -198,9 +204,10 @@ private fun List<StepEntry>.toRecipeSteps(): List<RecipeStep> =
  */
 private fun ComponentEntry.gramsOrNull(unitWeightById: Map<String, Double>): Double? =
     toGramsOrNull(
-        rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0,
+        rawInput.toDecimalOrNull() ?: 0.0,
         ingredientUnit,
-        unitWeightById[ingredientId] ?: 0.0
+        // "10 yemas" pesan lo que 10 yemas, no lo que 10 huevos: el % es una razón entre pesos.
+        (unitWeightById[ingredientId] ?: 0.0) * EggPart.fractionOf(eggPart)
     )
 
 private fun toPercentageComponents(
@@ -224,9 +231,10 @@ private fun toPercentageComponents(
             ingredientId = if (c.productId.isNotEmpty()) "" else c.ingredientId,
             ingredientName = if (c.productId.isNotEmpty()) c.productName else c.ingredientName,
             ingredientUnit = c.ingredientUnit,
-            inputQuantity = c.rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0,
+            inputQuantity = c.rawInput.toDecimalOrNull() ?: 0.0,
             productId = c.productId, productName = c.productName,
             deductsFromStock = c.productId.isEmpty() || c.deductsFromStock,
+            eggPart = if (c.productId.isNotEmpty()) "" else c.eggPart,
             isBase = false, order = i
         )
         }
@@ -243,7 +251,8 @@ private fun toPercentageComponents(
                 ingredientId = c.ingredientId, ingredientName = c.ingredientName,
                 ingredientUnit = c.ingredientUnit,
                 percentage = (norm / baseNorm) * 100.0,
-                inputQuantity = c.rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                inputQuantity = c.rawInput.toDecimalOrNull() ?: 0.0,
+                eggPart = c.eggPart,
                 isBase = c.isBase, order = i
             )
         }
@@ -253,7 +262,8 @@ private fun toPercentageComponents(
                 id = c.id, stageId = "",
                 ingredientId = c.ingredientId, ingredientName = c.ingredientName,
                 ingredientUnit = c.ingredientUnit,
-                percentage = c.rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                percentage = c.rawInput.toDecimalOrNull() ?: 0.0,
+                eggPart = c.eggPart,
                 isBase = c.isBase, order = i
             )
         }
@@ -309,7 +319,7 @@ private fun validateBase(
 ): String? {
     if (comps.size < 2) return "Una receta debe tener al menos 2 ingredientes"
     val missing = comps.filter {
-        val v = it.rawInput.replace(',', '.').toDoubleOrNull()
+        val v = it.rawInput.toDecimalOrNull()
         v == null || v <= 0.0
     }
     if (missing.isNotEmpty()) {
@@ -332,7 +342,7 @@ private fun validateBase(
         val sum = bases.sumOf { it.gramsOrNull(unitWeightById) ?: 0.0 }
         if (sum <= 0.0) "El peso de las harinas base debe ser mayor a 0" else null
     } else {
-        val sum = bases.sumOf { it.rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0 }
+        val sum = bases.sumOf { it.rawInput.toDecimalOrNull() ?: 0.0 }
         if (kotlin.math.abs(sum - 100.0) > 0.5)
             "Los % de las harinas base deben sumar 100 (suman ${sum.fmt(1)})" else null
     }
@@ -348,7 +358,7 @@ private fun validateBatch(
     unitWeightById: Map<String, Double>
 ): String? {
     if (comps.isEmpty()) return "Agrega lo que lleva la receta"
-    val missing = comps.filter { (it.rawInput.replace(',', '.').toDoubleOrNull() ?: 0.0) <= 0.0 }
+    val missing = comps.filter { (it.rawInput.toDecimalOrNull() ?: 0.0) <= 0.0 }
     if (missing.isNotEmpty())
         return "Falta cantidad en: " + missing.joinToString(", ") { it.productName.ifEmpty { it.ingredientName } }
     val noWeight = comps.filter { it.productId.isEmpty() && it.gramsOrNull(unitWeightById) == null }
@@ -505,6 +515,9 @@ private fun RecipeFormContent(
     val unitWeightById = remember(ingredientState.ingredientList) {
         ingredientState.ingredientList.associate { it.id to it.unitWeightGrams }
     }
+    val eggIngredientIds = remember(ingredientState.ingredientList) {
+        ingredientState.ingredientList.filter { it.separatesIntoYolkAndWhite }.map { it.id }.toSet()
+    }
     // Por tanda basta con poder contarlo: el manojo de maxan no tiene peso fijo y no lo necesita.
     val countingWeightById = remember(ingredientState.ingredientList) {
         ingredientState.ingredientList.associate { it.id to it.countingWeightGrams }
@@ -552,7 +565,7 @@ private fun RecipeFormContent(
         val builtYields = yields.map { y ->
             RecipeYield(
                 id = y.id, productId = y.productId, productName = y.productName,
-                unitsPerBatch = if (ownYields) y.unitsPerBatch.replace(',', '.').toDoubleOrNull()
+                unitsPerBatch = if (ownYields) y.unitsPerBatch.toDecimalOrNull()
                     ?.takeIf { it > 0.0 } ?: 0.0 else 0.0
             )
         }
@@ -563,16 +576,16 @@ private fun RecipeFormContent(
             category = "Pan Principal",
             inputMode = inputMode,
             notes = notes.trim().ifEmpty { null },
-            minBatchFlourGrams = minBatchFlourLb.replace(',', '.').toDoubleOrNull()
+            minBatchFlourGrams = minBatchFlourLb.toDecimalOrNull()
                 ?.takeIf { it > 0.0 && inputMode != RECIPE_MODE_BATCH }
                 ?.let { it * GRAMS_PER_LB_RECIPE }
                 ?: 0.0,
-            kneadingTimeSeconds = kneadingMinutes.replace(',', '.').toDoubleOrNull()
+            kneadingTimeSeconds = kneadingMinutes.toDecimalOrNull()
                 ?.takeIf { it > 0.0 }
                 ?.let { (it * 60).toInt() }
                 ?: 0,
             batchYield = if (inputMode == RECIPE_MODE_BATCH)
-                batchYield.replace(',', '.').toDoubleOrNull() ?: 0.0 else 0.0,
+                batchYield.toDecimalOrNull() ?: 0.0 else 0.0,
             batchUnitName = if (inputMode == RECIPE_MODE_BATCH) batchUnitName.trim() else "",
             batchProportional = inputMode == RECIPE_MODE_BATCH && batchProportional,
             orderByBatch = inputMode == RECIPE_MODE_BATCH && !batchProportional && orderByBatch,
@@ -588,9 +601,10 @@ private fun RecipeFormContent(
             // Los suministros de operación (cloro, papel) no van a una receta.
             ingredients = ingredientState.ingredientList.usableInRecipes(),
             // Por tanda, el mismo insumo puede ir en otra parte (agua en masa y en recado).
+            // El huevo puede ir más de una vez: yemas en una línea y claras en otra.
             alreadyAddedIds = components
                 .filter { inputMode != RECIPE_MODE_BATCH || it.sectionId == pickerSectionId }
-                .map { it.ingredientId }.toSet(),
+                .map { it.ingredientId }.toSet() - eggIngredientIds,
             keepAddingNote = true,
             onPick = { ing ->
                 // Alta múltiple: NO cerramos el diálogo — el ingrediente queda marcado
@@ -881,7 +895,7 @@ private fun RecipeFormContent(
                             inputMode = inputMode,
                             ingredients = ingredientState.ingredientList
                                 .usableInRecipes(keepIds = setOf(comp.ingredientId)),
-                            otherSelectedIds = sectionComps.filter { it.id != comp.id }.map { it.ingredientId }.toSet(),
+                            otherSelectedIds = sectionComps.filter { it.id != comp.id }.map { it.ingredientId }.toSet() - eggIngredientIds,
                             onUpdate = { updated ->
                                 components = components.map { c -> if (c.id == updated.id) updated else c }
                             },
@@ -990,7 +1004,8 @@ private fun RecipeFormContent(
                 Text("Agregar producto")
             }
 
-            // Mínimo de amasadora y timer son de masa de pan: la tanda no los usa.
+            // El mínimo de amasadora es de masa de pan (harina base): la tanda no lo usa. El
+            // timer sí: la torta o el pache también se amasan y el panadero lo pidió.
             if (inputMode != RECIPE_MODE_BATCH) {
             SectionDivider()
 
@@ -1018,7 +1033,7 @@ private fun RecipeFormContent(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 supportingText = {
-                    val lb = minBatchFlourLb.replace(',', '.').toDoubleOrNull()
+                    val lb = minBatchFlourLb.toDecimalOrNull()
                     if (lb != null && lb > 0.0) {
                         Text("= ${(lb * GRAMS_PER_LB_RECIPE).fmt(0)} g de harina base")
                     } else {
@@ -1027,6 +1042,7 @@ private fun RecipeFormContent(
                 },
                 colors = recipeFieldColors()
             )
+            }
 
             SectionDivider()
 
@@ -1054,14 +1070,13 @@ private fun RecipeFormContent(
                 modifier = Modifier.fillMaxWidth(),
                 supportingText = {
                     Text(
-                        if (kneadingMinutes.replace(',', '.').toDoubleOrNull()?.let { it > 0.0 } == true)
+                        if (kneadingMinutes.toDecimalOrNull()?.let { it > 0.0 } == true)
                             "El timer sonará al cumplirse este tiempo"
                         else "Sin timer para esta masa"
                     )
                 },
                 colors = recipeFieldColors()
             )
-            }
 
             SectionDivider()
 
@@ -1083,7 +1098,7 @@ private fun RecipeFormContent(
                     if (name.isBlank()) { nameError = true; hasError = true }
                     val err = if (inputMode == RECIPE_MODE_BATCH) validateBatch(
                         components,
-                        batchYield.replace(',', '.').toDoubleOrNull(),
+                        batchYield.toDecimalOrNull(),
                         countingWeightById
                     ) else validateBase(components, inputMode, unitWeightById)
                     if (err != null) { formError = err; hasError = true }
@@ -1222,7 +1237,8 @@ private fun ComponentRow(
                     comp.copy(
                         ingredientId = ing.id,
                         ingredientName = ing.name,
-                        ingredientUnit = ing.allowedUnits.firstOrNull() ?: ""
+                        ingredientUnit = ing.allowedUnits.firstOrNull() ?: "",
+                        eggPart = if (ing.separatesIntoYolkAndWhite) comp.eggPart else ""
                     )
                 )
                 showIngredientPicker = false
@@ -1307,14 +1323,42 @@ private fun ComponentRow(
             }
         }
 
+        // Huevo: entero, solo yema o solo clara. La receta pesa la parte; el inventario baja
+        // el huevo entero (lo que sobra va al betún por material de planta).
+        val rowIngredient = ingredients.find { it.id == comp.ingredientId }
+        if (rowIngredient?.separatesIntoYolkAndWhite == true) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("" to "Entero", EggPart.YOLK to "Solo yema", EggPart.WHITE to "Solo clara")
+                    .forEach { (part, label) ->
+                        InputModeButton(
+                            label = label,
+                            selected = comp.eggPart == part,
+                            onClick = { onUpdate(comp.copy(eggPart = part)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+            }
+            if (comp.eggPart.isNotEmpty()) {
+                Text(
+                    text = "Cada ${if (comp.eggPart == EggPart.YOLK) "yema" else "clara"} descuenta un huevo entero del inventario.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+
         // Equivalencia en vivo: confirma que el insumo contado sí entró como peso,
         // y avisa de una vez si le falta el peso unitario en lugar de dejar que
         // el error aparezca hasta el guardado.
         if (realQuantities && comp.ingredientUnit.isNotEmpty()) {
             val ing = ingredients.find { it.id == comp.ingredientId }
-            val typed = comp.rawInput.replace(',', '.').toDoubleOrNull()
+            val typed = comp.rawInput.toDecimalOrNull()
             val grams = if (typed != null && typed > 0.0)
-                toGramsOrNull(typed, comp.ingredientUnit, ing?.unitWeightGrams ?: 0.0)
+                toGramsOrNull(typed, comp.ingredientUnit, (ing?.unitWeightGrams ?: 0.0) * EggPart.fractionOf(comp.eggPart))
             else null
             when {
                 typed == null || typed <= 0.0 -> Unit

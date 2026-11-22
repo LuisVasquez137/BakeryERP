@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.clickable
@@ -224,7 +225,7 @@ fun PurchaseDetailScreen(
                                 "registrados que también se borrarán.",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFB3261E)
+                            color = BrandColors.ErrorStrong
                         )
                     }
                 }
@@ -378,7 +379,7 @@ internal fun PurchaseDetailContent(
                             "Q${balance.fmtMoney()}",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (balance > 0.01) BrandColors.AccentDeep else Color(0xFF1B5E20)
+                            color = if (balance > 0.01) BrandColors.AccentDeep else BrandColors.SuccessDeep
                         )
                     }
                 }
@@ -401,7 +402,7 @@ internal fun PurchaseDetailContent(
                              else "faltan Q${(-diff).fmtMoney()} por capturar"),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFB3261E)
+                        color = BrandColors.ErrorStrong
                     )
                 }
 
@@ -444,7 +445,7 @@ internal fun PurchaseDetailContent(
                                 }
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (status == PurchaseDisplayStatus.OVERDUE) Color(0xFFB3261E)
+                            color = if (status == PurchaseDisplayStatus.OVERDUE) BrandColors.ErrorStrong
                                     else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -748,7 +749,7 @@ private fun AddPaymentDialog(
     var date by remember { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    val amount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     val exceedsBalance = amount > balance + 0.01
     val amountValid = amount > 0.0 && !exceedsBalance
     val referenceMissing = paymentReferenceMissing(accounts, method, reference) || paymentSourceMissing(accounts, sourceId)

@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.expenses
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -186,9 +188,7 @@ fun ExpenseListScreen(
 
             // ── Content ───────────────────────────────────────────────────────
             if (state.isLoading && state.expenseList.isEmpty()) {
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                ListSkeleton(modifier = Modifier.weight(1f), leading = SkeletonLeading.ICON)
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),

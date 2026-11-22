@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.products
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -132,7 +133,7 @@ fun ProductWeightsScreen(
         if (target == unit) return
         val from = unit
         edits = edits.mapValues { (_, text) ->
-            val parsed = text.replace(',', '.').toDoubleOrNull()
+            val parsed = text.toDecimalOrNull()
             if (parsed == null || parsed <= 0.0) text
             else target.format(from.toGrams(parsed))
         }
@@ -149,11 +150,11 @@ fun ProductWeightsScreen(
         if (onlyMissing) activeProducts.filter { (it.rawWeightGrams ?: 0.0) <= 0.0 }
         else activeProducts
     }
-    val groups = remember(visibleProducts, productionState.recipeRefByProductId) {
+    val groups = remember(visibleProducts, productionState.groupRefs) {
         groupByMasa(
             items = visibleProducts,
-            recipeIdOf = { productionState.recipeRefByProductId[it.id]?.id },
-            recipeNameOf = { productionState.recipeRefByProductId[it.id]?.name },
+            recipeIdOf = { productionState.groupRefs[it.id]?.id },
+            recipeNameOf = { productionState.groupRefs[it.id]?.name },
             nameOf = { it.name }
         )
     }
@@ -162,7 +163,7 @@ fun ProductWeightsScreen(
     /** Lo tecleado está en la unidad activa; al modelo van gramos. */
     fun parsedGrams(product: Product): Double? {
         val text = edits[product.id] ?: return null
-        return text.replace(',', '.').toDoubleOrNull()
+        return text.toDecimalOrNull()
             ?.takeIf { it > 0.0 }
             ?.let { unit.toGrams(it) }
     }
@@ -284,7 +285,7 @@ fun ProductWeightsScreen(
                                 Icon(
                                     Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = Color(0xFF2E7D32),
+                                    tint = BrandColors.Success,
                                     modifier = Modifier.size(48.dp)
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -307,7 +308,7 @@ fun ProductWeightsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Color(0xFFEAF3F8), RoundedCornerShape(6.dp))
+                                        .background(BrandColors.PrimarySoft, RoundedCornerShape(6.dp))
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -363,7 +364,7 @@ private fun WeightRow(
     onImeNext: () -> Unit,
     onImeDone: () -> Unit
 ) {
-    val typed = text.replace(',', '.').toDoubleOrNull()
+    val typed = text.toDecimalOrNull()
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp)
@@ -388,7 +389,7 @@ private fun WeightRow(
                     } else "sin peso",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (typed != null && typed > 0.0) MaterialTheme.colorScheme.onSurfaceVariant
-                            else Color(0xFFC62828)
+                            else BrandColors.Danger
                 )
             }
             Spacer(Modifier.width(8.dp))

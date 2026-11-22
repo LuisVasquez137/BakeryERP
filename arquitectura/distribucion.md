@@ -501,6 +501,23 @@ como traslado** y va en el camión del reparto. Antes era en papel.
   la hoja: se deduce de planta + día + viaje, así un pedido enviado tarde no obliga a rehacerla.
 - Un traslado directo (sin pedido) sigue sin día ni viaje y no sale en Reparto.
 - Pendiente: elegir viaje también en el traslado directo; aviso en el Home de pedidos por mandar.
+- **Insumos en el pedido (19 nov 2026)**: el form de pedir solo listaba productos, así que Calvario
+  no podía pedirle levadura a Bombero (enviar sí, porque `StockTransferFormScreen` tiene los dos
+  tipos). Ahora "＋ Insumo" usa el mismo catálogo `isTransferable()` y presentación/suelto del envío;
+  `requestedQuantity` va en la unidad del stock y `displayQuantity` guarda cómo se pidió
+  ("2 Bolsa 1 lb"). `sendingRequest` borra esa etiqueta si quien manda cambia la cantidad (si no,
+  "Enviado" mentiría). En el detalle, quien manda ve su stock del insumo (antes salía 0 siempre).
+- **"Traslados y solicitudes" (19 nov 2026)**: el módulo del Home y la pantalla se llaman así; el
+  botón dice "Traslado o solicitud" (si solo puede una cosa, "Nuevo traslado" / "Nueva solicitud").
+  Los accesos directos se guardan por título: `HomeViewModel` traduce el viejo "Traslados".
+  Verificado: el stock sale del origen al ENVIAR (también al aceptar una solicitud, mismo `send`)
+  y entra al destino al RECIBIR, con lo contado. El Kardex del insumo ahora toma `balanceBefore`
+  de lo que devuelve `updateBranchStock` (antes lo leía aparte, fuera de la transacción).
+  La solicitud se puede pedir para cualquier día de la semana (hoy + 6, `REQUEST_DAYS_AHEAD`;
+  pastillas "Hoy · Mañana · Sáb 22…"). El tablero de Reparto busca 8 días atrás
+  (`TRANSFER_LOOKBACK_MS`) para que una solicitud hecha el lunes para el sábado ya enviada siga saliendo.
+  Riesgo conocido sin resolver: si se corta a media salida/entrada (encabezado ya escrito), no hay
+  `stockPending` ni reintento como en la recepción de despacho.
 
 ### Traslados: lista en vivo (16 oct 2026)
 

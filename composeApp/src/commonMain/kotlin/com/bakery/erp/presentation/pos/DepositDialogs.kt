@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ColumnScope
@@ -166,7 +167,7 @@ fun ReceiveDepositDialog(
     }
     // Solo se reclama cuando ya se eligieron las dos: antes, "falta" lo dice el resumen.
     val deliveryProblem = if (selectedDate != null && time != null) depositDeliveryProblem(deliveryAt, nowMillis) else null
-    val amount = amountText.toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     val itemsTotal = depositItemsTotal(items)
     val hasWhat = if (isRestaurant) restaurantText.isNotBlank() else items.isNotEmpty() || order != null
     val deliveryOk = deliveryAt > 0L && deliveryProblem == null

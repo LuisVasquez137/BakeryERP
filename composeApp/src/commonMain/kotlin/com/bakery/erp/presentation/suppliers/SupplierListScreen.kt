@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.suppliers
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -126,7 +128,7 @@ fun SupplierListScreen(
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
                 state.isLoading && state.supplierList.isEmpty() ->
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    ListSkeleton(leading = SkeletonLeading.ICON)
 
                 state.supplierList.isEmpty() ->
                     EmptySuppliersPlaceholder()

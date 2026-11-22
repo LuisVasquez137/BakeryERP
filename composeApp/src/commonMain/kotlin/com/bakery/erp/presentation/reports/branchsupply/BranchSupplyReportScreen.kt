@@ -184,7 +184,7 @@ fun BranchSupplyReportScreen(
                             ) {
                                 BranchSupplyTable(
                                     report = r,
-                                    recipeRefByProductId = productionState.recipeRefByProductId,
+                                    recipeRefByProductId = productionState.groupRefs,
                                     showSold = true
                                 )
                             }

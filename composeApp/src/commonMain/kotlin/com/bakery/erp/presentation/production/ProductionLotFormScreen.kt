@@ -55,7 +55,7 @@ private fun Double.gramsToLb(): Double = this / GRAMS_PER_LB
 @Composable
 private fun MasaBandLabel(title: String, units: Double, flourLabel: String? = null) {
     Surface(
-        color = Color(0xFFEAF3F8),
+        color = BrandColors.PrimarySoft,
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -152,7 +152,7 @@ private fun ConsolidatedTableRow(
                 Text(
                     line.recipeName.ifEmpty { "—" },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (line.recipeName.isEmpty()) Color.Gray else Color(0xFF1565C0),
+                    color = if (line.recipeName.isEmpty()) Color.Gray else BrandColors.Info,
                     modifier = Modifier.weight(1.5f)
                 )
                 Text(
@@ -239,16 +239,21 @@ fun ProductionLotFormScreen(
 
     // La línea del lote ya trae recipeId/recipeName, así que el agrupado no
     // depende del catálogo de recetas — sale de la propia consolidación.
-    val draftGroups = remember(state.draftLotLines, selectedBranch?.productSortOrder) {
+    val groupRefs = state.groupRefs
+    val draftGroups = remember(state.draftLotLines, selectedBranch?.productSortOrder, groupRefs) {
         val order = selectedBranch?.productSortOrder.orEmpty()
         val itemIndex = order.withIndex().associate { (i, id) -> id to i }
+        // Sin receta (pasteles): el grupo de la masa de su bizcocho o su categoría.
+        fun groupIdOf(l: ProductionLotLine) = l.recipeId.ifEmpty { groupRefs[l.productId]?.id.orEmpty() }
+        fun groupNameOf(l: ProductionLotLine) =
+            if (l.recipeId.isNotEmpty()) l.recipeName else groupRefs[l.productId]?.name
         val recipeIndex = recipeOrderIndexFrom(order) { productId ->
-            state.draftLotLines.find { it.productId == productId }?.recipeId
+            state.draftLotLines.find { it.productId == productId }?.let(::groupIdOf)
         }
         groupByMasa(
             items = state.draftLotLines,
-            recipeIdOf = { it.recipeId },
-            recipeNameOf = { it.recipeName },
+            recipeIdOf = ::groupIdOf,
+            recipeNameOf = ::groupNameOf,
             nameOf = { it.productName },
             groupOrderIndex = { recipeIndex[it] ?: Int.MAX_VALUE },
             itemOrderIndex = { itemIndex[it.productId] ?: Int.MAX_VALUE }
@@ -386,6 +391,10 @@ fun ProductionLotFormScreen(
             viewModel.updateProductsCache(productState.productList)
         }
     }
+    // Grupos del consolidado: pasteles por la masa de su bizcocho.
+    LaunchedEffect(companyId) {
+        if (companyId.isNotEmpty()) viewModel.loadRecipeRefByProductIdIfNeeded(companyId)
+    }
 
     LaunchedEffect(state.shifts) {
         if (selectedShift == null && state.shifts.size == 1) selectedShift = state.shifts.first()
@@ -485,7 +494,7 @@ fun ProductionLotFormScreen(
                 } else if (state.shifts.size == 2 && selectedBranch != null) {
                     // Planta de 2 turnos: no hay nada que elegir acá, el reparto es
                     // automático — reemplaza el dropdown por un botón hacia esa pantalla.
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF3F8))) {
+                    Card(colors = CardDefaults.cardColors(containerColor = BrandColors.PrimarySoft)) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -578,7 +587,7 @@ fun ProductionLotFormScreen(
             if (state.pendingOrdersInOtherDates.isNotEmpty()) {
                 item {
                     Surface(
-                        color = Color(0xFFFFF8E1),
+                        color = BrandColors.WarningSoft,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -607,7 +616,7 @@ fun ProductionLotFormScreen(
                                         Text(
                                             "Ver →",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFF1565C0),
+                                            color = BrandColors.Info,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -673,7 +682,7 @@ fun ProductionLotFormScreen(
                 item {
                     Spacer(Modifier.height(4.dp))
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                        colors = CardDefaults.cardColors(containerColor = BrandColors.WarningSoft),
                         border = BorderStroke(1.dp, Color(0xFFFFCC80)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -837,7 +846,7 @@ private fun LotLineEditRow(
                     )
                     Text(line.productUnit, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                     if (line.recipeId.isNotEmpty())
-                        Text(line.recipeName, style = MaterialTheme.typography.labelSmall, color = Color(0xFF1565C0))
+                        Text(line.recipeName, style = MaterialTheme.typography.labelSmall, color = BrandColors.Info)
                 }
                 Text(
                     "${line.plannedQuantity.toInt()}",
@@ -850,7 +859,7 @@ private fun LotLineEditRow(
 
             // ── Adornos (si el producto los declara) ───────────────────────────
             if (line.decorationsSnapshot.isNotEmpty()) {
-                HorizontalDivider(color = Color(0xFFE0E0E0))
+                HorizontalDivider(color = BrandColors.DividerGray)
                 Text(
                     "Adornos del producto",
                     style = MaterialTheme.typography.labelSmall,

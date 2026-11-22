@@ -1,5 +1,6 @@
 /**
- * Cada 15 minutos: traslados que llevan 2 horas en camino sin recibirse → aviso al dueño.
+ * Cada hora: traslados que a los 2 días de cuando los tenían que recibir siguen sin recibirse
+ * → aviso al dueño.
  * Ver transferOverdue.js. Lo hace el servidor y no la caja porque tiene que pasar aunque
  * ninguna tablet de la sucursal esté abierta.
  */
@@ -9,7 +10,7 @@ const { getFirestore } = require("firebase-admin/firestore");
 const { isOverdue, overdueNotification } = require("./transferOverdue");
 
 exports.avisarTrasladosSinRecibir = onSchedule(
-  { schedule: "every 15 minutes", region: "us-central1", timeoutSeconds: 120 },
+  { schedule: "every 60 minutes", region: "us-central1", timeoutSeconds: 120 },
   async () => {
     const db = getFirestore();
     const now = Date.now();

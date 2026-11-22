@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pricing
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -253,9 +254,9 @@ private fun PriceListCard(
                             label = { Text(PriceListType.label(list.type), style = MaterialTheme.typography.labelSmall) },
                             colors = AssistChipDefaults.assistChipColors(
                                 containerColor = when (list.type) {
-                                    PriceListType.RETAIL    -> Color(0xFFE3F2FD)
-                                    PriceListType.WHOLESALE -> Color(0xFFE8F5E9)
-                                    else                    -> Color(0xFFFFF3E0)
+                                    PriceListType.RETAIL    -> BrandColors.InfoSoft
+                                    PriceListType.WHOLESALE -> BrandColors.SuccessSoft
+                                    else                    -> BrandColors.AccentSoft
                                 }
                             )
                         )
@@ -266,7 +267,7 @@ private fun PriceListCard(
                                 label = {
                                     Text("${(f * 100).toInt()}% del retail", style = MaterialTheme.typography.labelSmall)
                                 },
-                                colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFFFFE0B2))
+                                colors = AssistChipDefaults.assistChipColors(containerColor = BrandColors.AccentSoftStrong)
                             )
                         }
                         if (list.priceSteps.isNotEmpty()) {
@@ -340,8 +341,8 @@ private fun PriceListFormDialog(
     }
     val filledSteps = steps.filter { it.first.isNotBlank() || it.second.isNotBlank() }
     val parsedSteps = filledSteps.mapNotNull { (pub, lst) ->
-        val a = pub.toDoubleOrNull()?.takeIf { it > 0 }
-        val b = lst.toDoubleOrNull()?.takeIf { it > 0 }
+        val a = pub.toDecimalOrNull()?.takeIf { it > 0 }
+        val b = lst.toDecimalOrNull()?.takeIf { it > 0 }
         if (a != null && b != null) PriceStep(a, b) else null
     }
     val stepsError: String? = when {
@@ -450,7 +451,7 @@ private fun PriceListFormDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
                         supportingText = {
-                            val previewPct = factorPctInput.toDoubleOrNull()
+                            val previewPct = factorPctInput.toDecimalOrNull()
                             Text(
                                 when {
                                     previewPct == null || previewPct <= 0 ->
@@ -483,7 +484,7 @@ private fun PriceListFormDialog(
             TextButton(
                 onClick = {
                     val factor: Double? = if (type == PriceListType.RETAIL) null
-                    else factorPctInput.toDoubleOrNull()
+                    else factorPctInput.toDecimalOrNull()
                         ?.takeIf { it > 0 }
                         ?.let { it / 100.0 }
                     onSave(

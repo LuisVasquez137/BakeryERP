@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.expenses
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.splitsStore
@@ -141,7 +142,7 @@ fun ExpenseFormScreen(
             costCenter = costCenter,
             name = name.trim().replaceFirstChar { it.uppercase() },
             category = selectedCategory,
-            amount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+            amount = amountText.toDecimalOrNull() ?: 0.0,
             period = period.trim(),
             notes = notes.trim().ifEmpty { null }
         )
@@ -314,7 +315,7 @@ fun ExpenseFormScreen(
                         var hasError = false
                         if (name.isBlank()) { nameError = true; hasError = true }
                         if (selectedBranch == null) { branchError = true; hasError = true }
-                        val amount = amountText.replace(",", ".").toDoubleOrNull()
+                        val amount = amountText.toDecimalOrNull()
                         if (amount == null || amount <= 0) { amountError = true; hasError = true }
                         if (period.isBlank() || !period.matches(Regex("\\d{4}-\\d{2}"))) { periodError = true; hasError = true }
                         if (hasError) return@Button

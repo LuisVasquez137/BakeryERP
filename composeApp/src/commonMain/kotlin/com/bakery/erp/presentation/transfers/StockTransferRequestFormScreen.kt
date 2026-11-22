@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.transfers
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -54,13 +55,19 @@ import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.BranchCapability
 import com.bakery.erp.model.DISPATCH_TRIP_FIRST
 import com.bakery.erp.model.DISPATCH_TRIP_SECOND
+import com.bakery.erp.model.Ingredient
 import com.bakery.erp.model.Product
 import com.bakery.erp.model.StockTransfer
 import com.bakery.erp.model.StockTransferItemKind
 import com.bakery.erp.model.StockTransferLine
 import com.bakery.erp.model.canAccessBranch
+import com.bakery.erp.model.costPerStockUnit
+import com.bakery.erp.model.looseToBaseUnitOrNull
+import com.bakery.erp.model.looseUnitOptions
+import com.bakery.erp.model.packagesToBaseUnitOrNull
 import com.bakery.erp.model.tripTitle
 import com.bakery.erp.presentation.auth.AuthViewModel
+import com.bakery.erp.presentation.ingredients.IngredientPickerDialog
 import com.bakery.erp.presentation.pos.ProductPickerDialog
 import com.bakery.erp.ui.AdaptiveBottomBar
 import com.bakery.erp.ui.AdaptiveContainer
@@ -68,9 +75,17 @@ import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmtTrim
 
+/** Insumo pedido: cantidad en una presentación ([formatId]) o suelta en [looseUnit]. */
+private data class RequestedIngredient(
+    val id: String,
+    val text: String = "",
+    val formatId: String = "",
+    val looseUnit: String = ""
+)
+
 /**
- * Pedir a otra sucursal lo que se hace para existencia (pan molde, rosca, pan tostado) para un día
- * y un viaje del camión. No mueve stock: quien lo tiene lo envía cuando lo prepara. Ver "Pedido de
+ * Pedir a otra sucursal lo que se hace para existencia (pan molde, rosca, pan tostado) o un insumo
+ * que se le acabó (levadura, azúcar) para un día y un viaje del camión. No mueve stock: quien lo tiene lo envía cuando lo prepara. Ver "Pedido de
  * la sucursal" en `model/StockTransfer.kt`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,7 +105,7 @@ fun StockTransferRequestFormScreen(
     val mine = remember(state.branches, user?.id) { state.branches.filter { user?.canAccessBranch(it.id) == true } }
     var destinationId by rememberSaveable { mutableStateOf("") }
     var originId by rememberSaveable { mutableStateOf("") }
-    var forTomorrow by rememberSaveable { mutableStateOf(true) }
+    var dayOffset by rememberSaveable { mutableStateOf(1) }
     var trip by rememberSaveable { mutableStateOf(DISPATCH_TRIP_FIRST) }
     var note by rememberSaveable { mutableStateOf("") }
     /** productId → cantidad escrita. */
@@ -98,6 +113,9 @@ fun StockTransferRequestFormScreen(
     /** Productos agregados a mano (fuera de lo que la sucursal guarda para existencia). */
     var extraIds by remember { mutableStateOf(listOf<String>()) }
     var picking by remember { mutableStateOf(false) }
+    /** Insumos pedidos (19 nov: Calvario no podía pedirle levadura a Bombero, solo productos). */
+    var ingredientLines by remember { mutableStateOf(listOf<RequestedIngredient>()) }
+    var pickingIngredient by remember { mutableStateOf(false) }
 
     LaunchedEffect(companyId) { if (companyId.isNotEmpty()) viewModel.loadBranches(companyId) }
     LaunchedEffect(mine) { if (destinationId.isEmpty() && mine.size == 1) destinationId = mine.first().id }
@@ -120,7 +138,15 @@ fun StockTransferRequestFormScreen(
     }
     val shown = keptHere + extraIds.mapNotNull { id -> productsById[id] }.filter { it !in keptHere }
 
-    fun parsed(id: String): Double? = quantities[id]?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
+    fun parsed(id: String): Double? = quantities[id]?.toDecimalOrNull()?.takeIf { it > 0.0 }
+    val ingredientsById = remember(state.ingredients) { state.ingredients.associateBy { it.id } }
+    /** Cantidad del insumo en la unidad de su stock; null si no se escribió o no se puede convertir. */
+    fun ingredientBase(r: RequestedIngredient): Double? {
+        val q = r.text.toDecimalOrNull()?.takeIf { it > 0.0 } ?: return null
+        val ing = ingredientsById[r.id] ?: return null
+        val fmt = ing.purchaseFormats.firstOrNull { it.id == r.formatId }
+        return if (fmt != null) packagesToBaseUnitOrNull(q, fmt, ing) else looseToBaseUnitOrNull(q, r.looseUnit, ing)
+    }
 
     fun buildDraft() = StockTransfer(
         originBranchId = originId,
@@ -129,24 +155,37 @@ fun StockTransferRequestFormScreen(
         destinationBranchName = destination?.name.orEmpty(),
         note = note,
         trip = trip,
-        forDate = startOfDayMillis(plusDays = if (forTomorrow) 1 else 0),
+        forDate = startOfDayMillis(plusDays = dayOffset),
         lines = shown.mapNotNull { p ->
             val q = parsed(p.id) ?: return@mapNotNull null
             StockTransferLine(
                 kind = StockTransferItemKind.PRODUCT, itemId = p.id, itemName = p.name,
                 unit = p.unit.ifBlank { "u" }, requestedQuantity = q, unitCost = p.purchaseCost ?: 0.0
             )
+        } + ingredientLines.mapNotNull { r ->
+            val ing = ingredientsById[r.id] ?: return@mapNotNull null
+            val q = ingredientBase(r) ?: return@mapNotNull null
+            val fmt = ing.purchaseFormats.firstOrNull { it.id == r.formatId }
+            StockTransferLine(
+                kind = StockTransferItemKind.INGREDIENT, itemId = ing.id, itemName = ing.name,
+                unit = ing.effectiveBaseUnit, requestedQuantity = q,
+                // Cómo lo pidió ("2 Bolsa 1 lb"); si quien manda cambia la cantidad, se borra.
+                displayQuantity = "${r.text.trim()} ${fmt?.description ?: r.looseUnit}",
+                unitCost = ing.costPerStockUnit()
+            )
         }
     )
 
     val canRequest = destinationId.isNotEmpty() && originId.isNotEmpty() &&
-        shown.any { parsed(it.id) != null } && !state.isBusy
+        (shown.any { parsed(it.id) != null } || ingredientLines.any { ingredientBase(it) != null }) &&
+        // Una cantidad escrita que no se puede convertir no se manda a medias.
+        ingredientLines.none { it.text.isNotBlank() && ingredientBase(it) == null } && !state.isBusy
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
                 BrandTopAppBar(
-                    title = { Text("Pedir a otra sucursal", fontWeight = FontWeight.SemiBold) },
+                    title = { Text("Nueva solicitud", fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
@@ -198,15 +237,20 @@ fun StockTransferRequestFormScreen(
                             ChipRow {
                                 origins.forEach { b ->
                                     BranchChip(b.name, selected = originId == b.id) {
-                                        if (originId != b.id) { originId = b.id; quantities = emptyMap(); extraIds = emptyList() }
+                                        if (originId != b.id) {
+                                            originId = b.id; quantities = emptyMap(); extraIds = emptyList(); ingredientLines = emptyList()
+                                        }
                                     }
                                 }
                             }
                             Label("¿Cuándo lo necesitas?")
+                            // Toda la semana: hoy y los 6 días siguientes.
                             ChipRow {
-                                BranchChip("Hoy", selected = !forTomorrow) { forTomorrow = false }
-                                BranchChip("Mañana", selected = forTomorrow) { forTomorrow = true }
-                                Spacer(Modifier.width(8.dp))
+                                (0 until REQUEST_DAYS_AHEAD).forEach { d ->
+                                    BranchChip(requestDayChipLabel(d), selected = dayOffset == d) { dayOffset = d }
+                                }
+                            }
+                            ChipRow {
                                 listOf(DISPATCH_TRIP_FIRST, DISPATCH_TRIP_SECOND).forEach { t ->
                                     BranchChip(tripTitle(t), selected = trip == t) { trip = t }
                                 }
@@ -216,10 +260,10 @@ fun StockTransferRequestFormScreen(
                     if (originId.isEmpty()) item {
                         Text("Elige a qué sucursal se lo pides.", color = BrandColors.MutedSlate, modifier = Modifier.padding(vertical = 12.dp))
                     } else {
-                        if (keptHere.isEmpty() && extraIds.isEmpty()) item {
+                        if (keptHere.isEmpty() && extraIds.isEmpty() && ingredientLines.isEmpty()) item {
                             Text(
                                 "${origin?.name} no tiene productos marcados \"Se hace para existencia\". " +
-                                    "Puedes agregar cualquier producto con el botón de abajo.",
+                                    "Puedes agregar cualquier producto o insumo con los botones de abajo.",
                                 color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -234,9 +278,26 @@ fun StockTransferRequestFormScreen(
                                 onRemove = { extraIds = extraIds - p.id; quantities = quantities - p.id }
                             )
                         }
+                        items(ingredientLines, key = { "ing_" + it.id }) { r ->
+                            val ing = ingredientsById[r.id]
+                            if (ing != null) IngredientRequestLine(
+                                ingredient = ing,
+                                line = r,
+                                available = state.originIngredientStock[r.id] ?: 0.0,
+                                baseQuantity = ingredientBase(r),
+                                originName = origin?.name.orEmpty(),
+                                onChange = { u -> ingredientLines = ingredientLines.map { if (it.id == u.id) u else it } },
+                                onRemove = { ingredientLines = ingredientLines.filter { it.id != r.id } }
+                            )
+                        }
                         item {
-                            OutlinedButton(onClick = { picking = true }) {
-                                Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Otro producto")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { picking = true }) {
+                                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Otro producto")
+                                }
+                                OutlinedButton(onClick = { pickingIngredient = true }) {
+                                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Insumo")
+                                }
                             }
                         }
                     }
@@ -267,6 +328,77 @@ fun StockTransferRequestFormScreen(
             onDismiss = { picking = false },
             onSelect = { p: Product -> extraIds = extraIds + p.id; picking = false }
         )
+    }
+    if (pickingIngredient) {
+        IngredientPickerDialog(
+            ingredients = state.ingredients,
+            alreadyAddedIds = ingredientLines.map { it.id }.toSet(),
+            title = "¿Qué insumo pides?",
+            onDismiss = { pickingIngredient = false },
+            onPick = { ing: Ingredient ->
+                val fmt = ing.purchaseFormats.firstOrNull { it.isDefault } ?: ing.purchaseFormats.firstOrNull()
+                ingredientLines = ingredientLines + RequestedIngredient(ing.id, formatId = fmt?.id.orEmpty(), looseUnit = ing.effectiveBaseUnit)
+                pickingIngredient = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun IngredientRequestLine(
+    ingredient: Ingredient,
+    line: RequestedIngredient,
+    available: Double,
+    baseQuantity: Double?,
+    originName: String,
+    onChange: (RequestedIngredient) -> Unit,
+    onRemove: () -> Unit
+) {
+    val stockUnit = ingredient.effectiveBaseUnit
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(ingredient.name, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                    Text(
+                        "Insumo · hay ${available.fmtTrim()} $stockUnit en $originName",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate
+                    )
+                }
+                IconButton(onClick = onRemove) { Icon(Icons.Default.Close, contentDescription = "Quitar") }
+            }
+            ChipRow {
+                ingredient.purchaseFormats.forEach { f ->
+                    BranchChip(f.description, selected = line.formatId == f.id) { onChange(line.copy(formatId = f.id)) }
+                }
+                ingredient.looseUnitOptions().forEach { u ->
+                    BranchChip(u, selected = line.formatId.isEmpty() && line.looseUnit == u) {
+                        onChange(line.copy(formatId = "", looseUnit = u))
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = line.text,
+                    onValueChange = { v -> onChange(line.copy(text = v.filter { it.isDigit() || it == '.' || it == ',' }.take(9))) },
+                    label = { Text("Pido") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.widthIn(max = 160.dp)
+                )
+                when {
+                    baseQuantity != null && (line.formatId.isNotEmpty() || line.looseUnit != stockUnit) ->
+                        Text("= ${baseQuantity.fmtTrim()} $stockUnit", style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+                    baseQuantity == null && line.text.isNotBlank() ->
+                        Text("No se puede convertir a $stockUnit: elige otra presentación", style = MaterialTheme.typography.bodySmall, color = BrandColors.AccentDeep)
+                }
+            }
+        }
     }
 }
 

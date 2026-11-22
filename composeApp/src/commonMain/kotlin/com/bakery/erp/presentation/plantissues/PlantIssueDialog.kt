@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.plantissues
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -130,7 +131,7 @@ fun PlantIssueDialog(
     val branch = state.selectedBranch
     val ingredient = selectedIngredient
     val stock = ingredient?.let { viewModel.stockOf(it.id) } ?: 0.0
-    val looseValue = looseText.replace(',', '.').toDoubleOrNull()
+    val looseValue = looseText.toDecimalOrNull()
     val hasFormats = ingredient != null && ingredient.purchaseFormats.isNotEmpty()
     val looseUnitChoices = remember(ingredient?.id) { ingredient?.looseUnitOptions() ?: emptyList() }
 

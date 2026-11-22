@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,7 +111,7 @@ internal fun ProductionAdjustmentSheet(
 
     val quantities = remember(inputs) {
         inputs.mapNotNull { (id, txt) ->
-            txt.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { id to it }
+            txt.toDecimalOrNull()?.takeIf { it > 0.0 }?.let { id to it }
         }.toMap()
     }
     val preview = remember(quantities) { scaledRecipeFor(quantities) }

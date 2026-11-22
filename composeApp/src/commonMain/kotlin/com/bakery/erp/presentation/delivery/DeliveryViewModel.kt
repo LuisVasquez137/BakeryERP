@@ -129,7 +129,7 @@ data class DispatchSheetState(
 )
 
 /** Cuántos días atrás se buscan los pedidos del día: se piden y envían con anticipación. */
-private const val TRANSFER_LOOKBACK_MS = 3L * 24 * 60 * 60 * 1000
+private const val TRANSFER_LOOKBACK_MS = 8L * 24 * 60 * 60 * 1000
 
 class DeliveryViewModel(
     private val repository: DeliveryRepository,

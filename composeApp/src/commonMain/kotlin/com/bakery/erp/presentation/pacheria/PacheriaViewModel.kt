@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pacheria
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.domain.BranchRepository
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -103,7 +105,7 @@ data class PacheriaUiState(
         }
 }
 
-internal fun String.toQty(): Double? = replace(',', '.').trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+internal fun String.toQty(): Double? = trim().takeIf { it.isNotEmpty() }?.toDecimalOrNull()
 
 /** Lo guardado de un producto ese día (0 si no se pidió o el pedido está cancelado). */
 fun PacheriaOrderDay.existingQty(productId: String): Double =
@@ -193,15 +195,21 @@ class PacheriaViewModel(
         }
     }
 
+    // Al cambiar de sucursal/cliente se vacía la hoja antes de leer: si la lectura tarda o falla
+    // (sin internet), no deben quedar a la vista los números del anterior (20 nov 2026: se veían
+    // los de Jardines con La Esperanza elegida).
     fun selectBranch(branchId: String) {
-        _uiState.update { it.copy(selectedBranchId = branchId, selectedCustomerId = null) }
+        _uiState.update { it.copy(selectedBranchId = branchId, selectedCustomerId = null, days = emptyList(), drafts = emptyMap()) }
         loadWeek()
     }
 
     fun selectCustomer(customerId: String) {
-        _uiState.update { it.copy(selectedCustomerId = customerId, selectedBranchId = null) }
+        _uiState.update { it.copy(selectedCustomerId = customerId, selectedBranchId = null, days = emptyList(), drafts = emptyMap()) }
         loadWeek()
     }
+
+    /** La lectura en curso: una nueva la cancela, para que no gane la de otra hoja. */
+    private var loadJob: kotlinx.coroutines.Job? = null
 
     /** El pedido del día para lo elegido: el de la sucursal o el del cliente. */
     private fun orderIdFor(st: PacheriaUiState, date: LocalDate): String? =
@@ -227,7 +235,8 @@ class PacheriaViewModel(
         val plant = st.plant ?: return
         if (!st.hasTarget) { _uiState.update { it.copy(days = emptyList(), drafts = emptyMap()) }; return }
         val monday = st.weekMonday ?: return
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             runCatching {
                 coroutineScope {
@@ -250,7 +259,10 @@ class PacheriaViewModel(
                 }
                 _uiState.update { it.copy(isLoading = false, days = days, drafts = drafts) }
             }.onFailure { e ->
-                _uiState.update { it.copy(isLoading = false, error = e.message ?: "No se pudo leer el pedido") }
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _uiState.update {
+                    it.copy(isLoading = false, error = "No se pudo leer el pedido. Revisa el internet e intenta de nuevo.")
+                }
             }
         }
     }
@@ -272,6 +284,7 @@ class PacheriaViewModel(
         if (st.isSaving) return
         _uiState.update { it.copy(isSaving = true, error = null, message = null) }
         viewModelScope.launch {
+            val uploads = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
             runCatching {
                 var saved = 0
                 for (day in st.days) {
@@ -298,10 +311,14 @@ class PacheriaViewModel(
                         )
                     }
                     val id = orderIdFor(st, day.date) ?: continue
-                    val current = productionRepository.getOrder(companyId, id)
+                    // Sin internet getOrder da null: entonces vale lo que se leyó al abrir la hoja.
+                    val current = productionRepository.getOrder(companyId, id) ?: day.existing
+                    val knownLineIds = day.existingLines.map { it.id }.toSet()
                     if (lines.isEmpty()) {
                         if (current != null && current.status == ProductionOrderStatus.PENDING) {
-                            productionRepository.updateOrderStatus(companyId, id, ProductionOrderStatus.CANCELLED)
+                            uploads += productionRepository.queuePacheriaOrder(
+                                companyId, current.copy(status = ProductionOrderStatus.CANCELLED), emptyList(), knownLineIds
+                            )
                             saved++
                         }
                         continue
@@ -321,14 +338,35 @@ class PacheriaViewModel(
                         customerId = customer?.id.orEmpty(),
                         customerName = customer?.name.orEmpty()
                     )
-                    if (current == null) productionRepository.saveOrder(companyId, order, lines)
-                    else productionRepository.updateOrder(companyId, order, lines)
+                    uploads += productionRepository.queuePacheriaOrder(companyId, order, lines, knownLineIds)
                     saved++
                 }
                 saved
             }.onSuccess { n ->
-                _uiState.update {
-                    it.copy(isSaving = false, message = if (n == 0) "No había cambios" else "Pedido de paches guardado")
+                if (n == 0) {
+                    _uiState.update { it.copy(isSaving = false, message = "No había cambios") }
+                    return@onSuccess
+                }
+                // El pedido ya quedó en el teléfono. Se espera un momento al servidor; sin señal
+                // no se deja la hoja bloqueada: Firestore lo sube solo cuando vuelva.
+                val confirmed = withTimeoutOrNull(SERVER_WAIT_MS) { runCatching { uploads.awaitAll() } }
+                when {
+                    confirmed == null -> {
+                        _uiState.update {
+                            it.copy(isSaving = false, message = "Sin internet: el pedido quedó en este teléfono y se sube solo cuando vuelva la señal")
+                        }
+                        viewModelScope.launch {
+                            val error = runCatching { uploads.awaitAll() }.exceptionOrNull()
+                            _uiState.update {
+                                if (error != null) it.copy(error = "No se pudo subir el pedido de paches: ${error.message}")
+                                else it.copy(message = "Pedido de paches subido")
+                            }
+                        }
+                    }
+                    confirmed.isFailure -> _uiState.update {
+                        it.copy(isSaving = false, error = confirmed.exceptionOrNull()?.message ?: "No se pudo guardar")
+                    }
+                    else -> _uiState.update { it.copy(isSaving = false, message = "Pedido de paches guardado") }
                 }
                 loadWeek()
             }.onFailure { e ->
@@ -402,7 +440,10 @@ class PacheriaViewModel(
     fun clearMessages() = _uiState.update { it.copy(message = null, error = null) }
 }
 
-private val DAY_NAMES = listOf("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+/** Cuánto se espera al servidor al guardar antes de soltar la hoja (sin señal, sigue en cola). */
+private const val SERVER_WAIT_MS = 6_000L
+
+private val DAY_NAMES =listOf("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 private val MONTHS = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 internal fun dayName(date: LocalDate): String = DAY_NAMES[date.dayOfWeek.ordinal]

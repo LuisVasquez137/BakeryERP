@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.finishedStock
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -153,7 +154,7 @@ private fun TransformAmounts(
         used = n
         if (!producedEdited) producedText = product.suggestedTransformOutput(n.toDouble()).fmtTrim()
     }
-    val produced = producedText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val produced = producedText.toDecimalOrNull() ?: 0.0
     val src = product.transformFromProductName
 
     Text(product.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,

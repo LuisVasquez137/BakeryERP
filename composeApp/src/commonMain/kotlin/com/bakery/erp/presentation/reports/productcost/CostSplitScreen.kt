@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.reports.productcost
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -140,7 +141,7 @@ private fun SplitCard(
     // Paches sin lote: siempre del mes en curso (lo que se está haciendo sin sistema).
     val thisMonth = remember { currentMonthPeriod() }
     var manual by remember(split) { mutableStateOf(txt(split?.manualPachesFor(thisMonth))) }
-    fun num(s: String) = s.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    fun num(s: String) = s.toDecimalOrNull()?.coerceAtLeast(0.0) ?: 0.0
 
     val draft = BranchCostSplit(
         branchId = branch.id,

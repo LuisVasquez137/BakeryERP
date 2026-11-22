@@ -244,9 +244,9 @@ private fun UserRow(user: User, isPending: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun RoleBadge(role: UserRole) {
     val (bg, fg) = when (role) {
-        UserRole.OWNER -> Color(0xFF1565C0) to Color.White
-        UserRole.ADMIN -> Color(0xFF6A1B9A) to Color.White
-        UserRole.MANAGER -> Color(0xFF2E7D32) to Color.White
+        UserRole.OWNER -> BrandColors.Info to Color.White
+        UserRole.ADMIN -> BrandColors.Purple to Color.White
+        UserRole.MANAGER -> BrandColors.Success to Color.White
         UserRole.EMPLOYEE -> Color(0xFF455A64) to Color.White
         UserRole.RESELLER -> BrandColors.AccentDeep to Color.White
     }

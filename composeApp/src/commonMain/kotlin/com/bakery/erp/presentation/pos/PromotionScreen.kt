@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -317,8 +318,8 @@ private fun PromotionForm(
     val end = start.plus(DatePeriod(days = durationDays - 1))
     val draft = product?.let {
         PromotionDraft(
-            product = it, kind = kind, value = valueText.toDoubleOrNull() ?: 0.0,
-            quantityLimit = limitText.toDoubleOrNull(), startDate = start.toString(), endDate = end.toString(),
+            product = it, kind = kind, value = valueText.toDecimalOrNull() ?: 0.0,
+            quantityLimit = limitText.toDecimalOrNull(), startDate = start.toString(), endDate = end.toString(),
             weekdays = weekdays, fromTime = fromTime, untilTime = untilTime, note = note
         )
     }
@@ -368,8 +369,8 @@ private fun PromotionForm(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth()
             )
-            if (product != null && (valueText.toDoubleOrNull() ?: 0.0) > 0) {
-                val v = valueText.toDouble()
+            if (product != null && (valueText.toDecimalOrNull() ?: 0.0) > 0) {
+                val v = valueText.toDecimalOrNull() ?: 0.0
                 val price = if (kind == PromotionKind.PRICE) v else roundPromo(product.salePrice * (1 - v / 100))
                 Text("Q ${product.salePrice.fmtMoney(2)} → Q ${price.fmtMoney(2)} " +
                         "(${((1 - price / product.salePrice) * 100).fmt(0)}% menos)",

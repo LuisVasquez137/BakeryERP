@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.reseller
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -82,7 +83,7 @@ import com.bakery.erp.ui.theme.BrandColors.Ivory as WarmIvory
 import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -172,12 +173,12 @@ fun ResellerQuickOrderScreen(
     }
 
     val totalAmount = state.products.sumOf { p ->
-        val qty = qtyText[p.id]?.toDoubleOrNull() ?: 0.0
+        val qty = qtyText[p.id]?.toDecimalOrNull() ?: 0.0
         val price = state.prices[p.id]?.unitPrice ?: 0.0
         qty * price
     }
     val totalLines = state.products.count {
-        (qtyText[it.id]?.toDoubleOrNull() ?: 0.0) > 0.0
+        (qtyText[it.id]?.toDecimalOrNull() ?: 0.0) > 0.0
     }
     val canSubmit = totalLines > 0 && !state.isLoading && deliveryTime.isNotEmpty()
 
@@ -296,7 +297,7 @@ fun ResellerQuickOrderScreen(
                         item {
                             Button(
                                 onClick = {
-                                    val qtyMap = qtyText.mapValues { it.value.toDoubleOrNull() ?: 0.0 }
+                                    val qtyMap = qtyText.mapValues { it.value.toDecimalOrNull() ?: 0.0 }
                                         .filter { it.value > 0.0 }
                                     viewModel.submitOrder(
                                         companyId = companyId,

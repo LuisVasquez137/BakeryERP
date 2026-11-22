@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.treasury
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -230,7 +231,7 @@ private fun TerminalCard(t: PosTerminal, state: BankAccountsUiState, onClick: ()
 
 // ── Diálogos ────────────────────────────────────────────────────────────────
 
-private fun parseNumber(text: String): Double? = text.replace(",", "").trim().toDoubleOrNull()
+private fun parseNumber(text: String): Double? = text.toDecimalOrNull()
 
 @Composable
 private fun NumberField(value: String, onChange: (String) -> Unit, label: String) {

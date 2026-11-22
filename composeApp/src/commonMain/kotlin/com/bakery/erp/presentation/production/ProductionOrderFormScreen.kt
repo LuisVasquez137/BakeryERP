@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.BorderStroke
@@ -195,6 +196,10 @@ fun ProductionOrderFormScreen(
             productViewModel.loadProducts(companyId)
         }
     }
+
+    // Los pasteles se agrupan por su bizcocho, que vive en el producto: el mapa de grupos se
+    // rehace con la lista de productos al día.
+    LaunchedEffect(productState.productList) { viewModel.updateProductsCache(productState.productList) }
 
     // Prefijar selecciones desde el pedido cargado (modo edición).
     LaunchedEffect(state.selectedOrder, isEdit) {
@@ -636,6 +641,7 @@ fun ProductionOrderFormScreen(
                 onNotesChange = { notesText = it },
                 products = displayProducts,
                 recipeRefByProductId = state.recipeRefByProductId,
+                groupRefByProductId = state.groupRefs,
                 // Por tanda solo en el pedido de la planta a sí misma: lo que se hace de
                 // antemano lo produce y lo guarda ella. Cualquier otra sucursal, si llegara a
                 // ver el producto, lo pediría por pieza como siempre.
@@ -699,6 +705,7 @@ fun ProductionOrderFormScreen(
                 notes = notesText,
                 lines = mergedReviewLines,
                 recipeRefByProductId = state.recipeRefByProductId,
+                groupRefByProductId = state.groupRefs,
                 isLoading = state.isLoading,
                 onBack = { step = 2 },
                 onSend = {
@@ -917,7 +924,7 @@ private fun OrderFormStep1(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFEAF3F8), RoundedCornerShape(8.dp))
+                    .background(BrandColors.PrimarySoft, RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -972,7 +979,7 @@ private fun OrderFormStep1(
                 Text(
                     "Día de descanso — no se puede pedir para esta fecha.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFC62828),
+                    color = BrandColors.Danger,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -1064,8 +1071,10 @@ private fun OrderFormStep2(
     notes: String,
     onNotesChange: (String) -> Unit,
     products: List<Product>,
-    /** `productId` → masa, para agrupar la lista por tipo de masa. */
+    /** `productId` → masa (receta real): tandas y mínimo de amasada. */
     recipeRefByProductId: Map<String, RecipeRef>,
+    /** `productId` → grupo en que se ve (receta, masa del bizcocho o categoría). */
+    groupRefByProductId: Map<String, RecipeRef> = recipeRefByProductId,
     /** Pedido de la planta a sí misma: lo que se hace por tanda se pide en tandas. */
     batchOrderingEnabled: Boolean = false,
     searchQuery: String,
@@ -1201,8 +1210,8 @@ private fun OrderFormStep2(
                     )
                 }
                 val focusManager = LocalFocusManager.current
-                val groups = remember(products, recipeRefByProductId) {
-                    groupProductsByRecipe(products, recipeRefByProductId)
+                val groups = remember(products, groupRefByProductId) {
+                    groupProductsByRecipe(products, groupRefByProductId.ifEmpty { recipeRefByProductId })
                 }
                 // Se guardan las masas PLEGADAS (no las abiertas): así una masa
                 // nueva aparece abierta por defecto sin tener que tocar nada.
@@ -1362,7 +1371,7 @@ private fun OrderFormStep2(
                 ) {
                     EditHeaderSection(modifier = Modifier.fillMaxWidth())
                 }
-                VerticalDivider(color = Color(0xFFE0E0E0))
+                VerticalDivider(color = BrandColors.DividerGray)
                 ProductsSection(
                     modifier = Modifier
                         .weight(1.2f)
@@ -1396,6 +1405,7 @@ private fun OrderReviewStep(
     lines: List<ProductionOrderLine>,
     /** `productId` → masa, para agrupar el resumen igual que el paso anterior. */
     recipeRefByProductId: Map<String, RecipeRef>,
+    groupRefByProductId: Map<String, RecipeRef> = recipeRefByProductId,
     isLoading: Boolean,
     onBack: () -> Unit,
     onSend: () -> Unit
@@ -1411,7 +1421,7 @@ private fun OrderReviewStep(
             // Aviso de revisión.
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xFFFFF8E1),
+                color = BrandColors.WarningSoft,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1491,8 +1501,8 @@ private fun OrderReviewStep(
                     // chequear de un vistazo "¿pedí suficiente hojaldre?" antes
                     // de enviar, que es la pregunta que decide si la amasada
                     // llega al mínimo.
-                    val groups = remember(lines, recipeRefByProductId) {
-                        groupReviewLinesByRecipe(lines, recipeRefByProductId)
+                    val groups = remember(lines, groupRefByProductId) {
+                        groupReviewLinesByRecipe(lines, groupRefByProductId.ifEmpty { recipeRefByProductId })
                     }
                     groups.forEach { group ->
                         Row(
@@ -1588,9 +1598,9 @@ private fun OrderReviewStep(
             }
             if (resellerRefs.isNotEmpty()) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                    colors = CardDefaults.cardColors(containerColor = BrandColors.WarningSoft),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, Color(0xFFFFE0B2))
+                    border = BorderStroke(1.dp, BrandColors.AccentSoftStrong)
                 ) {
                     Column(
                         Modifier.padding(14.dp),
@@ -1757,7 +1767,7 @@ private fun RecipeGroupHeader(
     onToggle: () -> Unit
 ) {
     Surface(
-        color = if (batchUnitName != null) BrandColors.AccentSoft else Color(0xFFEAF3F8),
+        color = if (batchUnitName != null) BrandColors.AccentSoft else BrandColors.PrimarySoft,
         shape = RoundedCornerShape(8.dp),
         border = if (batchUnitName != null) BorderStroke(1.dp, BrandColors.Accent) else null,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle)
@@ -1924,7 +1934,7 @@ private fun ProductOrderRow(
                     value = qtyText,
                     onValueChange = { text ->
                         qtyText = text
-                        onQuantityChange(text.toDoubleOrNull() ?: 0.0)
+                        onQuantityChange(text.toDecimalOrNull() ?: 0.0)
                     },
                     label = { Text("Cant.") },
                     isError = unusualMessage != null,
@@ -1956,7 +1966,7 @@ private fun ProductOrderRow(
                 Text(
                     "⚠ $unusualMessage",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFC62828),
+                    color = BrandColors.Danger,
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -2111,7 +2121,7 @@ private fun TripQuantityField(
         value = text,
         onValueChange = { newText ->
             text = newText
-            newText.toDoubleOrNull()?.let(onValueChange)
+            newText.toDecimalOrNull()?.let(onValueChange)
         },
         label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -2164,8 +2174,8 @@ private fun OrderInsightsDialog(
                 if (suggestionApplied) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFFFF8E1),
-                        border = BorderStroke(1.dp, Color(0xFFFFE0B2)),
+                        color = BrandColors.WarningSoft,
+                        border = BorderStroke(1.dp, BrandColors.AccentSoftStrong),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(12.dp)) {
@@ -2499,12 +2509,12 @@ private fun ResellerOrdersPanel(
     onSetSelectedLines: (orderId: String, newSelectedLineIds: Set<String>) -> Unit
 ) {
     val primary = BrandColors.AccentDeep
-    val border = Color(0xFFFFE0B2)
+    val border = BrandColors.AccentSoftStrong
     var openOrderId by remember { mutableStateOf<String?>(null) }
 
     Card(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+        colors = CardDefaults.cardColors(containerColor = BrandColors.WarningSoft),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, border)
     ) {
@@ -2520,7 +2530,7 @@ private fun ResellerOrdersPanel(
                 "Tus revendedores ya pidieron para esta fecha. " +
                     "Toca cada uno para elegir qué productos sumar a este pedido.",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF6E6E6E)
+                color = BrandColors.NeutralText
             )
             Spacer(Modifier.height(8.dp))
             orders.forEach { order ->
@@ -2533,7 +2543,7 @@ private fun ResellerOrdersPanel(
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (selectedCount > 0) primary else Color(0xFFE0E0E0)
+                        if (selectedCount > 0) primary else BrandColors.DividerGray
                     ),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                 ) {
@@ -2551,7 +2561,7 @@ private fun ResellerOrdersPanel(
                                         (order.deliveryTime.takeIf { it.isNotEmpty() }
                                             ?.let { " · $it" } ?: ""),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF6E6E6E)
+                                    color = BrandColors.NeutralText
                                 )
                             }
                             if (selectedCount > 0) {
@@ -2662,7 +2672,7 @@ private fun CustomerOrderLinesBottomSheet(
                     formatRequestedDay(deliveryDate) +
                     (deliveryTime.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF6E6E6E)
+                color = BrandColors.NeutralText
             )
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
@@ -2704,7 +2714,7 @@ private fun CustomerOrderLinesBottomSheet(
                                 Text(
                                     "${line.requestedQuantity.toInt()} ${line.productUnit}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (compatible) Color(0xFF6E6E6E) else Color(0xFFBDBDBD)
+                                    color = if (compatible) BrandColors.NeutralText else Color(0xFFBDBDBD)
                                 )
                             }
                         }
@@ -2744,7 +2754,7 @@ private fun CustomerOrderLinesBottomSheet(
                                     Text(
                                         "Se produce en: $nombres",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF6E6E6E),
+                                        color = BrandColors.NeutralText,
                                         modifier = Modifier.padding(start = 48.dp, end = 8.dp, bottom = 4.dp)
                                     )
                                 }

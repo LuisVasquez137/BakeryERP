@@ -1,5 +1,8 @@
 ﻿package com.bakery.erp.presentation.production
 
+import com.bakery.erp.model.displayName
+import com.bakery.erp.model.pieceWeightGrams
+import com.bakery.erp.model.stockGramsFactor
 import com.bakery.erp.model.ProductionArea
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +16,7 @@ import com.bakery.erp.domain.NotificationRepository
 import com.bakery.erp.domain.PreparationBatchRepository
 import com.bakery.erp.domain.PreparationRepository
 import com.bakery.erp.domain.ProductionRepository
+import com.bakery.erp.domain.ProductRepository
 import com.bakery.erp.domain.RecipeRepository
 import com.bakery.erp.domain.ForecastPeriod
 import com.bakery.erp.domain.SpecialOrderImageUploader
@@ -48,6 +52,7 @@ import com.bakery.erp.model.Product
 import com.bakery.erp.model.ProductionLot
 import com.bakery.erp.model.ProductionLotDecoration
 import com.bakery.erp.model.ProductionLotLine
+import com.bakery.erp.model.withLiveCakeBases
 import com.bakery.erp.model.ProductionExtraReason
 import com.bakery.erp.model.ProductionWasteReason
 import com.bakery.erp.model.effectiveProducedQuantity
@@ -188,6 +193,12 @@ data class ProductionUiState(
      * orden alfabético quedaban desperdigados por toda la lista.
      */
     val recipeRefByProductId: Map<String, RecipeRef> = emptyMap(),
+    /**
+     * `productId` → grupo en que se VE (pedido, consolidado, hoja del panadero, despacho):
+     * la receta, o la masa del bizcocho de un pastel, o su categoría. Solo para agrupar; nada de
+     * escalar recetas ni armar líneas sale de aquí. Ver [buildMasaGroupRefs].
+     */
+    val masaGroupRefByProductId: Map<String, RecipeRef> = emptyMap(),
     /**
      * "Seguimiento" del pedido abierto en el detalle: qué le tocó en cada turno, qué se
      * empacó y qué contó la sucursal. [orderSupplyForId] dice de qué pedido es, para no
@@ -405,7 +416,11 @@ data class ProductionUiState(
     // ── Para existencia en el pedido de la planta a sí misma (ver model/MadeForStock.kt) ──
     /** `productId` → saldo, mínimo y piezas por quintal, para la fila del pedido. */
     val stockOrderInfoByProductId: Map<String, StockOrderInfo> = emptyMap()
-)
+) {
+    /** Para agrupar en pantalla: el mapa de grupos, o el de recetas mientras aquel carga. */
+    val groupRefs: Map<String, RecipeRef>
+        get() = masaGroupRefByProductId.ifEmpty { recipeRefByProductId }
+}
 
 class ProductionViewModel(
     private val productionRepository: ProductionRepository,
@@ -419,7 +434,9 @@ class ProductionViewModel(
     private val finishedStockRepository: FinishedStockRepository,
     private val notificationRepository: NotificationRepository,
     private val weatherRepository: WeatherRepository,
-    private val specialOrderImageUploader: SpecialOrderImageUploader
+    private val specialOrderImageUploader: SpecialOrderImageUploader,
+    /** Solo para agrupar pasteles por su bizcocho en las pantallas que no cargan productos. */
+    private val productRepository: ProductRepository
 ) : ViewModel() {
 
     /**
@@ -621,7 +638,7 @@ class ProductionViewModel(
                             spongeConsumed = prev.spongeConsumed
                         )
                     } else fresh
-                }
+                }.withLiveCakeBases(lot)
 
                 _uiState.update {
                     it.copy(
@@ -696,6 +713,35 @@ class ProductionViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * Lo necesario para imprimir la orden de un lote SIN abrirlo (la encargada la deja
+     * impresa a los panaderos desde la lista). Lecturas de una vez, sin listener: es un papel.
+     * Las recetas se suman a [ProductionUiState.recipesById] (no la reemplazan) porque de ahí
+     * sale si una masa es por tanda, que decide el aviso de "sin peso".
+     */
+    suspend fun loadLotForPrint(companyId: String, lotId: String): LotPrintSnapshot? {
+        val lot = runCatching { productionRepository.getLot(companyId, lotId) }.getOrNull() ?: return null
+        val lines = runCatching { productionRepository.getLotLines(companyId, lotId) }.getOrElse { return null }
+        val sortOrder = runCatching { branchRepository.getBranch(companyId, lot.producingBranchId) }
+            .getOrNull()?.productionSortOrder.orEmpty()
+        val known = _uiState.value.recipesById
+        val missingRecipes = lines.map { it.recipeId }
+            .filter { it.isNotEmpty() && it !in known }
+            .distinct()
+            .mapNotNull { id -> runCatching { recipeRepository.getRecipe(companyId, id) }.getOrNull()?.let { id to it } }
+            .toMap()
+        if (missingRecipes.isNotEmpty()) {
+            _uiState.update { it.copy(recipesById = it.recipesById + missingRecipes) }
+        }
+        val ordered = applyProductSortOrder(
+            items = lines,
+            sortOrder = sortOrder,
+            productIdOf = { it.productId },
+            nameOf = { it.productName }
+        )
+        return LotPrintSnapshot(lot, ordered, sortOrder)
     }
 
     /** Cancela el observador del detalle del lote. */
@@ -1581,6 +1627,37 @@ class ProductionViewModel(
      * repetirlo en cada pantalla que lo necesita).
      */
     private suspend fun ensureRecipeRefByProductIdLoaded(companyId: String) {
+        ensureRecipeRefsOnly(companyId)
+        ensureGroupingCatalogLoaded(companyId)
+        recomputeMasaGroupRefs()
+    }
+
+    /** Preparaciones (bizcochos y sus masas) para [buildMasaGroupRefs]; se leen una vez. */
+    private var groupingPreparations: List<com.bakery.erp.model.Preparation>? = null
+
+    private suspend fun ensureGroupingCatalogLoaded(companyId: String) {
+        if (groupingPreparations == null) {
+            groupingPreparations = runCatching { preparationRepository.getPreparations(companyId) }.getOrNull()
+        }
+        // Las pantallas de producción ya pasan los productos (updateProductsCache); el despacho
+        // no, y ahí se leen una vez.
+        if (_uiState.value.productsById.isEmpty()) {
+            val products = runCatching { productRepository.getProducts(companyId) }.getOrElse { emptyList() }
+            if (products.isNotEmpty() && _uiState.value.productsById.isEmpty()) {
+                _uiState.update { it.copy(productsById = products.associateBy { p -> p.id }) }
+            }
+        }
+    }
+
+    private fun recomputeMasaGroupRefs() {
+        val s = _uiState.value
+        val refs = buildMasaGroupRefs(
+            s.recipeRefByProductId, s.productsById.values, groupingPreparations.orEmpty()
+        )
+        if (refs != s.masaGroupRefByProductId) _uiState.update { it.copy(masaGroupRefByProductId = refs) }
+    }
+
+    private suspend fun ensureRecipeRefsOnly(companyId: String) {
         if (_uiState.value.recipeRefByProductId.isNotEmpty()) return
         val recipes = runCatching {
             recipeRepository.getRecipesWithYields(companyId)
@@ -1706,6 +1783,8 @@ class ProductionViewModel(
             if (order != null && order.producingBranchId.isNotEmpty()) {
                 loadShiftsForProducingBranch(companyId, order.producingBranchId)
             }
+            // Agrupar por masa también al editar (si se abre directo, sin pasar por el alta).
+            ensureRecipeRefByProductIdLoaded(companyId)
         }
     }
 
@@ -2494,6 +2573,21 @@ class ProductionViewModel(
     fun updateProductsCache(products: List<Product>) {
         if (products.isEmpty()) return
         _uiState.update { it.copy(productsById = products.associateBy { p -> p.id }) }
+        recomputeMasaGroupRefs()
+        // Los productos pueden llegar después que las líneas del lote abierto.
+        _uiState.update { s -> s.copy(editableLotLines = s.editableLotLines.withLiveCakeBases(s.selectedLot)) }
+    }
+
+    /**
+     * Con el lote abierto, el bizcocho de cada pastel sale del producto de HOY y no de la copia
+     * del día que se creó el lote: si le ponen el bizcocho al pastel después, entra al grupo de su
+     * masa y se descuenta al completar. Cerrado ya no se toca (los bizcochos ya se descontaron).
+     */
+    private fun List<ProductionLotLine>.withLiveCakeBases(lot: ProductionLot?): List<ProductionLotLine> {
+        if (lot == null || (lot.status != ProductionLotStatus.OPEN && lot.status != ProductionLotStatus.IN_PROGRESS)) return this
+        val products = _uiState.value.productsById
+        if (products.isEmpty()) return this
+        return map { it.withLiveCakeBases(products[it.productId], emptyMap()) }
     }
 
     // ── Receta escalada por masa (vista del panadero) ─────────────────────────
@@ -2559,7 +2653,7 @@ class ProductionViewModel(
         val rows = recipe.allComponents.sortedBy { it.order }.map { c ->
             ScaledRecipeRow(
                 ingredientId = c.ingredientId.ifEmpty { c.productId },
-                ingredientName = c.ingredientName.ifEmpty { c.productName } +
+                ingredientName = c.displayName.ifEmpty { c.productName } +
                     (if (!c.isProduct) "" else if (c.deductsFromStock) " (del inventario)" else " (merma o tienda)"),
                 percentage = 0.0,
                 totalGrams = 0.0,
@@ -2582,7 +2676,8 @@ class ProductionViewModel(
             // Proporcional: salen exactamente los pedidos (con espinazo, las piezas "de la receta"
             // no son paches de verdad). Bandeja: lo que da la bandeja entera.
             batchLabel = "${spec.label(batches)} · salen " +
-                (if (spec.proportional) pieces else spec.piecesFor(batches)).fmtTrim(0)
+                (if (spec.proportional) pieces else spec.piecesFor(batches)).fmtTrim(0),
+            steps = recipe.allSteps.sortedBy { it.order }
         )
     }
 
@@ -2815,7 +2910,9 @@ class ProductionViewModel(
 
         val rows = components.map { c ->
             val totalGrams = (c.percentage / 100.0) * baseWeight
-            val gramsFromSponge = spongeContributionByIngredient[c.ingredientId] ?: 0.0
+            // La esponja trae huevo entero: no se le resta a una línea de solo yemas o claras.
+            val gramsFromSponge = if (c.eggPart.isNotEmpty()) 0.0
+                else spongeContributionByIngredient[c.ingredientId] ?: 0.0
             scaledRow(c, totalGrams, gramsFromSponge)
         }
 
@@ -2831,7 +2928,8 @@ class ProductionViewModel(
             rows = rows,
             sponge = sponge?.takeIf { spongeGrams > 0.0 }
                 ?.let { ScaledSpongeContribution(it.name, spongeGrams) },
-            decorations = decorations
+            decorations = decorations,
+            steps = recipe.allSteps.sortedBy { it.order }
         )
     }
 
@@ -2905,19 +3003,20 @@ class ProductionViewModel(
         val finalGrams = (totalGrams - gramsFromSponge).coerceAtLeast(0.0)
         val ingredient = _uiState.value.ingredientsById[c.ingredientId]
         val countUnit = ingredient?.allowedUnits?.firstOrNull { countUnitsPer(it) != null }
+        // Solo yemas/claras: se cuentan yemas, cada una pesa su parte del huevo.
         val countEquivalent = if (ingredient != null && countUnit != null)
-            gramsToUnitOrNull(finalGrams, countUnit, ingredient.unitWeightGrams)
+            gramsToUnitOrNull(finalGrams, countUnit, c.pieceWeightGrams(ingredient.unitWeightGrams))
         else null
         return ScaledRecipeRow(
             ingredientId = c.ingredientId,
-            ingredientName = c.ingredientName,
+            ingredientName = c.displayName,
             percentage = c.percentage,
             totalGrams = totalGrams,
             gramsFromSponge = gramsFromSponge,
             finalGrams = finalGrams,
             isBase = c.isBase,
             countEquivalent = countEquivalent,
-            countUnit = countUnit ?: ""
+            countUnit = com.bakery.erp.model.EggPart.pluralLabel(c.eggPart).ifEmpty { countUnit ?: "" }
         )
     }
 
@@ -2970,7 +3069,9 @@ class ProductionViewModel(
 
         val rows = components.map { c ->
             val totalGrams = (c.percentage / 100.0) * baseWeight
-            val gramsFromSponge = spongeContributionByIngredient[c.ingredientId] ?: 0.0
+            // La esponja trae huevo entero: no se le resta a una línea de solo yemas o claras.
+            val gramsFromSponge = if (c.eggPart.isNotEmpty()) 0.0
+                else spongeContributionByIngredient[c.ingredientId] ?: 0.0
             scaledRow(c, totalGrams, gramsFromSponge)
         }
 
@@ -2996,7 +3097,8 @@ class ProductionViewModel(
                     totalGrams = d.gramsPerUnit * quantity,
                     totalUnits = d.unitsPerProduct * quantity
                 )
-            }
+            },
+            steps = recipe.allSteps.sortedBy { it.order }
         )
     }
 
@@ -4937,7 +5039,10 @@ class ProductionViewModel(
                 for (line in activeLines) {
                     val recipe = fullRecipeMap[line.recipeId]
                     if (recipe == null) {
-                        warnings.add("${line.productName}: sin receta asignada — stock no descontado")
+                        // El pastel sobre bizcocho no lleva receta: la masa ya la puso el bizcocho.
+                        if (line.decorationsSnapshot.none { it.isCounted }) {
+                            warnings.add("${line.productName}: sin receta asignada — stock no descontado")
+                        }
                         continue
                     }
                     // Por tanda va aparte, por masa entera (abajo): la bandeja es una sola.
@@ -5007,7 +5112,8 @@ class ProductionViewModel(
                             line.kneadedQuantity(fallbackToPlanned = false) * filling.rawWeightGrams
                         val baseWeight = totalRawGrams * 100.0 / sumPercentages
                         for (component in components) {
-                            val grams = (component.percentage / 100.0) * baseWeight
+                            // Yema o clara: el inventario baja el huevo entero (EggPart).
+                            val grams = (component.percentage / 100.0) * baseWeight * component.stockGramsFactor
                             if (grams <= 0.0) continue
                             aggregatedGramsByIngredient[component.ingredientId] =
                                 (aggregatedGramsByIngredient[component.ingredientId] ?: 0.0) + grams
@@ -5553,7 +5659,8 @@ class ProductionViewModel(
         val baseWeight = totalRawGrams * 100.0 / sumPercentages
         val result = mutableMapOf<String, Double>()
         for (component in components) {
-            val grams = (component.percentage / 100.0) * baseWeight
+            // Yema o clara: el inventario baja el huevo entero (EggPart).
+            val grams = (component.percentage / 100.0) * baseWeight * component.stockGramsFactor
             result[component.ingredientId] = (result[component.ingredientId] ?: 0.0) + grams
         }
 

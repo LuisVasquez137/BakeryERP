@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.transfers
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.horizontalScroll
@@ -126,7 +127,7 @@ fun StockTransferFormScreen(
 
     /** Cantidad en la unidad del stock, o null si no se puede convertir (no se manda un número inventado). */
     fun baseQuantity(d: DraftLine): Double? {
-        val q = d.text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
+        val q = d.text.toDecimalOrNull()?.takeIf { it > 0.0 } ?: return null
         if (d.kind == StockTransferItemKind.PRODUCT) return q
         val ing = ingredientsById[d.itemId] ?: return null
         val fmt = ing.purchaseFormats.firstOrNull { it.id == d.formatId }

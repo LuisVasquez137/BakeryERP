@@ -67,6 +67,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.platform.LocalFocusManager
 import com.bakery.erp.ui.ProductImage
+import com.bakery.erp.ui.SkeletonBox
+import com.bakery.erp.ui.rememberShimmerBrush
 import com.bakery.erp.ui.shareText
 import com.bakery.erp.util.fmtMoney
 import androidx.compose.runtime.remember
@@ -75,18 +77,20 @@ import com.bakery.erp.ui.theme.BrandColors.TextSlate as SlateText
 import com.bakery.erp.ui.theme.BrandColors
 
 private val CoffeeBrown = Color(0xFF2E4A6E)
-private val MutedText   = Color(0xFF607585)
+private val MutedText   = BrandColors.MutedBlueGray
 
 /**
  * [keywords]: palabras con las que alguien buscaría el módulo sin saber cómo se llama
  * ("fiado" → Créditos, "empleados" → Colaboradores). Sin tildes; la búsqueda las quita igual.
  */
 data class ModuleItem(
-    val title: String,
+    val module: HomeModule,
     val subtitle: String,
     val icon: ImageVector,
     val keywords: String = ""
-)
+) {
+    val title: String get() = module.title
+}
 
 /**
  * El color vive en la SECCION, no en el modulo: son 26 fichas y leerlas una por una para
@@ -98,7 +102,7 @@ data class ModuleItem(
  * hue decorativo, esa senal se pierde. Por eso el color por seccion vive SOLO en este
  * lanzador — dentro de las pantallas el icono sigue diciendo estado.
  */
-private data class ModuleSection(
+internal data class ModuleSection(
     val title: String,
     val icon: ImageVector,
     /** Tinte del icono (de la ficha y del encabezado). Nunca color de texto. */
@@ -112,119 +116,119 @@ private data class ModuleSection(
     val modules: List<ModuleItem>
 )
 
-private val ALL_SECTIONS = listOf(
+internal val ALL_SECTIONS = listOf(
     // Operaciones = donde pasa el dia -> naranja.
     ModuleSection("Operaciones", Icons.Default.Factory, BrandColors.AccentIcon, BrandColors.AccentSoft, listOf(
-        ModuleItem("Recetas",         "Fórmulas y procesos",   Icons.AutoMirrored.Filled.MenuBook,
+        ModuleItem(HomeModule.RECETAS,         "Fórmulas y procesos",   Icons.AutoMirrored.Filled.MenuBook,
             "formula masa ingredientes porcentaje harina pasos hornear elaborar"),
-        ModuleItem("Pedidos",         "Enviar a producción",   Icons.AutoMirrored.Filled.Assignment,
+        ModuleItem(HomeModule.PEDIDOS,         "Enviar a producción",   Icons.AutoMirrored.Filled.Assignment,
             "orden de produccion pedir pan sucursal encargar planta"),
-        ModuleItem("Producción",      "Lotes por turno",       Icons.Default.Factory,
+        ModuleItem(HomeModule.PRODUCCION,      "Lotes por turno",       Icons.Default.Factory,
             "lote hornear panadero amasar turno planta fabricar"),
-        ModuleItem("Pachería",        "Paches de jueves y sábado", Icons.Default.SoupKitchen,
+        ModuleItem(HomeModule.PACHERIA,        "Paches de jueves y sábado", Icons.Default.SoupKitchen,
             "paches tamales pacheras pollo cerdo espinazo papa arroz jueves sabado"),
-        ModuleItem("Preparaciones",   "Adornos y rellenos",    Icons.Default.Blender,
+        ModuleItem(HomeModule.PREPARACIONES,   "Adornos y rellenos",    Icons.Default.Blender,
             "relleno adorno crema betun glaseado esponja"),
-        ModuleItem("Lotes de preparación", "Preparar lotes",   Icons.Default.SoupKitchen,
+        ModuleItem(HomeModule.LOTES_PREPARACION, "Preparar lotes",   Icons.Default.SoupKitchen,
             "preparar relleno crema betun esponja"),
-        ModuleItem("Anotar material", "Harina de mesa, manteca, limpieza", Icons.Default.Scale,
+        ModuleItem(HomeModule.ANOTAR_MATERIAL, "Harina de mesa, manteca, limpieza", Icons.Default.Scale,
             "harina de mesa manteca limpieza vale salida material planta saco"),
-        ModuleItem("Asistencia", "Marcar entrada y salida",     Icons.Default.Fingerprint,
+        ModuleItem(HomeModule.ASISTENCIA, "Marcar entrada y salida",     Icons.Default.Fingerprint,
             "marcar entrada salida reloj kiosko selfie llegada horario"),
-        ModuleItem("Anotar gasto",    "Compras y gastos del día", Icons.Default.Payments,
+        ModuleItem(HomeModule.ANOTAR_GASTO,    "Compras y gastos del día", Icons.Default.Payments,
             "gasto compra rapida pagar caja chica mercado recibo"),
     )),
     // Inventario = el azul de estructura.
     ModuleSection("Inventario", Icons.Default.Inventory, BrandColors.Primary, BrandColors.PrimaryContainer, listOf(
-        ModuleItem("Insumos",    "Costos y stock",       Icons.Default.Kitchen,
+        ModuleItem(HomeModule.INSUMOS,    "Costos y stock",       Icons.Default.Kitchen,
             "ingredientes materia prima harina azucar huevo levadura stock kardex existencias bodega"),
-        ModuleItem("Compras",    "Facturas de proveedor",     Icons.Default.ShoppingCart,
+        ModuleItem(HomeModule.COMPRAS,    "Facturas de proveedor",     Icons.Default.ShoppingCart,
             "factura proveedor pagar cuentas por pagar abonos recibir mercaderia"),
-        ModuleItem("Despacho",   "Empaque de la planta", Icons.Default.AllInbox,
+        ModuleItem(HomeModule.DESPACHO,   "Empaque de la planta", Icons.Default.AllInbox,
             "empacar enviar pan sucursales canastas notas de despacho"),
-        ModuleItem("Reparto",    "Cómo va el pan del día", Icons.Default.LocalShipping,
+        ModuleItem(HomeModule.REPARTO,    "Cómo va el pan del día", Icons.Default.LocalShipping,
             "entregas piloto camion ruta viaje llegada recibir pan"),
-        ModuleItem("Inventario tienda", "Stock terminado y mermas", Icons.Default.Inventory,
+        ModuleItem(HomeModule.INVENTARIO_TIENDA, "Stock terminado y mermas", Icons.Default.Inventory,
             "existencias pan terminado stock mostrador merma"),
-        ModuleItem("Traslados", "Entre sucursales", Icons.Default.SyncAlt,
-            "mover enviar pasar producto otra sucursal transferencia"),
-        ModuleItem("Conteo de pan", "Cierre de día con merma",   Icons.Default.Checklist,
+        ModuleItem(HomeModule.TRASLADOS, "Enviar o pedir a otra sucursal", Icons.Default.SyncAlt,
+            "traslados mover enviar pasar pedir solicitar producto insumo otra sucursal transferencia"),
+        ModuleItem(HomeModule.CONTEO_PAN, "Cierre de día con merma",   Icons.Default.Checklist,
             "contar sobrante merma cierre inventario fisico"),
     )),
     // Ventas = el teal que la app ya usa en las categorias del POS.
-    ModuleSection("Ventas", Icons.Default.PointOfSale, Color(0xFF0D7A8C), Color(0xFFD4EFF3), listOf(
-        ModuleItem("Productos",       "Catálogo y precios",   Icons.Default.BakeryDining,
+    ModuleSection("Ventas", Icons.Default.PointOfSale, BrandColors.Teal, BrandColors.TealSoft, listOf(
+        ModuleItem(HomeModule.PRODUCTOS,       "Catálogo y precios",   Icons.Default.BakeryDining,
             "pan catalogo precio foto articulo reventa pastel"),
-        ModuleItem("Listas de precios", "Canales y mayoreo",  Icons.Default.Sell,
+        ModuleItem(HomeModule.LISTAS_PRECIOS, "Canales y mayoreo",  Icons.Default.Sell,
             "precio mayoreo menudeo revendedor tarifa"),
-        ModuleItem("Pedidos de clientes", "Revendedores y encargos", Icons.Default.ShoppingBag,
+        ModuleItem(HomeModule.PEDIDOS_CLIENTES, "Revendedores y encargos", Icons.Default.ShoppingBag,
             "encargo pastel cumpleanos revendedor anticipo cliente"),
-        ModuleItem("Revendedores", "Validar nuevos registros", Icons.Default.Handshake,
+        ModuleItem(HomeModule.REVENDEDORES, "Validar nuevos registros", Icons.Default.Handshake,
             "tiendas clientes externos aprobar registro mayorista"),
-        ModuleItem("Punto de venta",  "Caja y cobro rápido",  Icons.Default.PointOfSale,
+        ModuleItem(HomeModule.PUNTO_DE_VENTA,  "Caja y cobro rápido",  Icons.Default.PointOfSale,
             "vender cobrar caja pos ticket factura cajera mostrador"),
-        ModuleItem("Historial de ventas", "Transacciones del día", Icons.Default.Receipt,
+        ModuleItem(HomeModule.HISTORIAL_VENTAS, "Transacciones del día", Icons.Default.Receipt,
             "ventas tickets cobros anular venta transacciones"),
-        ModuleItem("Cuadre sorpresa",     "Auditoría a cajas abiertas", Icons.Default.Policy,
+        ModuleItem(HomeModule.CUADRE_SORPRESA,     "Auditoría a cajas abiertas", Icons.Default.Policy,
             "arqueo auditoria revisar caja efectivo"),
-        ModuleItem("Salidas del mostrador", "Merma, accidentes y regalos", Icons.Default.DeleteSweep,
+        ModuleItem(HomeModule.SALIDAS_MOSTRADOR, "Merma, accidentes y regalos", Icons.Default.DeleteSweep,
             "merma accidente regalo botar se cayo quebrado"),
-        ModuleItem("Ofertas", "Productos con precio rebajado", Icons.Default.LocalOffer,
+        ModuleItem(HomeModule.OFERTAS, "Productos con precio rebajado", Icons.Default.LocalOffer,
             "oferta descuento rebaja promocion vencer liquidar precio especial"),
-        ModuleItem("Créditos",            "Cuentas por cobrar y adelantos", Icons.Default.CreditScore,
+        ModuleItem(HomeModule.CREDITOS,            "Cuentas por cobrar y adelantos", Icons.Default.CreditScore,
             "fiado cuentas por cobrar deudas adelanto empleado cobrar"),
-        ModuleItem("Cuentas del equipo",  "Lo que debe cada colaborador", Icons.Default.Groups,
+        ModuleItem(HomeModule.CUENTAS_EQUIPO,  "Lo que debe cada colaborador", Icons.Default.Groups,
             "deuda colaboradores empleados adelantos credito planilla cuanto debe"),
-        ModuleItem("Mi cuenta",           "Lo que debo en la tienda", Icons.Default.Savings,
+        ModuleItem(HomeModule.MI_CUENTA,           "Lo que debo en la tienda", Icons.Default.Savings,
             "mi deuda credito adelanto cuanto debo fiado"),
     )),
     // Administracion = se toca una vez al mes; que se apague es correcto.
     ModuleSection("Administración", Icons.Default.Settings, BrandColors.MutedSlate, BrandColors.Sand, listOf(
         // Antes eran una fila de botones debajo de la gráfica; ese lugar ahora es de los
         // accesos directos de cada persona, y los reportes viven juntos en su propio módulo.
-        ModuleItem("Reportes",             "Ventas, producción y costos", Icons.Default.Assessment,
+        ModuleItem(HomeModule.REPORTES,             "Ventas, producción y costos", Icons.Default.Assessment,
             "estadisticas graficas ganancias utilidad informe resultados costos"),
-        ModuleItem("Cumpleaños",           "Los del equipo, mes a mes", Icons.Default.Cake,
+        ModuleItem(HomeModule.CUMPLEANOS,           "Los del equipo, mes a mes", Icons.Default.Cake,
             "cumpleanos cumpleaneros nacimiento fiesta celebrar equipo pastel"),
-        ModuleItem("Configuración",        "Código de invitación y entregas", Icons.Default.Settings,
+        ModuleItem(HomeModule.CONFIGURACION,        "Código de invitación y entregas", Icons.Default.Settings,
             "ajustes codigo invitacion empresa"),
-        ModuleItem("Facturación",          "NIT y sucursales que facturan", Icons.AutoMirrored.Filled.ReceiptLong,
+        ModuleItem(HomeModule.FACTURACION,          "NIT y sucursales que facturan", Icons.AutoMirrored.Filled.ReceiptLong,
             "fel factura electronica sat nit digifact"),
-        ModuleItem("Bitácora de cajas",    "Aperturas, cierres y fuera de horario", Icons.Default.History,
+        ModuleItem(HomeModule.BITACORA_CAJAS,    "Aperturas, cierres y fuera de horario", Icons.Default.History,
             "historial aperturas cierres cajas auditoria horario"),
-        ModuleItem("Proveedores",          "Gestión externa",      Icons.Default.Business,
+        ModuleItem(HomeModule.PROVEEDORES,          "Gestión externa",      Icons.Default.Business,
             "suplidor distribuidor contacto"),
-        ModuleItem("Tesorería",            "Caja general y bancos", Icons.Default.AccountBalance,
+        ModuleItem(HomeModule.TESORERIA,            "Caja general y bancos", Icons.Default.AccountBalance,
             "banco bac zigi banrural caja general dinero saldo retiro sueldo dueño arqueo efectivo"),
-        ModuleItem("Cuentas bancarias",    "Bancos y terminales POS", Icons.Default.CreditCard,
+        ModuleItem(HomeModule.CUENTAS_BANCARIAS,    "Bancos y terminales POS", Icons.Default.CreditCard,
             "banco numero de cuenta pos tarjeta comision terminal bac bi banrural zigi visanet"),
-        ModuleItem("Planilla",             "Pagar quincena o mes", Icons.Default.Payments,
+        ModuleItem(HomeModule.PLANILLA,             "Pagar quincena o mes", Icons.Default.Payments,
             "planilla nomina pagar sueldos salarios quincena igss colaboradores"),
-        ModuleItem("Gastos",               "Lo gastado del mes",   Icons.Default.AccountBalanceWallet,
+        ModuleItem(HomeModule.GASTOS,               "Lo gastado del mes",   Icons.Default.AccountBalanceWallet,
             "egresos pagos luz agua salidas de dinero"),
-        ModuleItem("Costos fijos",         "Renta, luz, internet", Icons.Default.EventRepeat,
+        ModuleItem(HomeModule.COSTOS_FIJOS,         "Renta, luz, internet", Icons.Default.EventRepeat,
             "renta alquiler luz internet presupuesto mensual"),
-        ModuleItem("Sucursales",           "Gestión de locales",   Icons.Default.Store,
+        ModuleItem(HomeModule.SUCURSALES,           "Gestión de locales",   Icons.Default.Store,
             "tiendas locales direccion"),
-        ModuleItem("Usuarios",             "Accesos y permisos",   Icons.Default.ManageAccounts,
+        ModuleItem(HomeModule.USUARIOS,             "Accesos y permisos",   Icons.Default.ManageAccounts,
             "cuentas permisos acceso roles login"),
-        ModuleItem("Colaboradores",        "Equipo de trabajo",    Icons.Default.Badge,
+        ModuleItem(HomeModule.COLABORADORES,        "Equipo de trabajo",    Icons.Default.Badge,
             "empleados personal trabajadores planilla nomina salario pin"),
-        ModuleItem("Puestos", "Perfiles y funciones", Icons.Default.WorkOutline,
+        ModuleItem(HomeModule.PUESTOS, "Perfiles y funciones", Icons.Default.WorkOutline,
             "cargos funciones perfiles"),
-        ModuleItem("Turnos",               "Configurar jornadas",  Icons.Default.Schedule,
+        ModuleItem(HomeModule.TURNOS,               "Configurar jornadas",  Icons.Default.Schedule,
             "horarios jornadas manana tarde noche"),
-        ModuleItem("Activos fijos",        "Patrimonio y mantenimiento", Icons.Default.Construction,
+        ModuleItem(HomeModule.ACTIVOS_FIJOS,        "Patrimonio y mantenimiento", Icons.Default.Construction,
             "maquinas horno equipo mantenimiento patrimonio vehiculo"),
-        ModuleItem("Cajas",  "Configurar cajas POS",       Icons.Default.Calculate,
+        ModuleItem(HomeModule.CAJAS,  "Configurar cajas POS",       Icons.Default.Calculate,
             "caja registradora pos gaveta configurar"),
-        ModuleItem("Categorías POS",       "Agrupar productos para venta", Icons.Default.Category,
+        ModuleItem(HomeModule.CATEGORIAS_POS,       "Agrupar productos para venta", Icons.Default.Category,
             "botones grupos venta categorias"),
-        ModuleItem("Empaques",             "Bolsa y cajas que se cobran", Icons.Default.LocalMall,
+        ModuleItem(HomeModule.EMPAQUES,             "Bolsa y cajas que se cobran", Icons.Default.LocalMall,
             "bolsa caja cobrar empaque"),
-        ModuleItem("Pan en platillos",     "Pan que usa el restaurante", Icons.Default.Restaurant,
+        ModuleItem(HomeModule.PAN_EN_PLATILLOS,     "Pan que usa el restaurante", Icons.Default.Restaurant,
             "restaurante cocina comandaya platillo pirujo sandwich"),
-        ModuleItem("Pago con tarjeta",     "Mínimo y recargo",           Icons.Default.CreditCard,
+        ModuleItem(HomeModule.PAGO_CON_TARJETA,     "Mínimo y recargo",           Icons.Default.CreditCard,
             "tarjeta pos recargo comision visa minimo"),
     ))
 )
@@ -269,88 +273,88 @@ private fun moduleSearchRank(module: ModuleItem, sectionTitle: String, query: St
 /** "Pedidos de clientes": el "de" no debe hacer que coincida todo. */
 private val SEARCH_STOPWORDS = setOf("de", "del", "la", "el", "los", "las", "y", "a", "en", "para", "por", "con", "al")
 
-private fun hasModuleAccess(title: String, user: User) = with(user) {
-    when (title) {
-        "Productos"      -> hasPermission(Permission.VIEW_PRODUCTS)
-        "Insumos"        -> hasPermission(Permission.VIEW_INGREDIENTS)
-        "Proveedores"    -> hasPermission(Permission.VIEW_SUPPLIERS)
-        "Recetas"        -> hasPermission(Permission.VIEW_RECIPES)
-        "Compras"        -> hasPermission(Permission.RECEIVE_STOCK)
-        "Inventario tienda" -> hasPermission(Permission.VIEW_PRODUCTS)
-        "Sucursales"     -> hasPermission(Permission.VIEW_ALL_BRANCHES) || hasPermission(Permission.MANAGE_BRANCHES)
-        "Gastos"         -> hasPermission(Permission.VIEW_EXPENSES) || hasPermission(Permission.ADD_VARIABLE_EXPENSE)
+private fun hasModuleAccess(module: HomeModule, user: User) = with(user) {
+    when (module) {
+        HomeModule.PRODUCTOS      -> hasPermission(Permission.VIEW_PRODUCTS)
+        HomeModule.INSUMOS        -> hasPermission(Permission.VIEW_INGREDIENTS)
+        HomeModule.PROVEEDORES    -> hasPermission(Permission.VIEW_SUPPLIERS)
+        HomeModule.RECETAS        -> hasPermission(Permission.VIEW_RECIPES)
+        HomeModule.COMPRAS        -> hasPermission(Permission.RECEIVE_STOCK)
+        HomeModule.INVENTARIO_TIENDA -> hasPermission(Permission.VIEW_PRODUCTS)
+        HomeModule.SUCURSALES     -> hasPermission(Permission.VIEW_ALL_BRANCHES) || hasPermission(Permission.MANAGE_BRANCHES)
+        HomeModule.GASTOS         -> hasPermission(Permission.VIEW_EXPENSES) || hasPermission(Permission.ADD_VARIABLE_EXPENSE)
         // Los costos fijos los revisa el dueño, no quien anota el gasto del día: son el
         // compromiso mensual del negocio y no cambian de una semana a otra.
-        "Costos fijos"   -> hasPermission(Permission.MANAGE_FIXED_BUDGET)
-        "Tesorería"      -> hasPermission(Permission.MANAGE_TREASURY)
-        "Cuentas bancarias" -> hasPermission(Permission.MANAGE_TREASURY)
-        "Planilla"       -> hasPermission(Permission.VIEW_EMPLOYEE_SALARY)
+        HomeModule.COSTOS_FIJOS   -> hasPermission(Permission.MANAGE_FIXED_BUDGET)
+        HomeModule.TESORERIA      -> hasPermission(Permission.MANAGE_TREASURY)
+        HomeModule.CUENTAS_BANCARIAS -> hasPermission(Permission.MANAGE_TREASURY)
+        HomeModule.PLANILLA       -> hasPermission(Permission.VIEW_EMPLOYEE_SALARY)
         // El acceso directo anota de CAJA GENERAL: no le descuenta a ninguna gaveta. Por eso
         // pide su propio permiso y no el de anotar desde la caja propia — quien cobra tiene
         // que anotar lo suyo desde el Punto de Venta, que es donde el faltante queda
         // explicado al cuadrar.
-        "Anotar gasto"   -> hasPermission(Permission.ADD_GENERAL_EXPENSE)
-        "Usuarios"       -> hasPermission(Permission.MANAGE_USERS)
-        "Pedidos"        -> hasPermission(Permission.SEND_PRODUCTION_ORDER) || hasPermission(Permission.VIEW_PRODUCTION)
-        "Producción"     -> hasPermission(Permission.MANAGE_PRODUCTION_LOTS) || hasPermission(Permission.VIEW_PRODUCTION)
+        HomeModule.ANOTAR_GASTO   -> hasPermission(Permission.ADD_GENERAL_EXPENSE)
+        HomeModule.USUARIOS       -> hasPermission(Permission.MANAGE_USERS)
+        HomeModule.PEDIDOS        -> hasPermission(Permission.SEND_PRODUCTION_ORDER) || hasPermission(Permission.VIEW_PRODUCTION)
+        HomeModule.PRODUCCION     -> hasPermission(Permission.MANAGE_PRODUCTION_LOTS) || hasPermission(Permission.VIEW_PRODUCTION)
         // Solo su permiso: MANAGE_PRODUCTION_LOTS lo tienen también las sucursales que hornean
         // pan (Calvario, Pacajá) y con eso una encargada armó el lote de paches de Bombero.
-        "Pachería"       -> hasPermission(Permission.MAKE_PACHES)
-        "Turnos"         -> hasPermission(Permission.MANAGE_PRODUCTION_SHIFTS)
-        "Preparaciones"        -> hasPermission(Permission.VIEW_PREPARATIONS)
-        "Lotes de preparación" -> hasPermission(Permission.MANAGE_PREPARATION_BATCHES)
+        HomeModule.PACHERIA       -> hasPermission(Permission.MAKE_PACHES)
+        HomeModule.TURNOS         -> hasPermission(Permission.MANAGE_PRODUCTION_SHIFTS)
+        HomeModule.PREPARACIONES        -> hasPermission(Permission.VIEW_PREPARATIONS)
+        HomeModule.LOTES_PREPARACION -> hasPermission(Permission.MANAGE_PREPARATION_BATCHES)
         // Se ve tanto para el panadero que saca el saco como para el dueño que solo
         // quiere el reporte de cada cuánto lo sacan: son las dos caras del módulo.
-        "Anotar material"      -> hasPermission(Permission.ISSUE_PLANT_MATERIAL) ||
+        HomeModule.ANOTAR_MATERIAL      -> hasPermission(Permission.ISSUE_PLANT_MATERIAL) ||
                                   hasPermission(Permission.VIEW_INVENTORY_REPORT)
-        "Colaboradores"           -> hasPermission(Permission.MANAGE_EMPLOYEES)
+        HomeModule.COLABORADORES           -> hasPermission(Permission.MANAGE_EMPLOYEES)
         // Todo el personal marca su entrada; quien administra colaboradores marca a cualquiera.
-        "Asistencia"         -> true
-        "Puestos" -> hasPermission(Permission.MANAGE_EMPLOYEES)
-        "Activos fijos"  -> hasPermission(Permission.VIEW_ASSETS) ||
+        HomeModule.ASISTENCIA         -> true
+        HomeModule.PUESTOS -> hasPermission(Permission.MANAGE_EMPLOYEES)
+        HomeModule.ACTIVOS_FIJOS  -> hasPermission(Permission.VIEW_ASSETS) ||
                             hasPermission(Permission.EDIT_ASSETS) ||
                             hasPermission(Permission.MANAGE_ASSETS)
-        "Listas de precios" -> hasPermission(Permission.MANAGE_PRICE_LISTS)
+        HomeModule.LISTAS_PRECIOS -> hasPermission(Permission.MANAGE_PRICE_LISTS)
         // Despacho es solo de la planta: empacar. Lo que antes eran sus pestañas
         // (listas, en tránsito, por contar, recibidas) es ahora el tablero de Reparto,
         // que es donde la sucursal firma la llegada y cuenta.
-        "Despacho"          -> hasPermission(Permission.DISPATCH_PACK)
-        "Reparto"           -> hasPermission(Permission.MANAGE_DELIVERY_RUNS) ||
+        HomeModule.DESPACHO          -> hasPermission(Permission.DISPATCH_PACK)
+        HomeModule.REPARTO           -> hasPermission(Permission.MANAGE_DELIVERY_RUNS) ||
                                hasPermission(Permission.DRIVE_DELIVERY) ||
                                hasPermission(Permission.RECEIVE_DISPATCH) ||
                                hasPermission(Permission.VIEW_PRODUCTION)
-        "Punto de venta"    -> hasPermission(Permission.OPERATE_POS)
-        "Historial de ventas" -> hasPermission(Permission.VIEW_SALES)
-        "Cajas" -> hasPermission(Permission.MANAGE_POS_CONFIG)
-        "Categorías POS"    -> hasPermission(Permission.MANAGE_POS_CONFIG)
-        "Empaques"          -> hasPermission(Permission.MANAGE_POS_CONFIG)
-        "Pan en platillos"  -> hasPermission(Permission.MANAGE_POS_CONFIG)
-        "Pago con tarjeta"  -> hasPermission(Permission.MANAGE_POS_CONFIG)
-        "Cuadre sorpresa"   -> hasPermission(Permission.SPOT_CHECK_CASH)
-        "Conteo de pan"     -> hasPermission(Permission.COUNT_FINISHED_STOCK) ||
+        HomeModule.PUNTO_DE_VENTA    -> hasPermission(Permission.OPERATE_POS)
+        HomeModule.HISTORIAL_VENTAS -> hasPermission(Permission.VIEW_SALES)
+        HomeModule.CAJAS -> hasPermission(Permission.MANAGE_POS_CONFIG)
+        HomeModule.CATEGORIAS_POS    -> hasPermission(Permission.MANAGE_POS_CONFIG)
+        HomeModule.EMPAQUES          -> hasPermission(Permission.MANAGE_POS_CONFIG)
+        HomeModule.PAN_EN_PLATILLOS  -> hasPermission(Permission.MANAGE_POS_CONFIG)
+        HomeModule.PAGO_CON_TARJETA  -> hasPermission(Permission.MANAGE_POS_CONFIG)
+        HomeModule.CUADRE_SORPRESA   -> hasPermission(Permission.SPOT_CHECK_CASH)
+        HomeModule.CONTEO_PAN     -> hasPermission(Permission.COUNT_FINISHED_STOCK) ||
                                hasPermission(Permission.VIEW_BREAD_COUNTS)
-        "Pedidos de clientes" -> hasPermission(Permission.VIEW_CUSTOMER_ORDERS) ||
+        HomeModule.PEDIDOS_CLIENTES -> hasPermission(Permission.VIEW_CUSTOMER_ORDERS) ||
                                  hasPermission(Permission.CREATE_RESELLER_ORDER) ||
                                  hasPermission(Permission.CREATE_RETAIL_SPECIAL_ORDER) ||
                                  hasPermission(Permission.CREATE_CAKE_ORDER) ||
                                  hasPermission(Permission.MANAGE_CUSTOMER_ORDERS)
-        "Configuración"       -> hasPermission(Permission.MANAGE_USERS)
-        "Facturación"         -> role == UserRole.OWNER
-        "Bitácora de cajas"   -> hasPermission(Permission.VIEW_CASH_AUDIT)
-        "Traslados" -> hasPermission(Permission.SEND_STOCK_TRANSFER) ||
+        HomeModule.CONFIGURACION       -> hasPermission(Permission.MANAGE_USERS)
+        HomeModule.FACTURACION         -> role == UserRole.OWNER
+        HomeModule.BITACORA_CAJAS   -> hasPermission(Permission.VIEW_CASH_AUDIT)
+        HomeModule.TRASLADOS -> hasPermission(Permission.SEND_STOCK_TRANSFER) ||
                        hasPermission(Permission.RECEIVE_DISPATCH) ||
                        hasPermission(Permission.MANAGE_FINISHED_STOCK)
-        "Salidas del mostrador" -> hasPermission(Permission.VIEW_CASH_AUDIT) ||
+        HomeModule.SALIDAS_MOSTRADOR -> hasPermission(Permission.VIEW_CASH_AUDIT) ||
                                    hasPermission(Permission.FORGIVE_STAFF_ACCIDENT) ||
                                    hasPermission(Permission.MANAGE_FINISHED_STOCK)
-        "Revendedores" -> hasPermission(Permission.MANAGE_EXTERNAL_CUSTOMERS)
-        "Ofertas" -> hasPermission(Permission.MANAGE_PROMOTIONS)
-        "Créditos"          -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
-        "Cuentas del equipo" -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
+        HomeModule.REVENDEDORES -> hasPermission(Permission.MANAGE_EXTERNAL_CUSTOMERS)
+        HomeModule.OFERTAS -> hasPermission(Permission.MANAGE_PROMOTIONS)
+        HomeModule.CREDITOS          -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
+        HomeModule.CUENTAS_EQUIPO -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
         // Cada colaborador ve solo la suya. El dueño no tiene ficha: ve todas en la de arriba.
-        "Mi cuenta"         -> role != UserRole.OWNER
-        "Reportes"          -> canSeeAnyReport()
-        else                      -> true
+        HomeModule.MI_CUENTA         -> role != UserRole.OWNER
+        HomeModule.REPORTES          -> canSeeAnyReport()
+        HomeModule.CUMPLEANOS -> true
     }
 }
 
@@ -462,66 +466,70 @@ fun HomeScreen(
         )
     }
 
-    fun navigate(title: String) {
-        when (title) {
-            "Productos"      -> onNavigateToProducts()
-            "Insumos"        -> onNavigateToIngredients()
-            "Proveedores"    -> onNavigateToSuppliers()
-            "Recetas"        -> onNavigateToRecipes()
-            "Compras"        -> onNavigateToPurchases()
-            "Sucursales"     -> onNavigateToBranches()
-            "Gastos"         -> onNavigateToExpenses()
-            "Costos fijos"   -> onNavigateToFixedBudget()
-            "Tesorería"      -> onNavigateToTreasury()
-            "Cuentas bancarias" -> onNavigateToBankAccounts()
-            "Planilla"       -> onNavigateToPayrollRun()
-            "Anotar gasto"   -> onNavigateToQuickPurchase()
-            "Usuarios"       -> onNavigateToUsers()
-            "Pedidos"        -> onNavigateToProductionOrders()
-            "Producción"     -> onNavigateToProductionLots()
-            "Pachería"       -> onNavigateToPacheria()
-            "Turnos"          -> onNavigateToProductionShifts()
-            "Preparaciones"        -> onNavigateToPreparations()
-            "Lotes de preparación" -> onNavigateToPreparationBatches()
-            "Anotar material"      -> onNavigateToPlantIssues()
-            "Colaboradores"           -> onNavigateToEmployees()
-            "Asistencia"         -> onNavigateToShiftClockIn()
-            "Puestos" -> onNavigateToJobPositions()
-            "Activos fijos"           -> onNavigateToAssets()
-            "Listas de precios"       -> onNavigateToPriceLists()
-            "Despacho"                -> onNavigateToDispatch()
-            "Reparto"                 -> onNavigateToDelivery()
-            "Inventario tienda"       -> onNavigateToFinishedStock()
-            "Punto de venta"          -> onNavigateToPOS()
-            "Historial de ventas"     -> onNavigateToSalesHistory()
-            "Cajas"     -> onNavigateToCashRegisterAdmin()
-            "Categorías POS"          -> onNavigateToQuickGroupAdmin()
-            "Empaques"                -> onNavigateToPackagingAdmin()
-            "Pan en platillos"        -> onNavigateToRestaurantDishBread()
-            "Pago con tarjeta"        -> onNavigateToCardRules()
-            "Conteo de pan"           -> onNavigateToBreadCount()
-            "Cuadre sorpresa"         -> onNavigateToSpotCashCheck()
-            "Pedidos de clientes"     -> onNavigateToCustomerOrders()
-            "Configuración"           -> onNavigateToOrganizationSettings()
-            "Facturación"             -> onNavigateToFelSetup()
-            "Bitácora de cajas"       -> onNavigateToCashAudit()
-            "Salidas del mostrador"   -> onNavigateToCounterRemovals()
-            "Ofertas"                 -> onNavigateToPromotions()
-            "Traslados"               -> onNavigateToStockTransfers()
-            "Revendedores"    -> onNavigateToResellerApproval()
-            "Créditos"                -> onNavigateToCredit()
-            "Cuentas del equipo"      -> onNavigateToTeamCredit()
-            "Mi cuenta"               -> onNavigateToMyCredit()
-            "Reportes"                -> onNavigateToReports()
-            "Cumpleaños"              -> onNavigateToBirthdays()
+    fun navigateTo(module: HomeModule) {
+        when (module) {
+            HomeModule.PRODUCTOS      -> onNavigateToProducts()
+            HomeModule.INSUMOS        -> onNavigateToIngredients()
+            HomeModule.PROVEEDORES    -> onNavigateToSuppliers()
+            HomeModule.RECETAS        -> onNavigateToRecipes()
+            HomeModule.COMPRAS        -> onNavigateToPurchases()
+            HomeModule.SUCURSALES     -> onNavigateToBranches()
+            HomeModule.GASTOS         -> onNavigateToExpenses()
+            HomeModule.COSTOS_FIJOS   -> onNavigateToFixedBudget()
+            HomeModule.TESORERIA      -> onNavigateToTreasury()
+            HomeModule.CUENTAS_BANCARIAS -> onNavigateToBankAccounts()
+            HomeModule.PLANILLA       -> onNavigateToPayrollRun()
+            HomeModule.ANOTAR_GASTO   -> onNavigateToQuickPurchase()
+            HomeModule.USUARIOS       -> onNavigateToUsers()
+            HomeModule.PEDIDOS        -> onNavigateToProductionOrders()
+            HomeModule.PRODUCCION     -> onNavigateToProductionLots()
+            HomeModule.PACHERIA       -> onNavigateToPacheria()
+            HomeModule.TURNOS          -> onNavigateToProductionShifts()
+            HomeModule.PREPARACIONES        -> onNavigateToPreparations()
+            HomeModule.LOTES_PREPARACION -> onNavigateToPreparationBatches()
+            HomeModule.ANOTAR_MATERIAL      -> onNavigateToPlantIssues()
+            HomeModule.COLABORADORES           -> onNavigateToEmployees()
+            HomeModule.ASISTENCIA         -> onNavigateToShiftClockIn()
+            HomeModule.PUESTOS -> onNavigateToJobPositions()
+            HomeModule.ACTIVOS_FIJOS           -> onNavigateToAssets()
+            HomeModule.LISTAS_PRECIOS       -> onNavigateToPriceLists()
+            HomeModule.DESPACHO                -> onNavigateToDispatch()
+            HomeModule.REPARTO                 -> onNavigateToDelivery()
+            HomeModule.INVENTARIO_TIENDA       -> onNavigateToFinishedStock()
+            HomeModule.PUNTO_DE_VENTA          -> onNavigateToPOS()
+            HomeModule.HISTORIAL_VENTAS     -> onNavigateToSalesHistory()
+            HomeModule.CAJAS     -> onNavigateToCashRegisterAdmin()
+            HomeModule.CATEGORIAS_POS          -> onNavigateToQuickGroupAdmin()
+            HomeModule.EMPAQUES                -> onNavigateToPackagingAdmin()
+            HomeModule.PAN_EN_PLATILLOS        -> onNavigateToRestaurantDishBread()
+            HomeModule.PAGO_CON_TARJETA        -> onNavigateToCardRules()
+            HomeModule.CONTEO_PAN           -> onNavigateToBreadCount()
+            HomeModule.CUADRE_SORPRESA         -> onNavigateToSpotCashCheck()
+            HomeModule.PEDIDOS_CLIENTES     -> onNavigateToCustomerOrders()
+            HomeModule.CONFIGURACION           -> onNavigateToOrganizationSettings()
+            HomeModule.FACTURACION             -> onNavigateToFelSetup()
+            HomeModule.BITACORA_CAJAS       -> onNavigateToCashAudit()
+            HomeModule.SALIDAS_MOSTRADOR   -> onNavigateToCounterRemovals()
+            HomeModule.OFERTAS                 -> onNavigateToPromotions()
+            HomeModule.TRASLADOS -> onNavigateToStockTransfers()
+            HomeModule.REVENDEDORES    -> onNavigateToResellerApproval()
+            HomeModule.CREDITOS                -> onNavigateToCredit()
+            HomeModule.CUENTAS_EQUIPO      -> onNavigateToTeamCredit()
+            HomeModule.MI_CUENTA               -> onNavigateToMyCredit()
+            HomeModule.REPORTES                -> onNavigateToReports()
+            HomeModule.CUMPLEANOS              -> onNavigateToBirthdays()
         }
+    }
+    // Accesos directos y pendientes llegan por título (así se guardan): se traducen al módulo.
+    fun navigate(title: String) {
+        HomeModule.fromTitle(title)?.let { navigateTo(it) }
     }
 
     val visibleSections = remember(user, usesPacheria) {
         if (user == null) emptyList()
         else ALL_SECTIONS.mapNotNull { section ->
             val visible = section.modules.filter {
-                hasModuleAccess(it.title, user) && (it.title != "Pachería" || usesPacheria)
+                hasModuleAccess(it.module, user) && (it.module != HomeModule.PACHERIA || usesPacheria)
             }
             if (visible.isNotEmpty()) section.copy(modules = visible) else null
         }
@@ -650,7 +658,10 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)
                     ) {
                         item {
-                            GreetingHeader(
+                            // Al reiniciar la app el usuario tarda un instante: en vez de "Hola, Usuario"
+                            // va el esqueleto con la misma forma.
+                            if (user == null) GreetingSkeleton()
+                            else GreetingHeader(
                                 user = user,
                                 orgName = state.orgName,
                                 positionTitle = homeState.profileEmployee?.positionTitle.orEmpty(),
@@ -678,7 +689,13 @@ fun HomeScreen(
                         // así las gráficas todavía caben en la primera pantalla.
                         // Hasta saber de quién son, no se pinta nada: si no, al cambiar de persona en
                         // el equipo se verían un instante los accesos de la anterior.
-                        if (homeState.shortcutsLoaded && visibleTitles.isNotEmpty()) {
+                        // Mientras tanto va el esqueleto de los accesos (mismo alto, nada salta al llegar).
+                        if (!homeState.shortcutsLoaded || user == null) {
+                            item(key = "shortcuts_skeleton") {
+                                ShortcutsSkeleton()
+                                Spacer(Modifier.height(20.dp))
+                            }
+                        } else if (visibleTitles.isNotEmpty()) {
                             item(key = "shortcuts") {
                                 ShortcutsSection(
                                     items = shortcutItems,
@@ -688,11 +705,16 @@ fun HomeScreen(
                                 Spacer(Modifier.height(20.dp))
                             }
                         }
-                        if (showDashboard) {
+                        // Sin usuario todavía no se sabe si verá gráficas: se pinta su esqueleto para
+                        // que la primera pantalla tenga forma; si no le tocan, desaparece al saberlo.
+                        // Con usuario, el esqueleto también cubre el instante antes de que arranque
+                        // la carga (dashboardLoading todavía en false y nada cargado aún).
+                        if (showDashboard || user == null) {
                             item(key = "dashboard") {
                                 HomeDashboardSection(
                                     dashboard = homeState.dashboard,
-                                    loading = homeState.dashboardLoading,
+                                    loading = user == null || homeState.dashboardLoading ||
+                                        (homeState.dashboard == null && homeState.lastUpdatedAt == 0L),
                                     onSelectPeriod = homeViewModel::selectDashboardPeriod,
                                     onOpenSalesReport = onNavigateToSalesReport.takeIf {
                                         user?.hasPermission(Permission.VIEW_SALES_REPORT) == true
@@ -716,7 +738,7 @@ fun HomeScreen(
                             item(key = "alerts") {
                                 AlertsBanner(
                                     alerts = homeState.alerts,
-                                    onAlertClick = { alert -> navigateAlert(alert, ::navigate) }
+                                    onAlertClick = { alert -> navigateAlert(alert, ::navigateTo) }
                                 )
                                 Spacer(Modifier.height(16.dp))
                             }
@@ -779,7 +801,7 @@ fun HomeScreen(
                             onClick = {
                                 focusManager.clearFocus()
                                 if (isSearching) searchQuery = ""
-                                navigate(it.title)
+                                navigateTo(it.module)
                             }
                         ) { module, modifier, onClick ->
                             ModuleCard(
@@ -852,10 +874,10 @@ fun HomeScreen(
                     MeActionsCard(
                         buildList {
                             add(MeAction("Mi perfil", Icons.Default.Person) { showProfile = true })
-                            if ("Mi cuenta" in visibleTitles) {
-                                add(MeAction("Mi cuenta en la tienda", Icons.Default.Savings) { navigate("Mi cuenta") })
+                            if (HomeModule.MI_CUENTA.title in visibleTitles) {
+                                add(MeAction("Mi cuenta en la tienda", Icons.Default.Savings) { navigateTo(HomeModule.MI_CUENTA) })
                             }
-                            add(MeAction("Marcar asistencia", Icons.Default.Fingerprint) { navigate("Asistencia") })
+                            add(MeAction("Marcar asistencia", Icons.Default.Fingerprint) { navigateTo(HomeModule.ASISTENCIA) })
                             add(MeAction("Cumpleaños del equipo", Icons.Default.Cake) { onNavigateToBirthdays() })
                             add(MeAction("Editar mis accesos directos", Icons.Default.Star) { showShortcutEditor = true })
                             add(MeAction("Compartir código de la panadería", Icons.Default.Share) { showInviteCodeDialog = true })
@@ -1004,7 +1026,7 @@ private fun MeActionsCard(actions: List<MeAction>) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MutedText)
                 }
             }
-            if (i < actions.lastIndex) HorizontalDivider(color = Color(0xFFF5EFE6))
+            if (i < actions.lastIndex) HorizontalDivider(color = BrandColors.Sand)
         }
     }
 }
@@ -1050,6 +1072,57 @@ private fun GreetingHeader(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedText
             )
+        }
+    }
+}
+
+/** Esqueleto de [GreetingHeader]: foto, saludo y puesto, con el mismo alto. */
+@Composable
+private fun GreetingSkeleton() {
+    val brush = rememberShimmerBrush()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SkeletonBox(brush, Modifier.size(54.dp), CircleShape)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SkeletonBox(brush, Modifier.fillMaxWidth(0.7f).height(24.dp))
+            SkeletonBox(brush, Modifier.fillMaxWidth(0.45f).height(14.dp), RoundedCornerShape(7.dp))
+        }
+    }
+}
+
+/** Esqueleto de [ShortcutsSection]: título y una fila de íconos, como los accesos reales. */
+@Composable
+private fun ShortcutsSkeleton() {
+    val brush = rememberShimmerBrush()
+    Column {
+        Row(
+            Modifier.fillMaxWidth().height(40.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SkeletonBox(brush, Modifier.width(96.dp).height(14.dp), RoundedCornerShape(7.dp))
+            Spacer(Modifier.weight(1f))
+            SkeletonBox(brush, Modifier.padding(end = 8.dp).width(44.dp).height(14.dp), RoundedCornerShape(7.dp))
+        }
+        BoxWithConstraints {
+            val cols = when {
+                maxWidth >= 720.dp -> 8
+                maxWidth >= 560.dp -> 6
+                else               -> 4
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(cols) {
+                    Column(
+                        Modifier.weight(1f).padding(vertical = 6.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        SkeletonBox(brush, Modifier.size(46.dp), RoundedCornerShape(14.dp))
+                        Spacer(Modifier.height(8.dp))
+                        SkeletonBox(brush, Modifier.fillMaxWidth(0.75f).height(10.dp), RoundedCornerShape(5.dp))
+                        Spacer(Modifier.height(6.dp))
+                        SkeletonBox(brush, Modifier.fillMaxWidth(0.5f).height(10.dp), RoundedCornerShape(5.dp))
+                    }
+                }
+            }
         }
     }
 }
@@ -1557,21 +1630,21 @@ private fun ProfileLine(icon: ImageVector, label: String, value: String) {
     }
 }
 
-private fun navigateAlert(alert: HomeAlert, navigate: (String) -> Unit) {
-    val title = when (alert.target) {
-        AlertTarget.LOW_STOCK_INGREDIENTS  -> "Insumos"
-        AlertTarget.UPCOMING_MAINTENANCE   -> "Activos fijos"
-        AlertTarget.IN_TRANSIT_DISPATCH    -> "Reparto"
-        AlertTarget.STALE_PRODUCTION_LOT   -> "Producción"
-        AlertTarget.LATE_PRODUCTION_ORDER  -> "Pedidos"
-        AlertTarget.OVERDUE_CASH_SESSION   -> "Punto de venta"
-        AlertTarget.DISPATCH_PRICE_MISSING -> "Listas de precios"
-        AlertTarget.OVERDUE_PURCHASE       -> "Compras"
-        AlertTarget.EXPIRING_INGREDIENT    -> "Insumos"
-        AlertTarget.CREDIT_OVERDUE         -> "Créditos"
-        AlertTarget.STOCK_REPLENISHMENT    -> "Producción"
+private fun navigateAlert(alert: HomeAlert, navigate: (HomeModule) -> Unit) {
+    val module = when (alert.target) {
+        AlertTarget.LOW_STOCK_INGREDIENTS  -> HomeModule.INSUMOS
+        AlertTarget.UPCOMING_MAINTENANCE   -> HomeModule.ACTIVOS_FIJOS
+        AlertTarget.IN_TRANSIT_DISPATCH    -> HomeModule.REPARTO
+        AlertTarget.STALE_PRODUCTION_LOT   -> HomeModule.PRODUCCION
+        AlertTarget.LATE_PRODUCTION_ORDER  -> HomeModule.PEDIDOS
+        AlertTarget.OVERDUE_CASH_SESSION   -> HomeModule.PUNTO_DE_VENTA
+        AlertTarget.DISPATCH_PRICE_MISSING -> HomeModule.LISTAS_PRECIOS
+        AlertTarget.OVERDUE_PURCHASE       -> HomeModule.COMPRAS
+        AlertTarget.EXPIRING_INGREDIENT    -> HomeModule.INSUMOS
+        AlertTarget.CREDIT_OVERDUE         -> HomeModule.CREDITOS
+        AlertTarget.STOCK_REPLENISHMENT    -> HomeModule.PRODUCCION
     }
-    navigate(title)
+    navigate(module)
 }
 
 @Composable

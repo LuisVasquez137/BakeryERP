@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.customerOrders
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -80,7 +81,7 @@ import com.bakery.erp.ui.theme.BrandColors.Ivory as WarmIvory
 import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -277,9 +278,9 @@ private fun FormBody(
 
     val subtotal = lines.sumOf { it.unitPrice * it.qty }
     val total = subtotal +
-        (riceSheet.toDoubleOrNull() ?: 0.0) +
-        (fountainRent.toDoubleOrNull() ?: 0.0) +
-        (extrasAmount.toDoubleOrNull() ?: 0.0)
+        (riceSheet.toDecimalOrNull() ?: 0.0) +
+        (fountainRent.toDecimalOrNull() ?: 0.0) +
+        (extrasAmount.toDecimalOrNull() ?: 0.0)
     // Lo abonado ya no se teclea: sale de los pagos registrados en caja (anticipos ligados al
     // pedido). Escribirlo acá era el papel en la app — un número sin dinero detrás en ninguna
     // gaveta. Se conserva lo que el pedido ya traía.
@@ -623,10 +624,10 @@ private fun FormBody(
                     priceListId = resolvedList?.id ?: "",
                     priceListName = resolvedList?.name ?: "",
                     subtotalAmount = subtotal,
-                    riceSheetAmount = riceSheet.toDoubleOrNull() ?: 0.0,
-                    fountainRentAmount = fountainRent.toDoubleOrNull() ?: 0.0,
-                    extrasAmount = extrasAmount.toDoubleOrNull() ?: 0.0,
-                    depositBaseAmount = depositBase.toDoubleOrNull() ?: 0.0,
+                    riceSheetAmount = riceSheet.toDecimalOrNull() ?: 0.0,
+                    fountainRentAmount = fountainRent.toDecimalOrNull() ?: 0.0,
+                    extrasAmount = extrasAmount.toDecimalOrNull() ?: 0.0,
+                    depositBaseAmount = depositBase.toDecimalOrNull() ?: 0.0,
                     advancePaidAmount = advance,
                     totalAmount = total,
                     balanceAmount = balance,
@@ -843,7 +844,7 @@ private fun LineEditor(
                 OutlinedTextField(
                     value = if (line.qty == 0.0) "" else trimZero(line.qty),
                     onValueChange = {
-                        onChange(line.copy(qty = it.toDoubleOrNull() ?: 0.0))
+                        onChange(line.copy(qty = it.toDecimalOrNull() ?: 0.0))
                     },
                     label = { Text("Cantidad *") },
                     singleLine = true, modifier = Modifier.weight(1f)
@@ -851,7 +852,7 @@ private fun LineEditor(
                 OutlinedTextField(
                     value = if (line.unitPrice == 0.0) "" else formatMoney(line.unitPrice),
                     onValueChange = {
-                        onChange(line.copy(unitPrice = it.toDoubleOrNull() ?: 0.0))
+                        onChange(line.copy(unitPrice = it.toDecimalOrNull() ?: 0.0))
                     },
                     label = { Text("Precio unit. Q") },
                     singleLine = true, modifier = Modifier.weight(1f)

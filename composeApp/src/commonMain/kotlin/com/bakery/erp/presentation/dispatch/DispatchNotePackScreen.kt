@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -80,7 +81,7 @@ private data class PackLineState(
     val reason: String
 ) {
     fun toLine(): DispatchNoteLine {
-        val qty = packedInput.toDoubleOrNull() ?: 0.0
+        val qty = packedInput.toDecimalOrNull() ?: 0.0
         return original.copy(
             packedQuantity = qty,
             packedReason = if (qty != original.requestedQuantity && reason.isNotBlank()) reason.trim() else null
@@ -88,12 +89,12 @@ private data class PackLineState(
     }
 
     fun reasonOptions(): List<String> =
-        if ((packedInput.toDoubleOrNull() ?: 0.0) < original.requestedQuantity) PackingReason.WHEN_LESS
+        if ((packedInput.toDecimalOrNull() ?: 0.0) < original.requestedQuantity) PackingReason.WHEN_LESS
         else PackingReason.WHEN_MORE
 
     /** Le falta el motivo: difiere de lo pedido y no hay uno de la lista (o "Otro" con detalle). */
     fun needsReason(): Boolean =
-        (packedInput.toDoubleOrNull() ?: 0.0) != original.requestedQuantity && !isCompleteReason(reason, reasonOptions())
+        (packedInput.toDecimalOrNull() ?: 0.0) != original.requestedQuantity && !isCompleteReason(reason, reasonOptions())
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,7 +200,7 @@ fun DispatchNotePackScreen(
 
                         Spacer(Modifier.height(6.dp))
 
-                        val recipeRefByProductId = productionState.recipeRefByProductId
+                        val recipeRefByProductId = productionState.groupRefs
                         val groupedLines = remember(lineStates, recipeRefByProductId) {
                             groupByMasa(
                                 items = lineStates,
@@ -241,7 +242,7 @@ fun DispatchNotePackScreen(
                         val withReasonsNeeded = lineStates.filter { it.needsReason() }
                         val hasUnpriced = lineStates.any {
                             it.original.priceSource == PriceSourceTag.NONE &&
-                                (it.packedInput.toDoubleOrNull() ?: 0.0) > 0
+                                (it.packedInput.toDecimalOrNull() ?: 0.0) > 0
                         }
                         // Canastas: solo para lo que viaja. La nota de la propia planta se
                         // queda en el mostrador.
@@ -277,7 +278,7 @@ fun DispatchNotePackScreen(
                             Text(
                                 "Hay producto(s) sin precio en la lista \"${note.priceListName}\". Configura el precio o ponle un override antes de cerrar.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFB00020),
+                                color = BrandColors.ErrorText,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
@@ -345,15 +346,15 @@ private fun PriceWarningCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE))
+        colors = CardDefaults.cardColors(containerColor = BrandColors.ErrorSoft)
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.WarningAmber, null, tint = Color(0xFFB00020))
+            Icon(Icons.Default.WarningAmber, null, tint = BrandColors.ErrorText)
             Spacer(Modifier.width(8.dp))
             Text(
                 "Algunas líneas no tienen precio resoluble. Configura un factor en la lista o un override en el producto antes de cerrar la nota.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFB00020)
+                color = BrandColors.ErrorText
             )
         }
     }
@@ -365,14 +366,14 @@ private fun PackLineCard(
     canSeeValue: Boolean,
     onChange: (PackLineState) -> Unit
 ) {
-    val packed = state.packedInput.toDoubleOrNull() ?: 0.0
+    val packed = state.packedInput.toDecimalOrNull() ?: 0.0
     val diff = packed != state.original.requestedQuantity
     val noPrice = state.original.priceSource == PriceSourceTag.NONE
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (noPrice) Color(0xFFFFEBEE) else Color.White
+            containerColor = if (noPrice) BrandColors.ErrorSoft else Color.White
         ),
         elevation = CardDefaults.cardElevation(1.dp)
     ) {
@@ -424,7 +425,7 @@ private fun PackLineCard(
                 Text(
                     "Sin precio definido — bloquea el cierre.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFB00020),
+                    color = BrandColors.ErrorText,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }

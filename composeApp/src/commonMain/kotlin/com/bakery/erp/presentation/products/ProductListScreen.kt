@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.products
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -183,7 +185,7 @@ fun ProductListScreen(
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
                 state.isLoading && state.productList.isEmpty() ->
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    ListSkeleton(leading = SkeletonLeading.PHOTO)
 
                 state.productList.isEmpty() ->
                     EmptyProductsPlaceholder()
@@ -239,7 +241,7 @@ fun ProductListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.productList.isNotEmpty())
     }
 }
 

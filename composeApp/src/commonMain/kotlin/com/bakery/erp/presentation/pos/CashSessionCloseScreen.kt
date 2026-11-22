@@ -255,8 +255,8 @@ fun CashSessionCloseScreen(
 
                 if (hasCount) {
                     val diffColor = when {
-                        diff > 0.01 -> Color(0xFF1B5E20)
-                        diff < -0.01 -> Color(0xFFB00020)
+                        diff > 0.01 -> BrandColors.SuccessDeep
+                        diff < -0.01 -> BrandColors.ErrorText
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {

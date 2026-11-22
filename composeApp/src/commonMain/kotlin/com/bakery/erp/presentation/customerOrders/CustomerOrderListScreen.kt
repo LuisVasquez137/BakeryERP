@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.customerOrders
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -75,7 +77,7 @@ import com.bakery.erp.ui.theme.BrandChip
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.theme.ChipTone
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -187,9 +189,7 @@ fun CustomerOrderListScreen(
                 }
                 TypeFilterChips(typeFilter) { typeFilter = it }
                 when {
-                    state.isLoading && state.orders.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                        CircularProgressIndicator(color = PrimaryBlue)
-                    }
+                    state.isLoading && state.orders.isEmpty() -> ListSkeleton(leading = SkeletonLeading.NONE)
                     filtered.isEmpty() -> EmptyOrderState()
                     else -> LazyColumn(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),

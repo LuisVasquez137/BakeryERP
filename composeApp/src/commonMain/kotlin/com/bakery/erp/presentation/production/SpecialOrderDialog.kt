@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -91,9 +92,9 @@ internal fun SpecialOrderDialog(
         } else masas
     }
     val selectedMasa = masaOptions.find { it.id == recipeId }
-    val ounces = ozText.toDoubleOrNull() ?: 0.0
+    val ounces = ozText.toDecimalOrNull() ?: 0.0
     val grams = ounces.ozToGrams()
-    val quantity = qtyText.toDoubleOrNull() ?: 0.0
+    val quantity = qtyText.toDecimalOrNull() ?: 0.0
     val canSave = selectedMasa != null && description.isNotBlank() &&
         grams > 0.0 && quantity > 0.0 && !isSaving
     val savedUrl = existing?.specialPhotoUrl.orEmpty()
@@ -119,7 +120,7 @@ internal fun SpecialOrderDialog(
                     "Un pan que no está en la lista: la misma masa de siempre, en otra " +
                         "figura o tamaño.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF6E6E6E),
+                    color = BrandColors.NeutralText,
                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
                 )
 
@@ -265,7 +266,7 @@ internal fun SpecialOrderDialog(
                                     specialRecipeName = masa.name,
                                     specialRawWeightGrams = grams,
                                     specialPhotoUrl = savedUrl,
-                                    specialUnitPrice = priceText.toDoubleOrNull() ?: 0.0
+                                    specialUnitPrice = priceText.toDecimalOrNull() ?: 0.0
                                 ),
                                 photoBytes
                             )
@@ -340,7 +341,7 @@ internal fun SpecialOrderCard(
                         line.specialUnitPrice.takeIf { it > 0.0 }?.let { "Q ${it.fmtTrim(2)}" }
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF6E6E6E)
+                    color = BrandColors.NeutralText
                 )
             }
             Surface(shape = RoundedCornerShape(20.dp), color = BrandColors.Accent) {
@@ -356,7 +357,7 @@ internal fun SpecialOrderCard(
                 Text("Editar", style = MaterialTheme.typography.labelSmall)
             }
             TextButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("Quitar", style = MaterialTheme.typography.labelSmall, color = Color(0xFFC62828))
+                Text("Quitar", style = MaterialTheme.typography.labelSmall, color = BrandColors.Danger)
             }
         }
     }

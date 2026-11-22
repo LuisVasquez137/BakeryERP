@@ -19,7 +19,23 @@ internal fun startOfDayMillis(plusDays: Int = 0): Long {
     return LocalDateTime(day, LocalTime(0, 0, 0)).toInstant(tz).toEpochMilliseconds()
 }
 
-/** "hoy", "mañana", "ayer" o "18/10". */
+private val SHORT_WEEKDAYS = listOf("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+/** Cuántos días se puede pedir por adelantado: hoy y los 6 siguientes (toda la semana). */
+internal const val REQUEST_DAYS_AHEAD = 7
+
+/** "Hoy", "Mañana" o "Sáb 22": la pastilla del día en el form de solicitud. */
+internal fun requestDayChipLabel(plusDays: Int): String = when (plusDays) {
+    0 -> "Hoy"
+    1 -> "Mañana"
+    else -> {
+        val tz = TimeZone.currentSystemDefault()
+        val day = Clock.System.now().toLocalDateTime(tz).date.plus(plusDays, DateTimeUnit.DAY)
+        SHORT_WEEKDAYS[day.dayOfWeek.ordinal].replaceFirstChar { it.uppercase() } + " " + day.dayOfMonth
+    }
+}
+
+/** "hoy", "mañana", "ayer" o "sáb 22/11". */
 internal fun forDateLabel(millis: Long): String {
     val tz = TimeZone.currentSystemDefault()
     val today = Clock.System.now().toLocalDateTime(tz).date
@@ -28,7 +44,7 @@ internal fun forDateLabel(millis: Long): String {
         today -> "hoy"
         today.plus(1, DateTimeUnit.DAY) -> "mañana"
         today.plus(-1, DateTimeUnit.DAY) -> "ayer"
-        else -> "${day.dayOfMonth.toString().padStart(2, '0')}/${day.monthNumber.toString().padStart(2, '0')}"
+        else -> "${SHORT_WEEKDAYS[day.dayOfWeek.ordinal]} ${day.dayOfMonth.toString().padStart(2, '0')}/${day.monthNumber.toString().padStart(2, '0')}"
     }
 }
 

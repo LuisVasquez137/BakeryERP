@@ -33,12 +33,12 @@ fun buildProductionOrderEscPos(
     w.line("PRODUCCION")
     w.normalSize()
     w.size(1, 2)
-    if (data.branchName.isNotBlank()) w.line(data.branchName.take(cols))
+    if (data.branchName.isNotBlank()) wrapToWidth(data.branchName, cols).forEach { w.line(it) }
     w.normalSize(); w.bold(false)
     w.left()
     w.separator('=')
 
-    if (data.shiftName.isNotBlank()) w.line("Turno:   ${data.shiftName}")
+    if (data.shiftName.isNotBlank()) wrapToWidth("Turno:   ${data.shiftName}", cols, "         ").forEach { w.line(it) }
     if (data.dateLabel.isNotBlank()) w.line("Fecha:   ${data.dateLabel}")
     if (data.statusLabel.isNotBlank()) w.line("Estado:  ${data.statusLabel}")
     if (data.printedAtLabel.isNotBlank()) w.line("Impreso: ${data.printedAtLabel}")
@@ -76,7 +76,8 @@ fun buildProductionOrderEscPos(
 private fun printGroup(w: EscPosWriter, group: PrintMasaGroup, cols: Int) {
     // Título de la masa: doble ancho y alto. A doble ancho caben cols/2 caracteres.
     w.bold(true); w.size(2, 2)
-    w.line(group.title.uppercase().take(cols / 2))
+    // Se baja de línea en vez de recortar: en 58 mm solo caben 16 letras a doble ancho.
+    wrapToWidth(group.title.uppercase(), cols / 2).forEach { w.line(it) }
     w.normalSize(); w.bold(false)
 
     if (group.isFillingOnly) {
@@ -110,7 +111,8 @@ private fun printGroup(w: EscPosWriter, group: PrintMasaGroup, cols: Int) {
         val name = (if (item.isSpecial) "* " else "") + item.name
         // Producto + cantidad a doble altura: el par que el panadero busca.
         w.bold(true); w.size(1, 2)
-        w.line(padBetween(cols, name, qty))
+        // Nombre largo baja de línea; la cantidad queda en la última, a la derecha.
+        padBetweenWrapped(cols, name, qty, "  ").forEach { w.line(it) }
         w.normalSize(); w.bold(false)
 
         // El detalle cuelga del producto con sangría fija; el wrap trabaja sobre el

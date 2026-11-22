@@ -325,10 +325,10 @@ private fun StopCard(
     onClick: () -> Unit
 ) {
     val (chipText, chipFg, chipBg) = when (note.status) {
-        DispatchStatus.IN_TRANSIT -> Triple("Pendiente entrega", Color(0xFF6A1B9A), Color(0xFFF3E5F5))
-        DispatchStatus.ARRIVED    -> Triple("Llegó · falta conteo", Color(0xFF1565C0), Color(0xFFE3F2FD))
-        DispatchStatus.DELIVERED  -> Triple("Recibida", Color(0xFF2E7D32), Color(0xFFE8F5E9))
-        DispatchStatus.DELIVERED_WITH_DISCREPANCY -> Triple("Recibida (con discrepancia)", Color(0xFFB00020), Color(0xFFFFEBEE))
+        DispatchStatus.IN_TRANSIT -> Triple("Pendiente entrega", BrandColors.Purple, BrandColors.PurpleSoft)
+        DispatchStatus.ARRIVED    -> Triple("Llegó · falta conteo", BrandColors.Info, BrandColors.InfoSoft)
+        DispatchStatus.DELIVERED  -> Triple("Recibida", BrandColors.Success, BrandColors.SuccessSoft)
+        DispatchStatus.DELIVERED_WITH_DISCREPANCY -> Triple("Recibida (con discrepancia)", BrandColors.ErrorText, BrandColors.ErrorSoft)
         DispatchStatus.CANCELLED  -> Triple("Cancelada", Color(0xFF616161), Color(0xFFEEEEEE))
         else -> Triple(DispatchStatus.label(note.status), Color.Gray, Color.LightGray)
     }

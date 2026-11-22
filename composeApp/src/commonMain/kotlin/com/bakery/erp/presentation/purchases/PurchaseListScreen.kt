@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -415,9 +417,7 @@ fun PurchaseListScreen(
                             Column(modifier = Modifier.fillMaxHeight().weight(0.45f)) {
                                 PurchaseTableHeader()
                                 when {
-                                    state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator()
-                                    }
+                                    state.isLoading && state.purchases.isEmpty() -> ListSkeleton(leading = SkeletonLeading.NONE)
                                     displayed.isEmpty() -> PurchaseEmptyState(hasFilters, Modifier.fillMaxSize())
                                     else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                                         items(displayed, key = { it.id }) { purchase ->
@@ -499,9 +499,7 @@ fun PurchaseListScreen(
                         Column(modifier = Modifier.fillMaxSize()) {
                             PurchaseTableHeader()
                             when {
-                                state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
+                                state.isLoading && state.purchases.isEmpty() -> ListSkeleton(leading = SkeletonLeading.NONE)
                                 displayed.isEmpty() -> PurchaseEmptyState(hasFilters, Modifier.fillMaxSize())
                                 else -> LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
@@ -525,9 +523,7 @@ fun PurchaseListScreen(
                     // ── Móvil: lista de cards ─────────────────────────────────────
                     else -> {
                         when {
-                            state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
-                            }
+                            state.isLoading && state.purchases.isEmpty() -> ListSkeleton(leading = SkeletonLeading.ICON)
                             displayed.isEmpty() -> PurchaseEmptyState(hasFilters, Modifier.fillMaxSize())
                             else -> LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
@@ -549,7 +545,7 @@ fun PurchaseListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.purchases.isNotEmpty())
     }
 
     photoPreview?.takeIf { it.isNotEmpty() }?.let { url ->
@@ -600,14 +596,14 @@ private fun HiddenOverdueNotice(count: Int, amount: Double?, onShow: () -> Unit)
                     (amount?.let { " por Q${it.fmtMoney()}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFB3261E),
+                color = BrandColors.ErrorStrong,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "Ver",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFB3261E),
+                color = BrandColors.ErrorStrong,
                 modifier = Modifier.clickable(onClick = onShow).padding(start = 8.dp)
             )
         }
@@ -725,7 +721,7 @@ private fun PurchaseCard(purchase: Purchase, now: Long, onClick: () -> Unit, onP
                     Text(
                         text = note,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (status == PurchaseDisplayStatus.OVERDUE) Color(0xFFB3261E)
+                        color = if (status == PurchaseDisplayStatus.OVERDUE) BrandColors.ErrorStrong
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -835,7 +831,7 @@ private fun PurchaseTableRow(
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (status == PurchaseDisplayStatus.OVERDUE) Color(0xFFB3261E)
+                    color = if (status == PurchaseDisplayStatus.OVERDUE) BrandColors.ErrorStrong
                             else MaterialTheme.colorScheme.outline
                 )
             }

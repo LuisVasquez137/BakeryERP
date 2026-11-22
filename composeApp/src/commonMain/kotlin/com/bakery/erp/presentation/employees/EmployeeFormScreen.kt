@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.PayFrequency
@@ -507,16 +508,16 @@ private fun EmployeeFormContent(
                 paymentType = selectedPaymentType,
                 bank = selectedBank,
                 bankAccount = bankAccount.trim(),
-                baseSalary = if (canSeeSalary) baseSalaryStr.toDoubleOrNull() ?: 0.0
+                baseSalary = if (canSeeSalary) baseSalaryStr.toDecimalOrNull() ?: 0.0
                              else existing?.baseSalary ?: 0.0,
-                monthlyBenefits = if (canSeeSalary) monthlyBenefitsStr.toDoubleOrNull() ?: 0.0
+                monthlyBenefits = if (canSeeSalary) monthlyBenefitsStr.toDecimalOrNull() ?: 0.0
                                   else existing?.monthlyBenefits ?: 0.0,
                 igssAffiliated = if (canSeeSalary) igssAffiliated else existing?.igssAffiliated ?: false,
-                receiptSalary = if (canSeeSalary) receiptSalaryStr.toDoubleOrNull() ?: 0.0 else existing?.receiptSalary ?: 0.0,
-                incentiveBonus = if (canSeeSalary) incentiveBonusStr.toDoubleOrNull() ?: 0.0 else existing?.incentiveBonus ?: 0.0,
+                receiptSalary = if (canSeeSalary) receiptSalaryStr.toDecimalOrNull() ?: 0.0 else existing?.receiptSalary ?: 0.0,
+                incentiveBonus = if (canSeeSalary) incentiveBonusStr.toDecimalOrNull() ?: 0.0 else existing?.incentiveBonus ?: 0.0,
                 receivesBenefits = if (canSeeSalary) receivesBenefits else existing?.receivesBenefits ?: true,
-                aguinaldoAgreed = if (canSeeSalary) aguinaldoAgreedStr.toDoubleOrNull() ?: 0.0 else existing?.aguinaldoAgreed ?: 0.0,
-                bono14Agreed = if (canSeeSalary) bono14AgreedStr.toDoubleOrNull() ?: 0.0 else existing?.bono14Agreed ?: 0.0,
+                aguinaldoAgreed = if (canSeeSalary) aguinaldoAgreedStr.toDecimalOrNull() ?: 0.0 else existing?.aguinaldoAgreed ?: 0.0,
+                bono14Agreed = if (canSeeSalary) bono14AgreedStr.toDecimalOrNull() ?: 0.0 else existing?.bono14Agreed ?: 0.0,
                 status = selectedStatus,
                 hireDate = hireDateMillis ?: 0L,
                 endDate = endDateMillis ?: 0L,
@@ -1032,7 +1033,7 @@ private fun EmployeeFormContent(
                     )
                     // ── Cómo va en el recibo y prestaciones (lo de la empresa vs. lo propio) ──
                     ReceiptBreakdownSection(
-                        totalSalary = (baseSalaryStr.toDoubleOrNull() ?: 0.0),
+                        totalSalary = (baseSalaryStr.toDecimalOrNull() ?: 0.0),
                         isDaily = PayFrequency.of(selectedPaymentType) == PayFrequency.DAILY,
                         settings = payrollSettings ?: existing?.payrollSettings,
                         receiptSalary = receiptSalaryStr, onReceiptSalary = { receiptSalaryStr = it },

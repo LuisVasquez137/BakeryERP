@@ -243,6 +243,7 @@ class FirebaseRecipeRepository(
         "productName" to productName,
         "section" to section,
         "deductsFromStock" to deductsFromStock,
+        "eggPart" to eggPart,
         "isBase" to isBase,
         "order" to order
     )
@@ -311,6 +312,7 @@ class FirebaseRecipeRepository(
         section = runCatching { get<String?>("section") }.getOrNull() ?: "",
         // Sin el campo (recetas de antes) = se descuenta, como siempre.
         deductsFromStock = runCatching { get<Boolean?>("deductsFromStock") }.getOrNull() ?: true,
+        eggPart = runCatching { get<String?>("eggPart") }.getOrNull() ?: "",
         isBase = get<Boolean?>("isBase") ?: false,
         order = get<Long?>("order")?.toInt() ?: 0
     )

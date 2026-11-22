@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.finishedStock
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.runtime.mutableStateListOf
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -216,12 +217,12 @@ fun BreadCountFormScreen(
                     }
                     if (isClosed) item(key = "closed") {
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1B5E20).copy(alpha = 0.12f))
+                            colors = CardDefaults.cardColors(containerColor = BrandColors.SuccessDeep.copy(alpha = 0.12f))
                         ) {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                 Text("Conteo cerrado el ${formatTimestamp(header.closedAt)}",
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF1B5E20))
+                                    color = BrandColors.SuccessDeep)
                                 Text("Las mermas y ajustes ya se aplicaron al stock.",
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -231,10 +232,10 @@ fun BreadCountFormScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             KpiBox(label = "Mermas (valor)",
                                 value = "Q ${totalShortage.fmtMoney(2)}",
-                                color = if (totalShortage > 0) Color(0xFFB00020) else MaterialTheme.colorScheme.onSurface)
+                                color = if (totalShortage > 0) BrandColors.ErrorText else MaterialTheme.colorScheme.onSurface)
                             KpiBox(label = "Sobrante (valor)",
                                 value = "Q ${totalSurplus.fmtMoney(2)}",
-                                color = if (totalSurplus > 0) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurface)
+                                color = if (totalSurplus > 0) BrandColors.SuccessDeep else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     if (!counting && window != null && window.groupProductIds.isNotEmpty()) item(key = "group") {
@@ -592,7 +593,7 @@ private fun LineRow(
             }
         )
     }
-    val parsed = countedText.toDoubleOrNull() ?: 0.0
+    val parsed = countedText.toDecimalOrNull() ?: 0.0
     val diff = parsed - line.expectedStock
     // Solo lo que no explican la venta de grupo ni el pan de colaborador es merma y pide razón.
     val sold = soldAsGroup.coerceAtMost((-diff).coerceAtLeast(0.0))
@@ -600,8 +601,8 @@ private fun LineRow(
     val staff = staffBread.coerceAtMost((-diff - sold - restaurant).coerceAtLeast(0.0))
     val waste = (-diff - sold - restaurant - staff).coerceAtLeast(0.0)
     val diffColor = when {
-        diff < 0 -> Color(0xFFB00020)
-        diff > 0 -> Color(0xFF1B5E20)
+        diff < 0 -> BrandColors.ErrorText
+        diff > 0 -> BrandColors.SuccessDeep
         else     -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -660,7 +661,7 @@ private fun LineRow(
                     onValueChange = {
                         if (readOnly || countLocked) return@OutlinedTextField
                         countedText = it.filter { c -> c.isDigit() || c == '.' }
-                        val newParsed = countedText.toDoubleOrNull()
+                        val newParsed = countedText.toDecimalOrNull()
                         emit(
                             if (isNewCount) line.copy(countedStock = newParsed ?: 0.0, counted = newParsed != null)
                             else line.copy(countedStock = newParsed ?: 0.0)
@@ -784,8 +785,8 @@ private fun PackCountDialog(
 ) {
     val counts = remember { mutableStateListOf(*Array(packs.size) { "" }) }
     var loose by remember { mutableStateOf("") }
-    val total = packs.indices.sumOf { i -> (counts[i].toDoubleOrNull() ?: 0.0) * packs[i].second } +
-        (loose.toDoubleOrNull() ?: 0.0)
+    val total = packs.indices.sumOf { i -> (counts[i].toDecimalOrNull() ?: 0.0) * packs[i].second } +
+        (loose.toDecimalOrNull() ?: 0.0)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(productName) },

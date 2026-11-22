@@ -444,11 +444,14 @@ Pedido del dueño: que todas las cajas de la sucursal recuerden los encargos que
     vez por encargo. Cuándo se avisó vive en memoria del aparato: es de la cajera de esa caja.
   - **Al cerrar caja** con encargos que ya pasaron de hora: aviso con "Cerrar de todos modos",
     no bloquea (el cliente puede venir mañana, y bloquear invita a "entregarlo" sin entregarlo).
-- **A las 2 horas sin recibir, aviso al dueño** desde el servidor (`functions/transferReminders.js`,
-  cada 15 min; lógica en `transferOverdue.js` con pruebas): notificación a la sucursal destino
+- **A los 2 días sin recibir, aviso al dueño** desde el servidor (`functions/transferReminders.js`,
+  cada hora; lógica en `transferOverdue.js` con pruebas): notificación a la sucursal destino
   con permiso `VIEW_CASH_AUDIT` hacia el detalle del traslado. Una sola vez: marca
   `overdueNotifiedAt` en el traslado, en transacción. Lo hace el servidor porque tiene que pasar
-  aunque ninguna tablet esté abierta.
+  aunque ninguna tablet esté abierta. Los 2 días cuentan desde cuando lo tenían que recibir:
+  el día pedido (`forDate`) o el envío, el que sea más tarde. Hasta el 20 nov 2026 eran 2 horas
+  desde el envío; el dueño lo subió porque llegaban demasiados avisos de traslados que sí se
+  recibían, solo tarde.
 
 ### Venta a revendedor (oct 2026)
 

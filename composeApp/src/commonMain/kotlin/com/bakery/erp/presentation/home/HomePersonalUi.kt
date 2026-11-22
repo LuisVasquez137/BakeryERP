@@ -79,7 +79,7 @@ fun PendingTasksSection(
                 Text("${tasks.size}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = BrandColors.OnAccent)
             }
         }
-        tasks.forEach { t -> PendingTaskCard(t, t.module?.takeIf(canOpen), onOpen) }
+        tasks.forEach { t -> PendingTaskCard(t, t.module?.title?.takeIf(canOpen), onOpen) }
     }
 }
 

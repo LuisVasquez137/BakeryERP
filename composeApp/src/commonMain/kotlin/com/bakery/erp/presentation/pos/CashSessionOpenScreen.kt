@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.*
@@ -140,7 +141,7 @@ fun CashSessionOpenScreen(
                 if (state.expectedOpeningDenoms.isNotEmpty()) {
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = androidx.compose.ui.graphics.Color(0xFFFFF3E0)
+                            containerColor = BrandColors.AccentSoft
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {

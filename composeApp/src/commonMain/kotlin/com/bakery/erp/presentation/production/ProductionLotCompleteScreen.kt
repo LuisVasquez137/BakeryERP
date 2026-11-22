@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.BorderStroke
@@ -141,7 +142,7 @@ fun ProductionLotCompleteScreen(
                         val currentUser = user ?: return@Button
                         viewModel.completeLot(companyId, lot, currentUser)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Success)
                 ) { Text("Confirmar", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
@@ -224,7 +225,7 @@ fun ProductionLotCompleteScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF2E7D32),
+                    containerColor = BrandColors.Success,
                     titleContentColor = Color.White,
                     navigationIconContentColor = Color.White
                 )
@@ -309,7 +310,7 @@ fun ProductionLotCompleteScreen(
                         Button(
                             onClick = { showConfirmDialog = true },
                             modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Success),
                             enabled = !state.isLoading && lines.isNotEmpty() && uncountedBatchLines == 0
                         ) {
                             Text("Terminar lote y descontar stock", fontWeight = FontWeight.Bold)
@@ -347,7 +348,7 @@ private fun CompletingLotOverlay() {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 CircularProgressIndicator(
-                    color = Color(0xFF2E7D32),
+                    color = BrandColors.Success,
                     strokeWidth = 4.dp,
                     modifier = Modifier.size(64.dp)
                 )
@@ -401,7 +402,7 @@ private fun CompleteTable(
                         fontWeight = FontWeight.Bold, color = Color(0xFF555555),
                         modifier = Modifier.width(80.dp))
                     Text("Real", style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32),
+                        fontWeight = FontWeight.Bold, color = BrandColors.Success,
                         modifier = Modifier.width(if (editMode) 130.dp else 80.dp))
                     Text("Diferencia", style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold, color = BrandColors.AccentDeep,
@@ -438,7 +439,7 @@ private fun CompleteTableRow(
     val produced = (line.producedQuantity + line.extraQuantity).toInt()
     val diff = produced - planned
     val diffColor = when {
-        diff > 0 -> Color(0xFF2E7D32)
+        diff > 0 -> BrandColors.Success
         diff < 0 -> BrandColors.AccentDeep
         else     -> Color.Gray
     }
@@ -469,7 +470,7 @@ private fun CompleteTableRow(
             Text(
                 line.recipeName.ifEmpty { "—" },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (line.recipeName.isEmpty()) Color.Gray else Color(0xFF1565C0),
+                color = if (line.recipeName.isEmpty()) Color.Gray else BrandColors.Info,
                 modifier = Modifier.weight(1.6f)
             )
             Text(
@@ -488,15 +489,15 @@ private fun CompleteTableRow(
                     onValueChange = { text ->
                         val filtered = text.filter { it.isDigit() }
                         qtyText = filtered
-                        onProducedQuantityChange(filtered.toDoubleOrNull() ?: 0.0)
+                        onProducedQuantityChange(filtered.toDecimalOrNull() ?: 0.0)
                     },
                     placeholder = if (batchHint != null) ({ Text("¿Cuántos?") }) else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.width(120.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF2E7D32),
-                        focusedLabelColor = Color(0xFF2E7D32)
+                        focusedBorderColor = BrandColors.Success,
+                        focusedLabelColor = BrandColors.Success
                     )
                 )
                 Spacer(Modifier.width(10.dp))
@@ -505,7 +506,7 @@ private fun CompleteTableRow(
                     produced.toString(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF2E7D32),
+                    color = BrandColors.Success,
                     modifier = Modifier.width(80.dp)
                 )
             }
@@ -533,7 +534,7 @@ private fun LotLineSummaryCard(
     val produced = (line.producedQuantity + line.extraQuantity).toInt()
     val diff = produced - planned
     val diffColor = when {
-        diff > 0 -> Color(0xFF2E7D32)
+        diff > 0 -> BrandColors.Success
         diff < 0 -> BrandColors.AccentDeep
         else     -> Color.Gray
     }
@@ -555,7 +556,7 @@ private fun LotLineSummaryCard(
                         Text(
                             "Receta: ${line.recipeName}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF1565C0)
+                            color = BrandColors.Info
                         )
                     }
                     if (batchHint != null) {
@@ -572,7 +573,7 @@ private fun LotLineSummaryCard(
                         onValueChange = { text ->
                             val filtered = text.filter { it.isDigit() }
                             qtyText = filtered
-                            onProducedQuantityChange(filtered.toDoubleOrNull() ?: 0.0)
+                            onProducedQuantityChange(filtered.toDecimalOrNull() ?: 0.0)
                         },
                         label = { Text("Real") },
                         placeholder = if (batchHint != null) ({ Text("¿Cuántos?") }) else null,
@@ -580,8 +581,8 @@ private fun LotLineSummaryCard(
                         modifier = Modifier.width(110.dp),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF2E7D32),
-                            focusedLabelColor = Color(0xFF2E7D32)
+                            focusedBorderColor = BrandColors.Success,
+                            focusedLabelColor = BrandColors.Success
                         )
                     )
                 }
@@ -591,7 +592,7 @@ private fun LotLineSummaryCard(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 SummaryStat(label = "Pedido", value = planned.toString(), color = Color(0xFF555555))
-                SummaryStat(label = "Real", value = produced.toString(), color = Color(0xFF2E7D32))
+                SummaryStat(label = "Real", value = produced.toString(), color = BrandColors.Success)
                 SummaryStat(label = "Diferencia", value = diffText, color = diffColor)
             }
         }

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -310,7 +311,7 @@ internal fun PurchaseTotalsBar(
      */
     blockingNotice: String? = null
 ) {
-    val declared = declaredTotalStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val declared = declaredTotalStr.toDecimalOrNull() ?: 0.0
     val difference = if (declared > 0.0) breakdown.total - declared else null
 
     Surface(
@@ -351,7 +352,7 @@ internal fun PurchaseTotalsBar(
                         Icon(
                             Icons.Default.Check,
                             contentDescription = null,
-                            tint = Color(0xFF1B5E20),
+                            tint = BrandColors.SuccessDeep,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(4.dp))
@@ -359,14 +360,14 @@ internal fun PurchaseTotalsBar(
                             "Cuadra",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1B5E20)
+                            color = BrandColors.SuccessDeep
                         )
                     }
                     else -> Text(
                         text = (if (difference > 0) "Sobra Q" else "Falta Q") + abs(difference).fmtMoney(),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFB3261E)
+                        color = BrandColors.ErrorStrong
                     )
                 }
             }
@@ -491,8 +492,8 @@ internal fun AddSupplierIngredientDialog(
         else candidates.filter { it.name.contains(search.trim(), ignoreCase = true) }.take(30)
     }
     val units = selected?.allowedUnits ?: emptyList()
-    val cost = packageCost.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val perPackage = unitsPerPackage.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val cost = packageCost.toDecimalOrNull() ?: 0.0
+    val perPackage = unitsPerPackage.toDecimalOrNull() ?: 0.0
     val canConfirm = selected != null && description.isNotBlank() && unit.isNotBlank() &&
         perPackage > 0.0 && cost > 0.0 && !isSaving
 
@@ -822,8 +823,8 @@ internal fun AddSupplierResaleProductDialog(
         if (search.isBlank()) candidates.take(30)
         else candidates.filter { it.name.contains(search.trim(), ignoreCase = true) }.take(30)
     }
-    val perPackage = unitsPerPackage.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val cost = packageCost.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val perPackage = unitsPerPackage.toDecimalOrNull() ?: 0.0
+    val cost = packageCost.toDecimalOrNull() ?: 0.0
     val canConfirm = selected != null && description.isNotBlank() && perPackage > 0.0 && cost > 0.0 && !isSaving
 
     AlertDialog(
@@ -992,7 +993,7 @@ internal fun AddSupplierResaleProductDialog(
                             onCreate(
                                 newName,
                                 newSaleUnit,
-                                newSalePrice.replace(",", ".").toDoubleOrNull() ?: 0.0,
+                                newSalePrice.toDecimalOrNull() ?: 0.0,
                                 description, perPackage, cost, supplierItemName.trim()
                             )
                         },

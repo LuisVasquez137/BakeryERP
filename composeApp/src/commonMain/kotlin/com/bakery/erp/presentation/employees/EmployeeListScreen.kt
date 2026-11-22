@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.material3.LinearProgressIndicator
@@ -248,10 +250,7 @@ fun EmployeeListScreen(
                             Column(modifier = Modifier.fillMaxHeight().weight(0.4f)) {
                                 EmployeeTableHeader()
                                 when {
-                                    state.isLoading -> Box(
-                                        Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) { CircularProgressIndicator() }
+                                    state.isLoading && state.employees.isEmpty() -> ListSkeleton(leading = SkeletonLeading.AVATAR)
                                     displayed.isEmpty() -> Box(
                                         Modifier.fillMaxSize(),
                                         contentAlignment = Alignment.Center
@@ -307,10 +306,7 @@ fun EmployeeListScreen(
                         Column(modifier = Modifier.fillMaxSize()) {
                             EmployeeTableHeader()
                             when {
-                                state.isLoading -> Box(
-                                    Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) { CircularProgressIndicator() }
+                                state.isLoading && state.employees.isEmpty() -> ListSkeleton(leading = SkeletonLeading.AVATAR)
                                 displayed.isEmpty() -> EmployeeEmptyState(
                                     hasFilter = hasFilters,
                                     modifier = Modifier.fillMaxSize()
@@ -335,10 +331,7 @@ fun EmployeeListScreen(
                     // ── Móvil: cards ──────────────────────────────────────
                     else -> {
                         when {
-                            state.isLoading -> Box(
-                                Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) { CircularProgressIndicator() }
+                            state.isLoading && state.employees.isEmpty() -> ListSkeleton(leading = SkeletonLeading.AVATAR)
                             displayed.isEmpty() -> EmployeeEmptyState(
                                 hasFilter = hasFilters,
                                 modifier = Modifier.fillMaxSize()
@@ -361,7 +354,7 @@ fun EmployeeListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.employees.isNotEmpty())
     }
 }
 

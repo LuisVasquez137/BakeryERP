@@ -1,5 +1,8 @@
 package com.bakery.erp.presentation.transfers
 
+import androidx.compose.foundation.layout.PaddingValues
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.clickable
@@ -121,7 +124,7 @@ fun StockTransferListScreen(
     Scaffold(
         topBar = {
             BrandTopAppBar(
-                title = { Text("Traslados", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Traslados y solicitudes", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
@@ -147,15 +150,15 @@ fun StockTransferListScreen(
                     containerColor = BrandColors.Accent,
                     contentColor = BrandColors.OnAccent,
                     icon = { Icon(Icons.Default.Add, null) },
-                    text = { Text(if (canSend) "Nuevo traslado" else "Pedir") }
+                    text = { Text(when { canSend && canRequest -> "Traslado o solicitud"; canSend -> "Nuevo traslado"; else -> "Nueva solicitud" }) }
                 )
                 DropdownMenu(expanded = showNewMenu, onDismissRequest = { showNewMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Enviar a otra sucursal") },
+                        text = { Text("Traslado: enviar a otra sucursal") },
                         onClick = { showNewMenu = false; onNew() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Pedir a otra sucursal") },
+                        text = { Text("Solicitud: pedir a otra sucursal") },
                         onClick = { showNewMenu = false; onRequest() }
                     )
                 }
@@ -184,14 +187,15 @@ fun StockTransferListScreen(
                 }
                 if (state.isListLoading && state.list.isEmpty()) {
                     item {
-                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        ListSkeleton(leading = SkeletonLeading.ICON, contentPadding = PaddingValues(0.dp))
                     }
                 } else if (state.list.isEmpty()) {
                     item {
                         Text(
                             "No hay traslados en este periodo." +
-                                if (canSend) " Para mandar algo a otra sucursal, toca \"Nuevo traslado\"."
-                                else if (canRequest) " Para pedir pan molde o rosca, toca \"Pedir\"." else "",
+                                if (canSend && canRequest) " Para mandar o pedir algo a otra sucursal, toca \"Traslado o solicitud\"."
+                                else if (canSend) " Para mandar algo a otra sucursal, toca \"Nuevo traslado\"."
+                                else if (canRequest) " Para pedir pan o insumos a otra sucursal, toca \"Nueva solicitud\"." else "",
                             color = BrandColors.MutedSlate,
                             modifier = Modifier.padding(24.dp)
                         )

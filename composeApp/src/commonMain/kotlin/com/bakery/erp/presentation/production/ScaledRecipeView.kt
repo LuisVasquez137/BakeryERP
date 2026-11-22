@@ -18,7 +18,12 @@ data class ScaledRecipeView(
      * Receta por tanda (torta de leche): "2 bandejas · salen 70" en lugar de la masa total.
      * Sus filas traen [ScaledRecipeRow.displayQuantity] y no gramos.
      */
-    val batchLabel: String? = null
+    val batchLabel: String? = null,
+    /**
+     * Paso a paso de la receta (texto + foto), en orden. El panel lo abre en un modal para
+     * quien no se acuerda de un paso; vacío = la receta no tiene pasos escritos.
+     */
+    val steps: List<com.bakery.erp.model.RecipeStep> = emptyList()
 )
 
 data class ScaledRecipeRow(

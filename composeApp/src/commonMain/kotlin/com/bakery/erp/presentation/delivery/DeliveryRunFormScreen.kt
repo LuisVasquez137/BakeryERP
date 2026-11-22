@@ -563,7 +563,7 @@ private fun NoteCheckRow(
         modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) },
         shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (checked) Color(0xFFE8F5E9) else Color.White
+            containerColor = if (checked) BrandColors.SuccessSoft else Color.White
         ),
         elevation = CardDefaults.cardElevation(0.dp)
     ) {

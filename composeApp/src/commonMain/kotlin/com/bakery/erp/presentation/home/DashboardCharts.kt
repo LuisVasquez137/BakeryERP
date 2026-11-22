@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bakery.erp.ui.SkeletonBox
+import com.bakery.erp.ui.rememberShimmerBrush
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmt
 import com.bakery.erp.util.fmtMoney
@@ -345,11 +347,12 @@ private fun SmallChip(text: String, bg: Color, fg: Color) {
 
 @Composable
 private fun PlaceholderCard(modifier: Modifier) {
+    val brush = rememberShimmerBrush()
     Surface(modifier = modifier, shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 1.dp) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(140.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(BrandColors.ChartTrack))
-            Box(Modifier.width(90.dp).height(26.dp).clip(RoundedCornerShape(8.dp)).background(BrandColors.ChartTrack))
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(BrandColors.ChartTrack.copy(alpha = 0.6f)))
+            SkeletonBox(brush, Modifier.width(140.dp).height(14.dp), RoundedCornerShape(7.dp))
+            SkeletonBox(brush, Modifier.width(90.dp).height(26.dp))
+            SkeletonBox(brush, Modifier.fillMaxWidth().weight(1f), RoundedCornerShape(12.dp))
         }
     }
 }

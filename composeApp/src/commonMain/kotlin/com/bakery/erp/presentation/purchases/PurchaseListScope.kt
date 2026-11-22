@@ -51,7 +51,7 @@ import com.bakery.erp.model.SupplierDebt
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmtMoney
 
-private val DangerText = Color(0xFFB3261E)
+private val DangerText = BrandColors.ErrorStrong
 
 // ── Sucursal y proveedor, a la vista ─────────────────────────────────────────
 

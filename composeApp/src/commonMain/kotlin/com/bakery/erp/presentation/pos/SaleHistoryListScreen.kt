@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -222,9 +224,7 @@ fun SaleHistoryListScreen(
                 HorizontalDivider()
                 when {
                     state.isLoading && state.sales.isEmpty() ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        ListSkeleton(leading = SkeletonLeading.NONE, rows = 8)
                     shownOrders.isEmpty() ->
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -254,7 +254,7 @@ fun SaleHistoryListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.sales.isNotEmpty())
     }
 }
 

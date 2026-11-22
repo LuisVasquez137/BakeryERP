@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.transfers
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -135,7 +136,7 @@ fun StockTransferDetailScreen(
     var toSend by remember(t?.id, t?.status) {
         mutableStateOf<List<String>>(t?.lines?.map { it.requestedQuantity.fmtTrim(3) } ?: emptyList())
     }
-    val toSendValues = toSend.map { it.replace(',', '.').toDoubleOrNull() }
+    val toSendValues = toSend.map { it.toDecimalOrNull() }
     var confirmSend by remember { mutableStateOf(false) }
     // Lo contado, por línea. Arranca en lo enviado.
     var counted by remember(t?.id, t?.status) {
@@ -144,7 +145,7 @@ fun StockTransferDetailScreen(
     var receiveNote by remember(t?.id) { mutableStateOf("") }
     var askCancel by remember { mutableStateOf(false) }
     var confirmReceive by remember { mutableStateOf(false) }
-    val countedValues = counted.map { it.replace(',', '.').toDoubleOrNull() }
+    val countedValues = counted.map { it.toDecimalOrNull() }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -242,13 +243,15 @@ fun StockTransferDetailScreen(
                             line = line,
                             isRequested = t.isRequested,
                             canSeeValue = canSeeValue,
-                            available = if (sending) state.originProductStock[line.itemId]?.currentStock ?: 0.0 else null,
+                            available = if (!sending) null
+                                else if (line.kind == StockTransferItemKind.INGREDIENT) state.originIngredientStock[line.itemId] ?: 0.0
+                                else state.originProductStock[line.itemId]?.currentStock ?: 0.0,
                             countedText = when {
                                 sending -> toSend.getOrElse(i) { "" }
                                 receiving -> counted.getOrElse(i) { "" }
                                 else -> null
                             },
-                            fieldLabel = if (sending) "Mando" else "Llegó (${line.unit})",
+                            fieldLabel = if (sending) "Mando (${line.unit})" else "Llegó (${line.unit})",
                             onCount = { v ->
                                 val clean = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(9)
                                 if (sending) toSend = toSend.toMutableList().also { it[i] = clean }
@@ -445,7 +448,8 @@ private fun LineRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(line.itemName, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
                 if (line.requestedQuantity > 0.0) Text(
-                    "Pidieron: ${line.requestedQuantity.fmtTrim()} ${line.unit}",
+                    "Pidieron: ${line.requestedQuantity.fmtTrim()} ${line.unit}" +
+                        if (isRequested && line.displayQuantity.isNotBlank()) " (${line.displayQuantity})" else "",
                     style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate
                 )
                 available?.let {

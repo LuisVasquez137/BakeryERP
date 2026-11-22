@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -133,27 +132,46 @@ internal fun NotificationsContent(
         LazyColumn(modifier = listModifier) {
             items(notifications, key = { it.id }) { notification ->
                 val unread = isUnread(notification)
+                val colors = notification.tone().colors()
+                // El color es el tema del aviso y se queda aunque ya se haya leído (más tenue):
+                // lo nuevo se nota por el punto y el título en negrita.
                 Surface(
-                    color = if (unread) Color(0xFFEAF3F8) else Color.Transparent,
-                    shape = RoundedCornerShape(8.dp),
+                    color = if (unread) colors.soft else colors.soft.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp)
+                        .padding(vertical = 3.dp)
                         .clickable { onOpen(notification) }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 6.dp, end = 10.dp)
-                                .size(8.dp)
-                                .background(
-                                    if (unread) notification.type.accentColor() else Color.Transparent,
-                                    CircleShape
+                        Box(Modifier.padding(end = 12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(colors.strong, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    notification.icon(),
+                                    contentDescription = NotificationType.label(notification.type),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                        )
+                            }
+                            if (unread) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(11.dp)
+                                        .background(Color.White, CircleShape)
+                                        .padding(2.dp)
+                                        .background(BrandColors.Accent, CircleShape)
+                                )
+                            }
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(
                                 notification.title,
@@ -164,30 +182,20 @@ internal fun NotificationsContent(
                             Text(
                                 notification.body,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = BrandColors.MutedSlate
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 relativeTime(notification.createdAt),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
+                                color = BrandColors.MutedSlate
                             )
                         }
                     }
                 }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
             }
         }
     }
-}
-
-private fun String.accentColor(): Color = when (this) {
-    NotificationType.PRODUCT_CANCELLED_MIN_BATCH -> Color(0xFFC62828)
-    NotificationType.ORDER_IN_PRODUCTION -> Color(0xFF6A1B9A)
-    NotificationType.ORDER_IN_LOT -> Color(0xFF1565C0)
-    else -> BrandColors.AccentDeep
 }
 
 /** "hace 5 min" / "hace 2 h" / "12/08 06:40". */

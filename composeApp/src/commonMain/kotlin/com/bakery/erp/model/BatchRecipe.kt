@@ -197,9 +197,10 @@ fun Recipe.batchUsage(batches: Double, unitWeightById: Map<String, Double>): Bat
             continue
         }
         if (c.ingredientId.isEmpty()) continue
-        val g = toGramsOrNull(qty, c.ingredientUnit, unitWeightById[c.ingredientId] ?: 0.0)
+        // Yema o clara: "10 yemas" pesan 10 yemas, pero el inventario baja 10 huevos (EggPart).
+        val g = toGramsOrNull(qty, c.ingredientUnit, c.pieceWeightGrams(unitWeightById[c.ingredientId] ?: 0.0))
         if (g == null) { unconvertible += c.ingredientName; continue }
-        grams[c.ingredientId] = (grams[c.ingredientId] ?: 0.0) + g
+        grams[c.ingredientId] = (grams[c.ingredientId] ?: 0.0) + g * c.stockGramsFactor
     }
     return BatchUsage(grams, units, unconvertible.distinct())
 }

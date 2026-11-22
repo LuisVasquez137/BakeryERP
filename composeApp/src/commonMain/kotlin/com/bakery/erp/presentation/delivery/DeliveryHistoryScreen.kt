@@ -303,7 +303,7 @@ private fun HistoryRow(run: DeliveryRun, onClick: () -> Unit) {
                             }
                         },
                         colors = AssistChipDefaults.assistChipColors(
-                            containerColor = Color(0xFFFFF3E0)
+                            containerColor = BrandColors.AccentSoft
                         )
                     )
                 }
@@ -315,9 +315,9 @@ private fun HistoryRow(run: DeliveryRun, onClick: () -> Unit) {
 @Composable
 private fun StatusChipSmall(status: String) {
     val (text, fg, bg) = when (status) {
-        DeliveryRunStatus.PENDING     -> Triple("Pendiente", Color(0xFF6A1B9A), Color(0xFFF3E5F5))
-        DeliveryRunStatus.IN_PROGRESS -> Triple("En curso",   Color(0xFF1565C0), Color(0xFFE3F2FD))
-        DeliveryRunStatus.COMPLETED   -> Triple("Completada", Color(0xFF2E7D32), Color(0xFFE8F5E9))
+        DeliveryRunStatus.PENDING     -> Triple("Pendiente", BrandColors.Purple, BrandColors.PurpleSoft)
+        DeliveryRunStatus.IN_PROGRESS -> Triple("En curso",   BrandColors.Info, BrandColors.InfoSoft)
+        DeliveryRunStatus.COMPLETED   -> Triple("Completada", BrandColors.Success, BrandColors.SuccessSoft)
         DeliveryRunStatus.CANCELLED   -> Triple("Cancelada",  Color(0xFF616161), Color(0xFFEEEEEE))
         else                          -> Triple(status, Color.Gray, Color.LightGray)
     }

@@ -196,32 +196,34 @@ class FirebaseStockTransferRepository(
             ))
             return
         }
-        val prev = runCatching {
-            ingredientRepository.getBranchStocksForIngredient(companyId, line.itemId, listOf(branchId))
-                .find { it.branchId == branchId }?.currentStock
-        }.getOrNull() ?: 0.0
+        // El saldo previo lo devuelve la transacción de updateBranchStock (leerlo aparte podía
+        // salir atrasado si otra caja movía el mismo insumo a la vez). Con varios lotes, el del primero.
+        var prev: Double? = null
         if (delta < 0.0 || lots.isEmpty()) {
-            ingredientRepository.updateBranchStock(companyId, line.itemId, line.itemName, branchId, branchName, delta)
+            prev = ingredientRepository.updateBranchStock(companyId, line.itemId, line.itemName, branchId, branchName, delta)
         } else {
             lots.forEach { lot ->
-                ingredientRepository.updateBranchStock(
+                val before = ingredientRepository.updateBranchStock(
                     companyId, line.itemId, line.itemName, branchId, branchName, lot.quantity,
                     newLot = NewStockLot(
                         expiryDate = lot.expiryDate, lotCode = lot.lotCode,
                         unitCost = lot.unitCost, receivedAt = at
                     )
                 )
+                if (prev == null) prev = before
             }
             val loose = delta - lots.sumOf { it.quantity }
             if (loose > 0.0) {
-                ingredientRepository.updateBranchStock(companyId, line.itemId, line.itemName, branchId, branchName, loose)
+                val before = ingredientRepository.updateBranchStock(companyId, line.itemId, line.itemName, branchId, branchName, loose)
+                if (prev == null) prev = before
             }
         }
+        val balanceBefore = prev ?: 0.0
         ingredientRepository.addStockMovement(companyId, line.itemId, StockMovement(
             type = STOCK_TRANSFER_MOVEMENT_TYPE,
             quantity = delta,
-            balanceBefore = prev,
-            balanceAfter = (prev + delta).coerceAtLeast(0.0),
+            balanceBefore = balanceBefore,
+            balanceAfter = (balanceBefore + delta).coerceAtLeast(0.0),
             branchId = branchId,
             branchName = branchName,
             reference = transfer.id,

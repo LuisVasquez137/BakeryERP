@@ -373,6 +373,8 @@ sealed class Screen(val route: String) {
 
     // Preparaciones
     object PreparationList : Screen("preparations")
+    /** Pastelería: masa → bizcochos → pasteles. */
+    object CakeMap : Screen("preparations/cakes")
     object PreparationDetail : Screen("preparations/detail/{preparationId}") {
         fun route(preparationId: String) = "preparations/detail/$preparationId"
     }
@@ -1097,8 +1099,22 @@ fun AppNavigation(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToDetail = { id -> navController.navigate(Screen.PreparationDetail.route(id)) },
                     onNavigateToForm = { navController.navigate(Screen.PreparationForm.route()) },
+                    onNavigateToCakes = { navController.navigate(Screen.CakeMap.route) },
                     authViewModel = viewModel,
                     viewModel = preparationViewModel
+                )
+            }
+        }
+        composable(Screen.CakeMap.route) {
+            RequirePermission(state.user, Permission.VIEW_PREPARATIONS, onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.preparations.CakeMapScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenProduct = { id -> navController.navigate(Screen.ProductForm.route(id)) },
+                    onOpenPreparation = { id -> navController.navigate(Screen.PreparationDetail.route(id)) },
+                    authViewModel = viewModel,
+                    preparationViewModel = preparationViewModel,
+                    productViewModel = productViewModel,
+                    recipeViewModel = recipeViewModel
                 )
             }
         }
@@ -2137,7 +2153,10 @@ fun AppNavigation(
                     onNavigateToDetail = { id -> navController.navigate(Screen.ProductionLotDetail.route(id)) },
                     onNavigateToForm = { navController.navigate(Screen.ProductionLotForm.route()) },
                     authViewModel = viewModel,
-                    viewModel = productionViewModel
+                    viewModel = productionViewModel,
+                    productViewModel = productViewModel,
+                    documentPrinter = documentPrinter,
+                    bluetoothPrinterManager = bluetoothPrinterManager
                 )
             }
         }

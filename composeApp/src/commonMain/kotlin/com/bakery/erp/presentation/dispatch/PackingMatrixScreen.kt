@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
@@ -142,7 +143,7 @@ fun PackingMatrixContent(
     productionViewModel: ProductionViewModel
 ) {
     val state by viewModel.packingState.collectAsState()
-    val recipeRefByProductId = productionViewModel.uiState.collectAsState().value.recipeRefByProductId
+    val recipeRefByProductId = productionViewModel.uiState.collectAsState().value.groupRefs
     var showBranchOrderDialog by rememberSaveable { mutableStateOf(false) }
     var showPullDialog by rememberSaveable { mutableStateOf(false) }
     val selfNote = state.notes.firstOrNull { it.isSelfDispatch }
@@ -354,18 +355,18 @@ fun PackingMatrixContent(
         state.error?.let { err ->
             Card(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE))
+                colors = CardDefaults.cardColors(containerColor = BrandColors.ErrorSoft)
             ) {
                 Row(
                     modifier = Modifier.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.WarningAmber, null, tint = Color(0xFFB00020))
+                    Icon(Icons.Default.WarningAmber, null, tint = BrandColors.ErrorText)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB00020),
+                        color = BrandColors.ErrorText,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = { viewModel.clearPackingError() }) { Text("OK") }
@@ -837,7 +838,7 @@ private fun MatrixCell(
                         Icon(
                             Icons.Default.CheckCircle,
                             "Contado",
-                            tint = Color(0xFF2E7D32),
+                            tint = BrandColors.Success,
                             modifier = Modifier.size(26.dp)
                         )
                     } else {
@@ -868,7 +869,7 @@ private fun QuantityChip(
     onClick: () -> Unit
 ) {
     val (bg, fg, border) = when {
-        noPrice -> Triple(Color(0xFFFFEBEE), Color(0xFFB00020), Color(0xFFB00020))
+        noPrice -> Triple(BrandColors.ErrorSoft, BrandColors.ErrorText, BrandColors.ErrorText)
         isAdjusted -> Triple(Color(0xFFFFF7E6), BrandColors.AccentDeep, BrandColors.AccentDeep)
         else -> Triple(Color(0xFFEEF2F7), DeepSeaBlue, Color(0xFFCED4DA))
     }
@@ -1097,7 +1098,7 @@ private fun MobileLineRow(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
-                noPrice -> Color(0xFFFFEBEE)
+                noPrice -> BrandColors.ErrorSoft
                 checked -> Color(0xFFEAF7EC)
                 else -> Color.White
             }
@@ -1110,7 +1111,7 @@ private fun MobileLineRow(
         ) {
             IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {
                 if (checked) Icon(Icons.Default.CheckCircle, "Contado",
-                    tint = Color(0xFF2E7D32), modifier = Modifier.size(28.dp))
+                    tint = BrandColors.Success, modifier = Modifier.size(28.dp))
                 else Icon(Icons.Default.RadioButtonUnchecked, "Marcar",
                     tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(26.dp))
             }
@@ -1149,7 +1150,7 @@ private fun MobileLineRow(
                     Text(
                         "Sin precio definido — bloquea el cierre.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFB00020)
+                        color = BrandColors.ErrorText
                     )
                 }
             }
@@ -1225,7 +1226,7 @@ private fun EditPackedQuantityDialog(
     var reason by remember(target.lineId) { mutableStateOf(target.existingReason) }
     var donor by remember(target.lineId) { mutableStateOf<DonorOption?>(null) }
 
-    val parsed = qtyInput.toDoubleOrNull() ?: -1.0
+    val parsed = qtyInput.toDecimalOrNull() ?: -1.0
     val isValid = parsed >= 0.0
     val differs = parsed != target.requested
     // Mandar MENOS pide un motivo de la lista; mandar MÁS sale siempre de otra sucursal,
@@ -1594,7 +1595,7 @@ private fun CloseResultBanner(
 ) {
     val anyPending = res.pendingChecks + res.pendingPrices > 0
     val bg = if (anyPending) Color(0xFFFFF7E6) else Color(0xFFEAF7EC)
-    val fg = if (anyPending) BrandColors.AccentDeep else Color(0xFF2E7D32)
+    val fg = if (anyPending) BrandColors.AccentDeep else BrandColors.Success
     Card(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         colors = CardDefaults.cardColors(containerColor = bg)

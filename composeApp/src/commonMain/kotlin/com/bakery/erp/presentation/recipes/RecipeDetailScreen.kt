@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.bakery.erp.model.displayName
 import com.bakery.erp.model.Product
 import com.bakery.erp.model.RecipeComponent
 import com.bakery.erp.model.batchSpec
@@ -361,7 +362,7 @@ private fun ComponentDetailRow(component: RecipeComponent, isLarge: Boolean, nam
                 )
             }
             Text(
-                text = component.ingredientName,
+                text = component.displayName,
                 style = nameStyle,
                 fontWeight = if (component.isBase) FontWeight.SemiBold else FontWeight.Normal
             )

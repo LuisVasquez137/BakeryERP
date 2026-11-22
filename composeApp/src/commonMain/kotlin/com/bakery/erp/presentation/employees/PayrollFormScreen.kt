@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -116,15 +117,15 @@ fun PayrollFormScreen(
     var notes by rememberSaveable { mutableStateOf(existing?.notes ?: "") }
 
     // Auto-calculate IGSS and totals
-    val baseSalary by remember { derivedStateOf { baseSalaryStr.toDoubleOrNull() ?: 0.0 } }
-    val overtimePay by remember { derivedStateOf { overtimePayStr.toDoubleOrNull() ?: 0.0 } }
-    val tips by remember { derivedStateOf { tipsStr.toDoubleOrNull() ?: 0.0 } }
-    val advances by remember { derivedStateOf { advancesStr.toDoubleOrNull() ?: 0.0 } }
-    val bonuses by remember { derivedStateOf { bonusesStr.toDoubleOrNull() ?: 0.0 } }
-    val otherDeductions by remember { derivedStateOf { otherDeductionsStr.toDoubleOrNull() ?: 0.0 } }
-    val vacationDays by remember { derivedStateOf { vacationDaysStr.toDoubleOrNull() ?: 0.0 } }
-    val isr by remember { derivedStateOf { isrStr.toDoubleOrNull() ?: 0.0 } }
-    val severancePay by remember { derivedStateOf { severancePayStr.toDoubleOrNull() ?: 0.0 } }
+    val baseSalary by remember { derivedStateOf { baseSalaryStr.toDecimalOrNull() ?: 0.0 } }
+    val overtimePay by remember { derivedStateOf { overtimePayStr.toDecimalOrNull() ?: 0.0 } }
+    val tips by remember { derivedStateOf { tipsStr.toDecimalOrNull() ?: 0.0 } }
+    val advances by remember { derivedStateOf { advancesStr.toDecimalOrNull() ?: 0.0 } }
+    val bonuses by remember { derivedStateOf { bonusesStr.toDecimalOrNull() ?: 0.0 } }
+    val otherDeductions by remember { derivedStateOf { otherDeductionsStr.toDecimalOrNull() ?: 0.0 } }
+    val vacationDays by remember { derivedStateOf { vacationDaysStr.toDecimalOrNull() ?: 0.0 } }
+    val isr by remember { derivedStateOf { isrStr.toDecimalOrNull() ?: 0.0 } }
+    val severancePay by remember { derivedStateOf { severancePayStr.toDecimalOrNull() ?: 0.0 } }
     val igssEmployee by remember { derivedStateOf { baseSalary * IGSS_EMPLOYEE } }
     val igssEmployer by remember { derivedStateOf { baseSalary * IGSS_EMPLOYER } }
     val dailyRate by remember { derivedStateOf { baseSalary / 30.0 } }

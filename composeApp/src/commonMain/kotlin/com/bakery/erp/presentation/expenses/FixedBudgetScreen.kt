@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.expenses
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.formatPeriodLabel
@@ -404,7 +405,7 @@ fun FixedBudgetFormScreen(
         costCenter = costCenter,
         name = name.trim().replaceFirstChar { it.uppercase() },
         category = selectedCategory,
-        amount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0,
+        amount = amountText.toDecimalOrNull() ?: 0.0,
         notes = notes.trim().ifEmpty { null },
         dueDay = dueDayText.toIntOrNull()?.coerceIn(1, 31) ?: 0,
         active = true
@@ -594,7 +595,7 @@ fun FixedBudgetFormScreen(
                         var hasError = false
                         if (name.isBlank()) { nameError = true; hasError = true }
                         if (!sharedCost && selectedBranch == null) { branchError = true; hasError = true }
-                        val amount = amountText.replace(",", ".").toDoubleOrNull()
+                        val amount = amountText.toDecimalOrNull()
                         if (amount == null || amount <= 0) { amountError = true; hasError = true }
                         if (hasError) return@Button
                         viewModel.saveItem(companyId, buildItem())

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.util.toDecimalOrNull
 import kotlinx.datetime.atStartOfDayIn
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -122,9 +123,9 @@ import kotlinx.datetime.toLocalDateTime
 import com.bakery.erp.ui.theme.BrandColors.Primary as PrimaryBlue
 import com.bakery.erp.ui.theme.BrandColors
 
-private val TealAccent = Color(0xFF0D7A8C)
+private val TealAccent = BrandColors.Teal
 private val LabelColor = Color(0xFF455A64)
-private val ErrorRed = Color(0xFFB00020)
+private val ErrorRed = BrandColors.ErrorText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -464,11 +465,11 @@ private fun ProfileRow(label: String, value: String) {
 @Composable
 private fun StatusChip(status: EmployeeStatus) {
     val (bg, fg) = when (status) {
-        EmployeeStatus.ACTIVE -> Color(0xFFDCF1DC) to Color(0xFF1B5E20)
+        EmployeeStatus.ACTIVE -> Color(0xFFDCF1DC) to BrandColors.SuccessDeep
         EmployeeStatus.SUSPENDED -> Color(0xFFFFF9C4) to Color(0xFFF57F17)
         EmployeeStatus.ON_VACATION -> BrandColors.PrimaryContainer to PrimaryBlue
-        EmployeeStatus.FIRED -> Color(0xFFFFEBEE) to Color(0xFFB00020)
-        EmployeeStatus.RESIGNED -> Color(0xFFF3E5F5) to Color(0xFF6A1B9A)
+        EmployeeStatus.FIRED -> BrandColors.ErrorSoft to BrandColors.ErrorText
+        EmployeeStatus.RESIGNED -> BrandColors.PurpleSoft to BrandColors.Purple
     }
     val label = when (status) {
         EmployeeStatus.ACTIVE -> "Activo"
@@ -667,7 +668,7 @@ private fun AttendanceTableRow(record: AttendanceRecord, onDeleteManual: ((Atten
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (isLate) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surface
+            containerColor = if (isLate) BrandColors.ErrorSoft else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(1.dp),
         shape = RoundedCornerShape(6.dp)
@@ -731,10 +732,10 @@ private fun AttendanceKpiRow(records: List<AttendanceRecord>) {
     val totalHours = records.sumOf { it.hoursWorked }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AttendanceKpi("Presentes", present.toString(), Color(0xFF1B5E20), Color(0xFFDCF1DC), Modifier.weight(1f))
-        AttendanceKpi("Ausencias", absent.toString(), Color(0xFFB00020), Color(0xFFFFEBEE), Modifier.weight(1f))
+        AttendanceKpi("Presentes", present.toString(), BrandColors.SuccessDeep, Color(0xFFDCF1DC), Modifier.weight(1f))
+        AttendanceKpi("Ausencias", absent.toString(), BrandColors.ErrorText, BrandColors.ErrorSoft, Modifier.weight(1f))
         AttendanceKpi("Tardanzas", lateCount.toString(), Color(0xFFF57F17), Color(0xFFFFF9C4), Modifier.weight(1f))
-        AttendanceKpi("Horas", totalHours.fmt(0), TealAccent, Color(0xFFD4EFF3), Modifier.weight(1f))
+        AttendanceKpi("Horas", totalHours.fmt(0), TealAccent, BrandColors.TealSoft, Modifier.weight(1f))
     }
 }
 
@@ -760,7 +761,7 @@ private fun AttendanceKpi(label: String, value: String, fg: Color, bg: Color, mo
 private fun TodayAttendanceCard(record: AttendanceRecord) {
     val isClosed = record.clockOut > 0
     val cardColor = if (isClosed) Color(0xFFDCF1DC) else BrandColors.PrimaryContainer
-    val accentColor = if (isClosed) Color(0xFF1B5E20) else PrimaryBlue
+    val accentColor = if (isClosed) BrandColors.SuccessDeep else PrimaryBlue
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -805,7 +806,7 @@ private fun AttendanceRecordCard(record: AttendanceRecord, onDeleteManual: ((Att
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (isLate) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surface
+            containerColor = if (isLate) BrandColors.ErrorSoft else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(1.dp),
         shape = RoundedCornerShape(8.dp)
@@ -940,11 +941,11 @@ private fun AddAttendanceDayDialog(
 }
 
 private fun attendanceTypeColor(type: AttendanceType) = when (type) {
-    AttendanceType.PRESENT -> Color(0xFF1B5E20)
-    AttendanceType.ABSENT -> Color(0xFFB00020)
+    AttendanceType.PRESENT -> BrandColors.SuccessDeep
+    AttendanceType.ABSENT -> BrandColors.ErrorText
     AttendanceType.HALF_DAY -> Color(0xFFF57F17)
     AttendanceType.VACATION -> PrimaryBlue
-    AttendanceType.SICK_LEAVE -> Color(0xFF6A1B9A)
+    AttendanceType.SICK_LEAVE -> BrandColors.Purple
     AttendanceType.HOLIDAY -> TealAccent
 }
 
@@ -987,11 +988,11 @@ private fun PayrollTab(
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF1B5E20), modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.CheckCircle, null, tint = BrandColors.SuccessDeep, modifier = Modifier.size(20.dp))
                                     Text(
                                         "Vacaciones disponibles desde ${formatEmployeeDate(employee.hireDate + oneYearMs)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF1B5E20)
+                                        color = BrandColors.SuccessDeep
                                     )
                                 }
                             }
@@ -1058,7 +1059,7 @@ private fun PayrollRecordCard(
     val statusColor = when (record.status) {
         PayrollStatus.DRAFT -> Color(0xFFF57F17)
         PayrollStatus.APPROVED -> PrimaryBlue
-        PayrollStatus.PAID -> Color(0xFF1B5E20)
+        PayrollStatus.PAID -> BrandColors.SuccessDeep
     }
     val statusLabel = when (record.status) {
         PayrollStatus.DRAFT -> "Borrador"
@@ -1315,11 +1316,11 @@ private val historyEventLabels = mapOf(
 )
 
 private fun historyEventColor(type: HistoryEventType) = when (type) {
-    HistoryEventType.PAYMENT -> Color(0xFF1B5E20)
-    HistoryEventType.ADVANCE -> Color(0xFF2E7D32)
-    HistoryEventType.INFRACTION -> Color(0xFFB00020)
+    HistoryEventType.PAYMENT -> BrandColors.SuccessDeep
+    HistoryEventType.ADVANCE -> BrandColors.Success
+    HistoryEventType.INFRACTION -> BrandColors.ErrorText
     HistoryEventType.WARNING -> Color(0xFFF57F17)
-    HistoryEventType.SUSPENSION -> Color(0xFF6A1B9A)
+    HistoryEventType.SUSPENSION -> BrandColors.Purple
     HistoryEventType.REINSTATEMENT -> Color(0xFF0D47A1)
     HistoryEventType.LEAVE_PERMIT -> Color(0xFF00695C)
     HistoryEventType.POSITION_CHANGE -> BrandColors.Primary
@@ -1586,7 +1587,7 @@ private fun AddHistoryEntryDialog(
                         EmployeeHistoryEntry(
                             type = selectedType,
                             description = description.trim(),
-                            amount = if (showAmount) amountStr.toDoubleOrNull() else null,
+                            amount = if (showAmount) amountStr.toDecimalOrNull() else null,
                             date = selectedDateMillis ?: Clock.System.now().toEpochMilliseconds()
                         )
                     )

@@ -74,8 +74,12 @@ internal fun DocumentPrintButton(
     contentDescription: String,
     emptyMessage: String = "No hay nada que imprimir.",
     tint: Color = Color.White,
-    /** Se evalúa al tocar el botón, para imprimir siempre el estado más reciente. */
-    buildDocument: () -> com.bakery.erp.domain.PrintableDocument?
+    /**
+     * Se evalúa al tocar el botón, para imprimir siempre el estado más reciente. Es suspend
+     * porque desde la lista de lotes hay que leer el lote antes de armar el papel; mientras,
+     * el botón muestra su ruedita.
+     */
+    buildDocument: suspend () -> com.bakery.erp.domain.PrintableDocument?
 ) {
     val scope = rememberCoroutineScope()
     var isPrinting by remember { mutableStateOf(false) }
@@ -83,13 +87,14 @@ internal fun DocumentPrintButton(
     var showPicker by remember { mutableStateOf(false) }
 
     fun doPrint() {
-        val document = buildDocument()
-        if (document == null) {
-            scope.launch { snackbarHostState.showSnackbar(emptyMessage) }
-            return
-        }
         isPrinting = true
         scope.launch {
+            val document = runCatching { buildDocument() }.getOrNull()
+            if (document == null) {
+                isPrinting = false
+                snackbarHostState.showSnackbar(emptyMessage)
+                return@launch
+            }
             val result = documentPrinter.print(document)
             isPrinting = false
             result
@@ -215,7 +220,7 @@ private fun PrintTargetOption(
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF3F8))
+        colors = CardDefaults.cardColors(containerColor = BrandColors.PrimarySoft)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth(),

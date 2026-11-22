@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.preparationbatches
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -366,7 +367,7 @@ internal fun FinishBakeDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                onConfirm(values.mapValues { it.value.replace(',', '.').toDoubleOrNull() ?: 0.0 })
+                onConfirm(values.mapValues { it.value.toDecimalOrNull() ?: 0.0 })
             }) { Text("Anotar", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }

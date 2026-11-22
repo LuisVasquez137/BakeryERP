@@ -182,7 +182,7 @@ fun FinancialReportScreen(
                                 Text(
                                     "Sin compras registradas este mes.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF607585)
+                                    color = BrandColors.MutedBlueGray
                                 )
                             } else {
                                 PnLLine("Total comprado", state.purchases.total, isPositive = null)
@@ -252,7 +252,7 @@ fun FinancialReportScreen(
                     item {
                         ReportSection(title = "Gastos por categoría") {
                             if (state.expenses.byCategory.isEmpty()) {
-                                Text("Sin gastos registrados para este mes.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF607585))
+                                Text("Sin gastos registrados para este mes.", style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedBlueGray)
                             } else {
                                 HorizontalBars(
                                     items = state.expenses.byCategory.entries
@@ -266,7 +266,7 @@ fun FinancialReportScreen(
                     item {
                         ReportSection(title = "Por sucursal") {
                             if (state.expenses.byBranch.isEmpty() && state.sales.byBranch.isEmpty()) {
-                                Text("Sin datos por sucursal.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF607585))
+                                Text("Sin datos por sucursal.", style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedBlueGray)
                             } else {
                                 val ingresosPorBranch = state.sales.byBranch.associate { it.branchId to (it.branchName to it.total) }
                                 val gastosPorBranch = state.expenses.byBranch.associate { it.branchId to (it.branchName to it.total) }
@@ -288,7 +288,7 @@ fun FinancialReportScreen(
                     item {
                         ReportSection(title = "Mermas del mes") {
                             if (state.merma.byReason.isEmpty()) {
-                                Text("Sin mermas registradas.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF607585))
+                                Text("Sin mermas registradas.", style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedBlueGray)
                             } else {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     state.merma.byReason.entries
@@ -364,13 +364,13 @@ private fun BreakdownRow(label: String, amount: Double, hint: String) {
                 style = MaterialTheme.typography.bodyMedium
             )
         }
-        Text(hint, style = MaterialTheme.typography.labelSmall, color = Color(0xFF607585))
+        Text(hint, style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedBlueGray)
     }
 }
 
 @Composable
 private fun ReportNote(text: String) {
-    Text(text, style = MaterialTheme.typography.labelSmall, color = Color(0xFF607585))
+    Text(text, style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedBlueGray)
 }
 
 @Composable
@@ -397,7 +397,7 @@ private fun BranchPnLRow(name: String, ingreso: Double, gasto: Double, utilidad:
         Text(
             text = "Ingresos Q ${ingreso.fmtMoney()}  ·  Gastos Q ${gasto.fmtMoney()}",
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF607585)
+            color = BrandColors.MutedBlueGray
         )
     }
 }

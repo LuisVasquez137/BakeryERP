@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -68,7 +69,7 @@ fun CashTransferDialog(
     }
 
     val target = state.openSessionsForTransfer.firstOrNull { it.id == selectedTargetId }
-    val amount = amountText.toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     // Efectivo disponible en la caja origen (sesión abierta).
     val availableCash = currentSession.expectedCashNow
     val exceedsAvailable = amount > availableCash

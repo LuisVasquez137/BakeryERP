@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -227,8 +228,8 @@ private fun ServiceLineDialog(
     // que hay que acordarse de alimentar no se alimenta. Se apaga para lo de una sola vez.
     var saveToCatalog by remember { mutableStateOf(true) }
 
-    val parsedAmount = amount.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val parsedQty = quantity.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+    val parsedAmount = amount.toDecimalOrNull() ?: 0.0
+    val parsedQty = quantity.toDecimalOrNull()?.takeIf { it > 0.0 } ?: 1.0
     val valid = concept.isNotBlank() && parsedAmount > 0.0
 
     // Lo que ya se le compra a este proveedor, primero. Al teclear se filtra: son sugerencias

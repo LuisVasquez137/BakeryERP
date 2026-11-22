@@ -67,7 +67,7 @@ import com.bakery.erp.ui.theme.BrandColors.Ivory as WarmIvory
 import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

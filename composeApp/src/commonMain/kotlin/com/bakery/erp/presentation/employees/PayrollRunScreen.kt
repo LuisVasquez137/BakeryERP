@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -280,7 +281,7 @@ private fun MoneyField(label: String, value: Double, modifier: Modifier, onValue
         value = text,
         onValueChange = { v ->
             text = v.filter { it.isDigit() || it == '.' }
-            onValue(text.toDoubleOrNull() ?: 0.0)
+            onValue(text.toDecimalOrNull() ?: 0.0)
         },
         label = { Text(label) },
         prefix = { Text("Q") },
@@ -475,8 +476,8 @@ private fun VacationDialog(
     var paidBefore by remember { mutableStateOf(false) }
     var paidOn by remember { mutableStateOf<LocalDate?>(null) }
     var showPicker by remember { mutableStateOf(false) }
-    val days = daysText.toDoubleOrNull() ?: 0.0
-    val amount = amountText.toDoubleOrNull() ?: 0.0
+    val days = daysText.toDecimalOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     val igss = if (row.employee.igssAffiliated) amount * IGSS_EMPLOYEE_RATE else 0.0
     if (showPicker) {
         val dp = rememberDatePickerState()
@@ -726,10 +727,10 @@ private fun SettingsDialog(current: PayrollSettings, onDismiss: () -> Unit, onSa
         confirmButton = {
             Button(onClick = {
                 onSave(current.copy(
-                    minimumWage = min.toDoubleOrNull() ?: 0.0,
-                    incentiveBonus = bonus.toDoubleOrNull() ?: 0.0,
-                    aguinaldoAgreed = agu.toDoubleOrNull() ?: 0.0,
-                    bono14Agreed = b14.toDoubleOrNull() ?: 0.0
+                    minimumWage = min.toDecimalOrNull() ?: 0.0,
+                    incentiveBonus = bonus.toDecimalOrNull() ?: 0.0,
+                    aguinaldoAgreed = agu.toDecimalOrNull() ?: 0.0,
+                    bono14Agreed = b14.toDecimalOrNull() ?: 0.0
                 ))
             }) { Text("Guardar") }
         },

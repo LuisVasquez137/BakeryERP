@@ -173,7 +173,7 @@ fun ProductionReportScreen(
                                                 Text(
                                                     "${sh.lotsCount} lotes",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF607585)
+                                                    color = BrandColors.MutedBlueGray
                                                 )
                                             }
                                             Column(horizontalAlignment = Alignment.End) {
@@ -213,7 +213,7 @@ fun ProductionReportScreen(
                                             Text(
                                                 "${row.produced.toInt()} / ${row.planned.toInt()}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFF607585),
+                                                color = BrandColors.MutedBlueGray,
                                                 modifier = Modifier.padding(end = 10.dp)
                                             )
                                             DiffBadge(row.diffPct)
@@ -262,7 +262,7 @@ fun ProductionReportScreen(
                                                         }
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF607585)
+                                                    color = BrandColors.MutedBlueGray
                                                 )
                                             }
                                             Text(
@@ -307,7 +307,7 @@ fun ProductionReportScreen(
                                                 Text(
                                                     "${sm.rhythmLabel()} · ${sm.issueCount} registros",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF607585)
+                                                    color = BrandColors.MutedBlueGray
                                                 )
                                             }
                                             Text(
@@ -343,7 +343,7 @@ fun ProductionReportScreen(
                                                 Text(
                                                     "${b.notesCount} notas · ${b.discrepancyCount} con discrepancia",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF607585)
+                                                    color = BrandColors.MutedBlueGray
                                                 )
                                             }
                                             Text(
@@ -365,7 +365,7 @@ fun ProductionReportScreen(
                                                 Text(
                                                     DiscrepancyType.label(type).ifEmpty { type },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF607585)
+                                                    color = BrandColors.MutedBlueGray
                                                 )
                                                 Text(
                                                     "${stat.occurrences} · ${stat.units.toInt()} u",

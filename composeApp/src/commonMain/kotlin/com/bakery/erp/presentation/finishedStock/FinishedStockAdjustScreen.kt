@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.finishedStock
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -125,7 +126,7 @@ fun FinishedStockAdjustScreen(
     val option = remember(selectedOption) {
         MOVEMENT_OPTIONS.firstOrNull { it.label == selectedOption } ?: MOVEMENT_OPTIONS.first()
     }
-    val qty = quantityInput.toDoubleOrNull() ?: 0.0
+    val qty = quantityInput.toDecimalOrNull() ?: 0.0
     val signedDelta = qty * option.signFactor
     val newStock = (productStock?.currentStock ?: 0.0) + signedDelta
     val exceedsStock = option.signFactor < 0 && qty > (productStock?.currentStock ?: 0.0)
@@ -314,7 +315,7 @@ fun FinishedStockAdjustScreen(
                                 qty <= 0 -> {}
                                 exceedsStock -> Text(
                                     "Excede el stock actual (${productStock?.currentStock?.fmt(0)} unidades).",
-                                    color = Color(0xFFB00020)
+                                    color = BrandColors.ErrorText
                                 )
                                 else -> Text(
                                     "Nuevo stock: ${newStock.fmt(0)} unidades",

@@ -2101,4 +2101,4 @@ private fun List<CartLine>.packagingCounts(): Map<String, Double> =
     filter { it.isPackaging }.associate { it.packagingItemId to it.quantity }
 
 /** Naranja pálido del destello: más marcado que `AccentSoft` para que el renglón nuevo se note. */
-private val CartFlashColor = Color(0xFFFFE0B2)
+private val CartFlashColor = BrandColors.AccentSoftStrong

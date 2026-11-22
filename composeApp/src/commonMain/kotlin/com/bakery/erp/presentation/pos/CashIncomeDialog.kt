@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,7 +67,7 @@ fun CashIncomeDialog(
     // Sin elegir a propósito (ver arriba): null hasta que la cajera toque uno.
     var fromGeneral by remember { mutableStateOf<Boolean?>(null) }
 
-    val amount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     val valid = amount > 0.0 && reason.isNotBlank() && fromGeneral != null
 
     AlertDialog(

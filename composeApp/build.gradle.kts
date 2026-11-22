@@ -148,8 +148,8 @@ android {
         applicationId = "com.bakery.erp"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 46
-        versionName = "46"
+        versionCode = 49
+        versionName = "49"
     }
     packaging {
         resources {

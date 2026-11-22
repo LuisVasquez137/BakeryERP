@@ -8,6 +8,22 @@
 
 - `groupByMasa(items, recipeIdOf, recipeNameOf, nameOf, groupOrderIndex, itemOrderIndex)` — genérico; lo usan el form de pedido (pasos 2 y 3), el tab Consolidado, la lista consolidada del lote y la orden de producción.
 - Lo que no tiene receta cae en "Otros productos" **al final**.
+- **Grupo sin receta (21 nov 2026)**: los pasteles no tienen receta (la masa la pone el bizcocho) y
+  salían todos en "Otros productos" en el pedido, consolidado, hoja impresa y despacho; solo el
+  detalle del lote los agrupaba por bizcocho. Ahora `buildMasaGroupRefs` (en `MasaGrouping.kt`,
+  `MasaGroupRefsTest`) arma `ProductionUiState.masaGroupRefByProductId`: receta → masa del bizcocho
+  (`bake:{batterId}`, misma clave del lote) → grupo del producto base si es porción/presentación →
+  categoría (`cat:Pastelería|Repostería|Confitería`) → "Otros productos". Panadería sin receta se
+  queda en "Otros" a propósito: ahí se nota que falta su "Productos que genera".
+  - **Es solo para la vista.** `recipeRefByProductId` sigue siendo el de recetas reales (tandas,
+    líneas del lote, escalar, masas del pedido especial). Las pantallas agrupan con
+    `state.groupRefs` (el de grupos, o el de recetas mientras carga).
+  - Para saber el bizcocho hacen falta productos y preparaciones: el VM lee preparaciones una vez
+    y, si ninguna pantalla le pasó productos (`updateProductsCache`), los lee por
+    `ProductRepository` (dependencia nueva del VM, solo para esto). `updateProductsCache` recalcula.
+  - En el **detalle del lote** el grupo `bake:` solo sale de la hoja de bizcochos cargada
+    (`batterOf`), porque tocarlo abre el diálogo de horneado; del mapa de respaldo solo se toman
+    los de categoría. En la hoja impresa desde la lista sí se usa el mapa completo.
 - `recipeOrderIndexFrom(productSortOrder, recipeIdOfProduct)` traduce el orden guardado **por producto** a orden **por masa**: la posición de una masa es la del primero de sus productos. Subir "Barcas" sube toda la hojaldre. Se eligió esto en vez de un segundo campo `recipeSortOrder` para no duplicar configuración ni migrar la existente.
 
 ### Pedidos especiales — pan fuera de catálogo, misma masa
@@ -84,6 +100,33 @@ hornea. Botón de impresora en el TopAppBar de `ProductionLotDetailScreen`
   `ProductionOrderPrintTest` verifica anchos, no contenido: ése es el modo de fallo real.
 - En hoja (`buildProductionOrderHtml`) la cantidad va en 34pt y cada masa lleva casilla
   de "Hecho" — en papel el avance se marca con lápiz.
+- **Nada se recorta en 58 mm (20 nov 2026).** `padBetween` truncaba el nombre cuando no cabía
+  junto a la cantidad, y el título de masa iba con `take(cols / 2)`: en rollo de 58 mm
+  ("Cuadrados de piña con azúcar glass") el panadero no sabía cuál pan era. Ahora
+  `padBetweenWrapped` baja el nombre a varias líneas y deja la cantidad pegada a la derecha
+  de la **última**; título de masa, sucursal y turno usan `wrapToWidth`. Las pruebas viejas
+  que pedían el recorte se cambiaron a "cada renglón cabe y no se pierde texto".
+- **Imprimir desde la lista de lotes (20 nov 2026).** La encargada deja la orden impresa sin
+  abrir el lote: ícono de impresora en cada tarjeta de `ProductionLotListScreen` (solo con
+  `MANAGE_PRODUCTION_LOTS`, no en anulados). `ProductionViewModel.loadLotForPrint` lee lote +
+  líneas + orden de la planta + recetas de una vez (sin listener) y el papel se arma con las
+  mismas `buildLotMasaGroups` + `buildProductionOrderPrintData` del detalle: sale idéntico.
+  Única diferencia: los pasteles sobre bizcocho sin receta propia no se agrupan por la masa
+  del bizcocho (eso necesita la hoja de bizcochos, que solo se carga dentro del lote).
+  `DocumentPrintButton.buildDocument` pasó a `suspend` para poder leer antes de imprimir.
+
+### Paso a paso encima de la receta escalada (20 nov 2026)
+
+`ScaledRecipeView.steps` trae los pasos de la receta (texto + foto, ya venían en
+`recipesById` porque `getRecipe` lee la subcolección `steps`). Si hay, la tarjeta azul del
+`ScaledRecipePanel` muestra "Ver paso a paso (n)" y abre `RecipeStepsDialog`: modal con
+scroll, letra grande, foto que se toca para ampliar. Va en el panel y no en cada pantalla,
+así sale en todo lo que usa la receta escalada (lote de pan y pachería, por tanda, "¿Qué
+pasó?"). El bizcocho no tiene pasos (es preparación, no receta).
+
+El **tiempo de amasado** ahora también se pide en recetas por tanda (antes el form lo
+escondía junto con el mínimo de amasadora); la tarjeta de masa del lote ya mostraba el timer
+para cualquier receta con tiempo.
 
 ### Peso en crudo — dato del que cuelga todo
 
@@ -717,6 +760,13 @@ sábado anterior y puede cambiar hasta el martes (jueves) y hasta el jueves (sá
 - **Hoja semanal** (`PacheriaOrderScreen`, botón "Pedido de paches" en Pedidos de Producción):
   fila por sabor, columna por día; vacío = cancela el pedido de ese día. `save()` revalida cierre y
   lote con datos frescos antes de escribir.
+  **Sin internet (20 nov 2026)**: cada día se guarda con `queuePacheriaOrder` (un `WriteBatch`
+  encabezado+líneas+borrados; cancelar = solo estado con merge). Con `set()` uno por uno, sin señal
+  la hoja quedaba en "Guardando…" (y al volver a entrar, porque el VM es compartido) y las líneas
+  ni se encolaban. Ahora se espera 6 s al servidor y se suelta la hoja con "quedó en este
+  teléfono"; el acuse llega después ("Pedido de paches subido"). Cambiar de sucursal/cliente vacía
+  la hoja antes de leer y cancela la lectura anterior (se veían los números de Jardines con La
+  Esperanza elegida).
 - **Pacheras** (`PacheriaScreen`, módulo "Pachería", permiso `MAKE_PACHES`): próximos días con lo
   pedido por sabor y sucursal; "Armar lote" = `ProductionViewModel.createAreaLot` (junta pedidos
   pendientes del área y día, `consolidateOrderLines`, lote sin turno). Luego es la Lista de

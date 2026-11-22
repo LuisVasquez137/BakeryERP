@@ -32,9 +32,15 @@ import dev.gitlive.firebase.firestore.toMilliseconds
 import dev.gitlive.firebase.firestore.where
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.TimeZone
@@ -293,6 +299,48 @@ class FirebaseProductionRepository(
         }
         recordOrderInPattern(companyId, final, lines)
     }
+
+    /**
+     * Pedido de paches de un día en UN solo paquete: encabezado + líneas + borrar las que ya no
+     * van (o, si [order] viene CANCELLED, solo el estado). 20 nov 2026: con set() uno por uno,
+     * sin internet el primero se quedaba esperando al servidor, las líneas ni se escribían y la
+     * hoja quedaba en "Guardando…" hasta volver la señal. El paquete queda aplicado en el
+     * teléfono al llamar commit(); lo que devuelve es la espera del acuse del servidor.
+     */
+    override suspend fun queuePacheriaOrder(
+        companyId: String,
+        order: ProductionOrder,
+        lines: List<ProductionOrderLine>,
+        knownLineIds: Set<String>
+    ): Deferred<Unit> {
+        require(order.id.isNotEmpty()) { "queuePacheriaOrder requiere un id de pedido" }
+        val ref = ordersCol(companyId).document(order.id)
+        val now = Clock.System.now().toEpochMilliseconds()
+        val batch = firestore.batch()
+        if (order.status == ProductionOrderStatus.CANCELLED) {
+            // Parcial: no pisa campos que este teléfono no conoce (ver updateOrderStatus).
+            batch.set(ref, firestoreSafeOf("status" to order.status, "updatedAt" to now), merge = true)
+        } else {
+            batch.set(ref, order.copy(
+                lineCount = lines.size,
+                updatedAt = now,
+                createdAt = if (order.createdAt == 0L) now else order.createdAt
+            ).toOrderMap())
+            // Las líneas que tenía: del servidor si contesta rápido, si no las que ya se leyeron.
+            val existingIds = withTimeoutOrNull(3_000L) {
+                runCatching { orderLinesCol(companyId, order.id).get().documents.map { it.id } }.getOrNull()
+            }?.toSet().orEmpty() + knownLineIds
+            lines.forEach { line ->
+                batch.set(orderLinesCol(companyId, order.id).document(line.id), line.toOrderLineMap())
+            }
+            (existingIds - lines.map { it.id }.toSet()).forEach { obsolete ->
+                batch.delete(orderLinesCol(companyId, order.id).document(obsolete))
+            }
+        }
+        return uploadScope.async(start = CoroutineStart.UNDISPATCHED) { batch.commit() }
+    }
+
+    private val uploadScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private fun orderAdjustmentsCol(companyId: String) =
         firestore.collection("companies/$companyId/orderAdjustments")

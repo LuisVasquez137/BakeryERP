@@ -34,6 +34,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +57,8 @@ private fun formatWeight(grams: Double): String = formatBakerWeight(grams)
 
 /** "≈ 6 u" / "≈ 10.6 u" — lo que el panadero cuenta, al lado de lo que pesa. */
 private fun formatCount(qty: Double, unit: String): String {
-    val label = if (unit == "docena") "doc" else "u"
+    // "yemas"/"claras" se leen tal cual: el panadero cuenta yemas, no huevos.
+    val label = when (unit) { "docena" -> "doc"; "unidad", "" -> "u"; else -> unit }
     return "≈ ${qty.fmtTrim(1)} $label"
 }
 
@@ -89,6 +94,10 @@ fun ScaledRecipePanel(
     val hasSponge = sponge != null
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
+    var showSteps by remember(view.productName) { mutableStateOf(false) }
+    if (showSteps) {
+        RecipeStepsDialog(recipeName = view.productName, steps = view.steps, onDismiss = { showSteps = false })
+    }
 
     Box(modifier = modifier.fillMaxWidth().background(Ivory)) {
         Column(
@@ -123,6 +132,35 @@ fun ScaledRecipePanel(
                             color = Color.White.copy(alpha = 0.82f),
                             modifier = Modifier.padding(top = 4.dp)
                         )
+                        // Paso a paso en un modal encima: va en la tarjeta de la masa porque es
+                        // lo primero que se ve, y no hay que bajar hasta el final de la tabla.
+                        if (view.steps.isNotEmpty()) {
+                            Surface(
+                                onClick = { showSteps = true },
+                                shape = RoundedCornerShape(50),
+                                color = Color.White,
+                                modifier = Modifier.padding(top = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.MenuBook,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        "Ver paso a paso (${view.steps.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryBlue
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (onClose != null) {
                         IconButton(
@@ -188,7 +226,7 @@ fun ScaledRecipePanel(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         IngredientHeader(quantityTitle)
-                        HorizontalDivider(color = Color(0xFFE0E0E0))
+                        HorizontalDivider(color = BrandColors.DividerGray)
                         view.rows.forEachIndexed { idx, row ->
                             if (idx > 0) HorizontalDivider(color = Color(0xFFF0F0F0))
                             IngredientRow(row = row, zebra = idx % 2 == 1)
@@ -337,7 +375,7 @@ private fun RecipeSectionCard(
                 )
             }
             IngredientHeader(quantityTitle)
-            HorizontalDivider(color = Color(0xFFE0E0E0))
+            HorizontalDivider(color = BrandColors.DividerGray)
             rows.forEachIndexed { idx, row ->
                 if (idx > 0) HorizontalDivider(color = Color(0xFFF0F0F0))
                 IngredientRow(row = row, zebra = idx % 2 == 1)

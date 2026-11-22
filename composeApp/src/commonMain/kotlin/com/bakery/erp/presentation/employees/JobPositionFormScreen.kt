@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -334,8 +335,8 @@ private fun JobPositionFormContent(
                             department = department.trim(),
                             responsibilities = responsibilities.map { it.trim() }.filter { it.isNotBlank() },
                             requirements = requirements.map { it.trim() }.filter { it.isNotBlank() },
-                            minSalary = if (canSeeSalary) minSalaryStr.toDoubleOrNull() ?: 0.0 else existing?.minSalary ?: 0.0,
-                            maxSalary = if (canSeeSalary) maxSalaryStr.toDoubleOrNull() ?: 0.0 else existing?.maxSalary ?: 0.0,
+                            minSalary = if (canSeeSalary) minSalaryStr.toDecimalOrNull() ?: 0.0 else existing?.minSalary ?: 0.0,
+                            maxSalary = if (canSeeSalary) maxSalaryStr.toDecimalOrNull() ?: 0.0 else existing?.maxSalary ?: 0.0,
                             active = active,
                             createdAt = existing?.createdAt ?: 0L
                         )

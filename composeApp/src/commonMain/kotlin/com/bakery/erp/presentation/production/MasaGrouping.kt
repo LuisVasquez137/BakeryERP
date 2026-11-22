@@ -1,5 +1,10 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.model.Preparation
+import com.bakery.erp.model.Product
+import com.bakery.erp.model.cakeBases
+import com.bakery.erp.presentation.preparationbatches.BAKE_GROUP_PREFIX
+
 /**
  * Agrupado por masa, compartido por todas las pantallas del flujo de producción.
  *
@@ -61,6 +66,65 @@ internal fun <T> groupByMasa(
         title = NO_RECIPE_TITLE,
         items = withoutRecipe.sortedBy { nameOf(it) }
     )
+}
+
+/** Prefijo de la clave de grupo por categoría (no choca con un recipeId ni con `bake:`). */
+internal const val CATEGORY_GROUP_PREFIX = "cat:"
+
+/**
+ * Categorías que, sin receta ni bizcocho, se juntan bajo su nombre en vez de "Otros productos".
+ * Panadería queda fuera a propósito: un pan sin receta es que le falta su "Productos que genera",
+ * y en "Otros productos" se nota.
+ */
+internal val CATEGORY_GROUPS = setOf("Pastelería", "Repostería", "Confitería")
+
+/**
+ * Grupo en que se ve cada producto en el pedido, el consolidado, la hoja del panadero y el
+ * despacho. Solo ordena la vista: **no** sirve para escalar recetas ni para armar líneas de lote
+ * (para eso está [recipeRefs], que solo tiene recetas reales).
+ *
+ * En orden:
+ * 1. Su receta ([recipeRefs]).
+ * 2. Pastel sobre bizcocho → la masa del bizcocho (`bake:{batterId}`, la misma clave del lote).
+ * 3. Porción o presentación de otro producto → el grupo de ese producto.
+ * 4. Pastelería/Repostería/Confitería → su categoría.
+ * 5. Nada → "Otros productos" (no queda en el mapa).
+ */
+internal fun buildMasaGroupRefs(
+    recipeRefs: Map<String, RecipeRef>,
+    products: Collection<Product>,
+    preparations: Collection<Preparation>
+): Map<String, RecipeRef> {
+    val prepsById = preparations.associateBy { it.id }
+    val productsById = products.associateBy { it.id }
+
+    fun ownGroup(p: Product): RecipeRef? {
+        recipeRefs[p.id]?.let { return it }
+        for (base in p.cakeBases(prepsById)) {
+            val mold = prepsById[base.preparationId] ?: continue
+            if (mold.batterPreparationId.isEmpty()) continue
+            val name = prepsById[mold.batterPreparationId]?.name?.takeIf { it.isNotBlank() }
+                ?: mold.batterPreparationName.ifBlank { mold.name }
+            return RecipeRef(BAKE_GROUP_PREFIX + mold.batterPreparationId, name)
+        }
+        return null
+    }
+
+    fun categoryGroup(p: Product): RecipeRef? =
+        p.category.takeIf { it in CATEGORY_GROUPS }?.let { RecipeRef(CATEGORY_GROUP_PREFIX + it, it) }
+
+    val result = recipeRefs.toMutableMap()
+    products.forEach { p ->
+        if (p.id in result) return@forEach
+        val parent = (p.portionOfProductId.ifEmpty { p.stockFromProductId })
+            .takeIf { it.isNotEmpty() && it != p.id }?.let { productsById[it] }
+        val ref = ownGroup(p)
+            ?: parent?.let { ownGroup(it) }
+            ?: categoryGroup(p)
+            ?: parent?.let { categoryGroup(it) }
+        if (ref != null) result[p.id] = ref
+    }
+    return result
 }
 
 /**

@@ -134,7 +134,7 @@ exports.ingestExternalSale = require("./externalSales").ingestExternalSale;
 // Pan asignado a un platillo después de venderse: pone al día las cuentas de hoy.
 exports.applyDishBreadToToday = require("./restaurantDishSync").applyDishBreadToToday;
 
-// Traslado que lleva 2 horas sin recibirse: aviso al dueño. Ver transferOverdue.js.
+// Traslado sin recibir 2 días después de cuando tocaba: aviso al dueño. Ver transferOverdue.js.
 exports.avisarTrasladosSinRecibir = require("./transferReminders").avisarTrasladosSinRecibir;
 
 // Conteo de pan terminado que lleva 30 min sin cerrar: aviso al Supervisor. Ver countUnclosed.js.

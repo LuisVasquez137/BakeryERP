@@ -218,7 +218,7 @@ val appModule = module {
     single { IngredientViewModel(get(), get(), get()) }
     single { PlantIssueViewModel(get(), get(), get()) }
     single { PurchaseViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    single { ProductionViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { ProductionViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { NotificationViewModel(get(), get()) }
     single { DispatchViewModel(get(), get(), get(), get(), get(), get(), get()) }
     single { DeliveryViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }

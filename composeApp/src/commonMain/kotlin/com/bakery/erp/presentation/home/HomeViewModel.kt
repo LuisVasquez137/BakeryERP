@@ -156,7 +156,10 @@ class HomeViewModel(
             val ownerKey = homeShortcutOwnerKey(employee?.id ?: user.operatorEmployeeId, user.id)
             shortcutOwnerKey = ownerKey
             shortcutCompanyId = user.orgId
+            // Los accesos se guardan por título: "Traslados" pasó a "Traslados y solicitudes" (19 nov 2026).
             val shortcuts = shortcutRepository.getShortcuts(user.orgId, ownerKey)
+                .map { if (it == "Traslados") "Traslados y solicitudes" else it }
+                .distinct()
             _uiState.update {
                 it.copy(profileEmployee = employee, shortcuts = shortcuts, shortcutsLoaded = true)
             }

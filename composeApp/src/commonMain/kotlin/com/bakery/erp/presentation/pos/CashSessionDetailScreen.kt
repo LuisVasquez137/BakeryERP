@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.ui.text.input.KeyboardType
@@ -251,7 +253,7 @@ fun CashSessionDetailScreen(
 
         correcting?.let { mov ->
             var newAmountText by remember(mov.id) { mutableStateOf(mov.amount.fmtMoney(2)) }
-            val parsed = newAmountText.replace(DECIMAL_COMMA, DECIMAL_DOT).toDoubleOrNull() ?: 0.0
+            val parsed = newAmountText.toDecimalOrNull() ?: 0.0
             AlertDialog(
                 onDismissRequest = { correcting = null },
                 title = { Text("Corregir monto") },
@@ -396,7 +398,7 @@ private fun ShiftHandoverCard(session: CashSession, nonCash: List<com.bakery.erp
 @Composable
 private fun SessionHeaderCard(session: CashSession) {
     val statusColor = if (session.status == CashSessionStatus.OPEN)
-        Color(0xFF1B5E20) else MaterialTheme.colorScheme.outline
+        BrandColors.SuccessDeep else MaterialTheme.colorScheme.outline
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
@@ -446,8 +448,8 @@ private fun SessionHeaderCard(session: CashSession) {
                     Text("Contado"); Text("Q ${session.countedCash.fmtMoney(2)}")
                 }
                 val diffColor = when {
-                    session.difference > 0.01 -> Color(0xFF1B5E20)
-                    session.difference < -0.01 -> Color(0xFFB00020)
+                    session.difference > 0.01 -> BrandColors.SuccessDeep
+                    session.difference < -0.01 -> BrandColors.ErrorText
                     else -> MaterialTheme.colorScheme.onSurface
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -486,9 +488,6 @@ private fun SessionHeaderCard(session: CashSession) {
     }
 }
 
-/** Coma y punto decimal, sacados de la expresión para no pelear con el escapado. */
-private const val DECIMAL_COMMA = ","
-private const val DECIMAL_DOT = "."
 
 /**
  * Lo que salió y lo que entró, sin las ventas.
@@ -513,13 +512,13 @@ private fun MovementTotalsCard(totals: CashMovementTotals) {
                 Text("Salidas", style = MaterialTheme.typography.labelMedium,
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Q ${totals.gastos.fmtMoney(2)}", fontWeight = FontWeight.Bold,
-                     color = Color(0xFFB00020))
+                     color = BrandColors.ErrorText)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("Ingresos", style = MaterialTheme.typography.labelMedium,
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Q ${totals.ingresos.fmtMoney(2)}", fontWeight = FontWeight.Bold,
-                     color = Color(0xFF1B5E20))
+                     color = BrandColors.SuccessDeep)
             }
         }
     }
@@ -562,8 +561,8 @@ private fun MovementRow(
 ) {
     val sign = CashMovementType.sign(m.type)
     val signColor = when {
-        sign > 0 -> Color(0xFF1B5E20)
-        sign < 0 -> Color(0xFFB00020)
+        sign > 0 -> BrandColors.SuccessDeep
+        sign < 0 -> BrandColors.ErrorText
         else -> MaterialTheme.colorScheme.onSurface
     }
     Card(

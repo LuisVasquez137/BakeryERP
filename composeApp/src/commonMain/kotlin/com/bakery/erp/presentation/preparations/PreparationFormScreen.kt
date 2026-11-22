@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.preparations
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.clickable
@@ -230,21 +231,21 @@ private fun PreparationFormContent(
         ingredientState.ingredientList.find { it.id == ingredientId }?.unitWeightGrams ?: 0.0
 
     fun entryGrams(e: IngredientEntry): Double =
-        toGramsOrNull(e.quantity.toDoubleOrNull() ?: 0.0, e.unit, unitWeightOf(e.ingredientId)) ?: 0.0
+        toGramsOrNull(e.quantity.toDecimalOrNull() ?: 0.0, e.unit, unitWeightOf(e.ingredientId)) ?: 0.0
 
     // Peso total calculado en vivo (gramos)
     val totalGrams = entries.sumOf { e -> entryGrams(e) }
 
     fun save() {
         if (name.isBlank()) { nameError = true; return }
-        val ozPerMold = batterOz.replace(',', '.').toDoubleOrNull() ?: 0.0
+        val ozPerMold = batterOz.toDecimalOrNull() ?: 0.0
         if (isBase && (batterId.isEmpty() || ozPerMold <= 0.0)) {
             scope.launch { snackbarHostState.showSnackbar("Elige la masa y cuántas onzas lleva un molde") }
             return
         }
         // El bizcocho no tiene insumos propios: los pone su masa.
         val valid = if (isBase) emptyList() else entries.filter {
-            it.ingredientId.isNotEmpty() && (it.quantity.toDoubleOrNull() ?: 0.0) > 0.0
+            it.ingredientId.isNotEmpty() && (it.quantity.toDecimalOrNull() ?: 0.0) > 0.0
         }
         if (!isBase && valid.isEmpty()) {
             scope.launch { snackbarHostState.showSnackbar("Agrega al menos un insumo con cantidad") }
@@ -268,7 +269,7 @@ private fun PreparationFormContent(
             batterPreparationId = if (isBase) batterId else "",
             batterPreparationName = if (isBase) batterName else "",
             batterGramsPerUnit = if (isBase) convertUnits(ozPerMold, "oz", "gr") else 0.0,
-            stockMinimumUnits = if (isBase) minimumUnits.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 else 0.0,
+            stockMinimumUnits = if (isBase) minimumUnits.toDecimalOrNull()?.coerceAtLeast(0.0) ?: 0.0 else 0.0,
             // Solo las que siguen siendo plantas: una sucursal que dejó de producir no queda colgada.
             branchIds = branchIds.filter { id -> plants.any { it.id == id } },
             ingredients = valid.map {
@@ -276,7 +277,7 @@ private fun PreparationFormContent(
                     id = it.id,
                     ingredientId = it.ingredientId,
                     ingredientName = it.ingredientName,
-                    quantityPerBatch = it.quantity.toDoubleOrNull() ?: 0.0,
+                    quantityPerBatch = it.quantity.toDecimalOrNull() ?: 0.0,
                     unit = it.unit,
                     unitWeightGrams = unitWeightOf(it.ingredientId)
                 )
@@ -360,14 +361,14 @@ private fun PreparationFormContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         UsageButton(
                             label = "Masa de bizcocho",
-                            description = "Vainilla, chocolate: se bate y se echa en moldes",
+                            description = "La mezcla con sus insumos (vainilla, chocolate). Se bate y se echa en moldes",
                             selected = usage == PreparationUsage.BATTER,
                             onClick = { usage = PreparationUsage.BATTER },
                             modifier = Modifier.weight(1f)
                         )
                         UsageButton(
-                            label = "Bizcocho",
-                            description = "El molde que se cuenta: de frutas, plancha",
+                            label = "Bizcocho (molde)",
+                            description = "Lo que sale del horno y se guarda contado: redondo 22 oz, plancha. Sin insumos: dice de qué masa es",
                             selected = isBase,
                             onClick = { usage = PreparationUsage.BASE },
                             modifier = Modifier.weight(1f)
@@ -427,7 +428,7 @@ private fun PreparationFormContent(
                         )
                     }
                     // Lo calcula el sistema con las onzas: el repostero no tiene que sacar la cuenta.
-                    val ozPerMold = batterOz.replace(',', '.').toDoubleOrNull() ?: 0.0
+                    val ozPerMold = batterOz.toDecimalOrNull() ?: 0.0
                     val batterWeight = batterWeightById[batterId] ?: 0.0
                     if (ozPerMold > 0.0 && batterWeight > 0.0) {
                         val molds = batterWeight / convertUnits(ozPerMold, "oz", "gr")

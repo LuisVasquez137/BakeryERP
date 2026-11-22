@@ -55,7 +55,7 @@ import com.bakery.erp.ui.theme.BrandColors.Ivory as WarmIvory
 import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -250,7 +250,7 @@ fun ResellerOrderDetailScreen(
 private fun StatusBanner(status: String) {
     val (bg, fg, label) = when (status) {
         CustomerOrderStatus.PENDING -> Triple(
-            Color(0xFFFFE0B2), Color(0xFFE65100), "Pendiente de confirmación"
+            BrandColors.AccentSoftStrong, Color(0xFFE65100), "Pendiente de confirmación"
         )
         CustomerOrderStatus.CONFIRMED -> Triple(
             Color(0xFFBBDEFB), Color(0xFF0D47A1), "Confirmado por la planta"
@@ -259,15 +259,15 @@ private fun StatusBanner(status: String) {
             Color(0xFFE1BEE7), Color(0xFF4A148C), "En producción"
         )
         CustomerOrderStatus.READY -> Triple(
-            Color(0xFFC8E6C9), Color(0xFF1B5E20), "Listo para retirar"
+            Color(0xFFC8E6C9), BrandColors.SuccessDeep, "Listo para retirar"
         )
         CustomerOrderStatus.DELIVERED -> Triple(
             Color(0xFFB2DFDB), Color(0xFF004D40), "Entregado"
         )
         CustomerOrderStatus.CANCELLED -> Triple(
-            Color(0xFFE0E0E0), Color(0xFF424242), "Cancelado"
+            BrandColors.DividerGray, Color(0xFF424242), "Cancelado"
         )
-        else -> Triple(Color(0xFFE0E0E0), Color(0xFF424242), CustomerOrderStatus.label(status))
+        else -> Triple(BrandColors.DividerGray, Color(0xFF424242), CustomerOrderStatus.label(status))
     }
     Box(
         modifier = Modifier

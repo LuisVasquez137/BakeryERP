@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,7 +49,7 @@ fun CashPickupDialog(
     var takenBy by remember { mutableStateOf(if (isOwner) currentUser.displayName else "") }
     var note by remember { mutableStateOf("") }
 
-    val amount = amountText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     val available = session.expectedCashNow
     val tooMuch = amount > available + 0.004
     val valid = amount > 0.0 && !tooMuch && takenBy.isNotBlank()

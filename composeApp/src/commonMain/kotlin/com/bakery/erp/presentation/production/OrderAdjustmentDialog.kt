@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -69,7 +70,7 @@ fun OrderAdjustmentDialog(
     var verified by remember { mutableStateOf(false) }
 
     val product = products.find { it.id == selectedProductId }
-    val qty = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val qty = qtyText.toDecimalOrNull() ?: 0.0
     val delta = if (adding) qty else -qty
     val shifts = context.adjustableShifts
     val shift = shifts.find { it.lot.id == selectedLotId }

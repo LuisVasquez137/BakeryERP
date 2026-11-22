@@ -9,6 +9,8 @@ import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.PurchaseLineKind
 import com.bakery.erp.model.Recipe
 import com.bakery.erp.model.lineTotal
+import com.bakery.erp.model.pieceWeightGrams
+import com.bakery.erp.model.stockGramsFactor
 import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.isBatch
 import com.bakery.erp.model.recipeUnitsFor
@@ -102,7 +104,8 @@ fun Recipe.doughGramCost(prices: Map<String, IngredientGramPrice>): DoughGramCos
     val sumPct = comps.sumOf { it.percentage }
     if (comps.isEmpty() || sumPct <= 0.0) return null
     val missing = comps.filter { it.ingredientId !in prices }.map { it.ingredientName }.distinct()
-    val cost = comps.sumOf { c -> c.percentage * (prices[c.ingredientId]?.costPerGram ?: 0.0) }
+    // Yema o clara cuesta el huevo entero, igual que lo que baja del inventario (EggPart).
+    val cost = comps.sumOf { c -> c.percentage * c.stockGramsFactor * (prices[c.ingredientId]?.costPerGram ?: 0.0) }
     return DoughGramCost(cost / sumPct, missing)
 }
 
@@ -218,9 +221,11 @@ fun productMaterialCost(
                 if (unitCost == null) { missing += c.productName; 0.0 }
                 else { inner.problems.filterIsInstance<CostProblem.MissingPrices>().forEach { missing += it.names }; c.inputQuantity * unitCost }
             } else {
-                val grams = toGramsOrNull(c.inputQuantity, c.ingredientUnit, ingredientsById[c.ingredientId]?.countingWeightGrams ?: 0.0)
+                val grams = toGramsOrNull(c.inputQuantity, c.ingredientUnit,
+                    c.pieceWeightGrams(ingredientsById[c.ingredientId]?.countingWeightGrams ?: 0.0))
                 val price = prices[c.ingredientId]
-                if (grams == null || price == null) { missing += c.ingredientName; 0.0 } else grams * price.costPerGram
+                if (grams == null || price == null) { missing += c.ingredientName; 0.0 }
+                else grams * c.stockGramsFactor * price.costPerGram
             }
         }
         // El espinazo sale de la misma masa pero rinde menos: cuesta su parte de la receta.

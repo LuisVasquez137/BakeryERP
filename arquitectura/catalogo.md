@@ -29,6 +29,7 @@ El huevo se compra, se cuenta y se descuenta **por unidad**, pero la receta lo n
 - Usarlas en todo cálculo receta ↔ stock. `toBaseUnit` sigue existiendo para conversiones ya conocidas de peso/volumen.
 - Un insumo de conteo con peso unitario acepta también `gr/oz/lb` al escribirlo en una receta (`Ingredient.recipeUnitOptions`): "6 unidad" y "10.6 oz" de huevo dan el mismo %.
 - La receta escalada muestra el peso en oz/lb (`util/formatBakerWeight`) y debajo la equivalencia "≈ 6 u" — el panadero cuenta el huevo, no lo pesa, pero el peso es el dato exacto.
+- **Solo yema / solo clara (20 nov 2026)** — `RecipeComponent.eggPart` (`EggPart.YOLK|WHITE`, vacío = entero), en `model/EggPart.kt`. No hay insumos "Yemas"/"Claras": el insumo sigue siendo Huevos (un solo inventario). El form ofrece Entero / Solo yema / Solo clara cuando `Ingredient.separatesIntoYolkAndWhite` (de conteo, con peso unitario y "huevo" en el nombre), y deja poner el huevo más de una vez en la receta. **El % usa el peso de la parte** (yema = 1/3 del huevo, clara = 2/3, `pieceWeightGrams`); **inventario y costo cuentan un huevo ENTERO por pieza** (`stockGramsFactor` = 3 o 1.5 sobre los gramos de la receta). Decisión del dueño: lo que sobra (las yemas del merengue van al betún) se saca aparte por material de planta, así que el betún NO debe volver a pedir huevos que ya salieron con la receta de claras. El panadero lee "Huevos (solo yemas)" y "≈ 10 yemas" (`displayName`). La esponja no se resta de una línea de yemas/claras.
 - `PreparationIngredient.unitWeightGrams` es un **snapshot** del insumo al guardar, porque `Preparation.batchWeightGrams` es una propiedad derivada sin acceso al catálogo de insumos.
 
 ### Stock por Sucursal (`BranchStock`)
@@ -104,6 +105,27 @@ sistema le da la masa a batir. Lógica pura en `model/BakePlan.kt` (`BakePlanTes
 - **"Porciones por bizcocho"** (antes "Salen de 1") en el adorno del producto: cuántos de este
   producto salen de UN bizcocho. El form del bizcocho dice cuántos moldes alcanza una receta de
   su masa (peso de la receta ÷ onzas por molde): nadie teclea ese número.
+- **Configurar fácil (21 nov 2026)** — el tres leches coco salía suelto porque tenía creado su
+  bizcocho pero el producto no lo llevaba (se ponía como "adorno" y nadie lo encontraba). Lógica
+  pura en `model/CakeSetup.kt` (`CakeSetupTest`):
+  - El bizcocho se elige en **General → "¿Va sobre bizcocho?"** (`products/CakeBaseSection.kt`),
+    agrupado por masa, con "Salen de 1 bizcocho". Se sigue guardando como `ProductDecoration`
+    con `unitsPerProduct`; la pestaña Adornos ya no ofrece bizcochos (`isCakeBase`).
+  - Avisos del form (`cakeIssues`): en receta y bizcocho a la vez, Pastelería sin bizcocho ni
+    receta, bizcocho sin masa/onzas. La lista de recetas no trae rendimientos: el form usa
+    `RecipeViewModel.loadYieldIndex` (una vez por sesión, se invalida al guardar receta). El
+    `ownRecipeId` viejo del form siempre salía null por eso mismo.
+  - **El lote abierto toma el bizcocho del producto de hoy** (`withLiveCakeBases` en
+    `ProductionViewModel`, al llegar líneas y al llegar productos): solo los adornos contados;
+    los de peso conservan su lote elegido. Cerrado no se toca. Sugerido y descontado siguen
+    coincidiendo porque los dos leen `editableLotLines`. El cierre ya no avisa "sin receta" de un
+    pastel con bizcocho.
+  - Pantalla **Pasteles** (`preparations/CakeMapScreen.kt`, botón en la barra de Preparaciones):
+    masa → bizcochos → pasteles, más "sueltos" y "en receta y bizcocho". Script de solo lectura
+    `functions/tools/audit-cakes.js`.
+  - **Lista de Preparaciones por tipo**: Pastelería (cada masa con sus bizcochos debajo, sangrados,
+    con onzas y mínimo), Esponjas, Adornos, Inactivas; chip Masa/Bizcocho/Adorno/Esponja. En el form el
+    tipo se llama "Bizcocho (molde)".
 - **`Preparation.branchIds`** ("Plantas que la hacen", chips en el form). Vacío = todas, para que
   nada desaparezca mientras se asignan. Filtra la lista de Preparaciones (por plantas a las que
   entra el usuario), el form de Lotes de preparación, la hoja y el lote (`isMadeIn`).
@@ -208,10 +230,13 @@ cantidad exacta), así el resto del camino (`updateBranchStock` + Kardex) no cam
 "= X base" en vivo y la nota del Kardex guarda lo tecleado ("Ingreso manual (2 Saco 50 lb)").
 Son las mismas funciones del vale de planta y del traslado: "8 oz" vale lo mismo en todas.
 
-**Cómo se muestra el stock (`formatStockDisplay`, nov 2026):** presentación predeterminada si hay
-1 o más ("5 × Saco 100 lb"); si no, baja por las unidades configuradas del insumo, de la misma
-familia que la base, de mayor a menor (lb → oz → gr, docena → unidad), y usa la primera en que hay
-al menos 1. Solo `allowedUnits`: si el insumo solo tiene "lb", 0.5 lb se queda en "0.5 lb".
+**Cómo se muestra el stock (`formatStockDisplay`, 19 nov 2026):** como se cuenta en la bodega,
+paquetes enteros de la presentación predeterminada + lo suelto ("25 × Bolsa + 35 lb 4 oz"). Antes
+salía "25.7 × Bolsa" y la bolsa abierta no se podía comparar con ese 0.7. Lo suelto va en la unidad
+grande y la chica de la familia: lb+oz (kg+gr si el insumo solo usa métricas), lt+ml, docenas+unidades
+(docenas solo sin presentación). Todo se redondea primero en la unidad chica (enteros desde 10, un
+decimal abajo: "0.5 oz"), así nunca sale "16 oz" ni "0.99 sacos". Negativo compuesto va entre
+paréntesis: "-(1 lb 4 oz)". Lo usan Inventario, lotes, Kardex, lista de insumos y vale de planta.
 Pruebas en `StockDisplayTest`.
 
 ### Adorno de insumo por unidad (13 nov 2026)

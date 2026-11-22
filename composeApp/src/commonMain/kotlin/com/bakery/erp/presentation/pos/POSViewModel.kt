@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.LocalPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -433,7 +434,7 @@ class POSViewModel(
         val date = raw.substringBefore('|')
         val map = raw.substringAfter('|', "").split(';').mapNotNull { e ->
             val k = e.substringBefore('=', "")
-            val v = e.substringAfter('=', "").toDoubleOrNull()
+            val v = e.substringAfter('=', "").toDecimalOrNull()
             if (k.isEmpty() || v == null) null else k to v
         }.toMap()
         return if (map.isEmpty()) null else date to map

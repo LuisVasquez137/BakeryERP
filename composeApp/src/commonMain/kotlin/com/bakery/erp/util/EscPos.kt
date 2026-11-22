@@ -66,6 +66,20 @@ fun padBetween(width: Int, left: String, right: String): String {
 }
 
 /**
+ * Como [padBetween], pero sin recortar nunca [left]: si no cabe junto a [right], el texto
+ * baja a varias líneas (cortando entre palabras) y [right] queda pegado a la derecha de la
+ * ÚLTIMA. En 58 mm "Pan dulce relleno de piña" + "120" no cabía y la térmica imprimía
+ * "Pan dulce relleno 120": el panadero no sabía cuál pan era.
+ */
+fun padBetweenWrapped(width: Int, left: String, right: String, continuationIndent: String = ""): List<String> {
+    if (left.length + right.length + 1 <= width) return listOf(padBetween(width, left, right))
+    // Cada línea deja hueco para la cantidad: así cualquiera puede ser la última.
+    val lines = wrapToWidth(left, (width - right.length - 1).coerceAtLeast(1), continuationIndent)
+    if (lines.isEmpty()) return listOf(padBetween(width, "", right))
+    return lines.dropLast(1) + padBetween(width, lines.last(), right)
+}
+
+/**
  * Parte el flujo ESC/POS en envíos que terminan en salto de línea, sin pasar de
  * [maxChunk] salvo que una sola línea ya lo exceda.
  *

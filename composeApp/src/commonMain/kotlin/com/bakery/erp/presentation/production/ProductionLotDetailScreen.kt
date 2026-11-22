@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.animation.core.RepeatMode
@@ -275,33 +276,13 @@ fun ProductionLotDetailScreen(
     // La orden se trabaja por MASA, no por producto: la amasada es una sola para
     // todos los panes que salen de la misma receta. Cada fila es una masa y
     // adentro se listan sus productos con las unidades a sacar de cada uno.
-    val masaGroups = remember(lines, productionSortOrder, bakeReady, bakeState?.basesById, bakeState?.battersById) {
-        val itemIndex = productionSortOrder.withIndex().associate { (i, id) -> id to i }
-        val recipeIndex = recipeOrderIndexFrom(productionSortOrder) { productId ->
-            lines.find { it.productId == productId }?.recipeId
+    val groupRefs = state.groupRefs
+    val masaGroups = remember(lines, productionSortOrder, bakeReady, bakeState?.basesById, bakeState?.battersById, groupRefs) {
+        // El grupo del bizcocho abre el diálogo de horneado: aquí solo sale de la hoja de
+        // bizcochos ya cargada (batterOf), nunca del mapa de respaldo.
+        buildLotMasaGroups(lines, productionSortOrder, ::batterOf) { productId ->
+            groupRefs[productId]?.takeUnless { it.id.startsWith(BAKE_GROUP_PREFIX) }
         }
-        val ownGroups = groupByMasa(
-            items = lines,
-            recipeIdOf = { it.recipeId.ifEmpty { batterOf(it)?.let { b -> BAKE_GROUP_PREFIX + b.first }.orEmpty() } },
-            recipeNameOf = { if (it.recipeId.isNotEmpty()) it.recipeName else batterOf(it)?.second },
-            nameOf = { it.productName },
-            groupOrderIndex = { recipeIndex[it] ?: Int.MAX_VALUE },
-            itemOrderIndex = { itemIndex[it.productId] ?: Int.MAX_VALUE }
-        )
-        // Masas que nadie pidió directamente pero que hay que amasar igual
-        // porque otro producto las lleva de relleno (Pan de Capa → Suave, ver
-        // DoughFilling): sin esto, esa masa no aparecía en la lista y el
-        // panadero no tenía forma de saber que tenía que hacerla.
-        val ownRecipeIds = ownGroups.map { it.key }.toSet()
-        val fillingOnlyGroups = lines
-            .flatMap { it.doughFillingsSnapshot }
-            .map { it.recipeId to it.recipeName }
-            .distinct()
-            .filter { (recipeId, _) -> recipeId.isNotEmpty() && recipeId !in ownRecipeIds }
-            .map { (recipeId, recipeName) ->
-                MasaGroup<ProductionLotLine>(key = recipeId, title = recipeName, items = emptyList())
-            }
-        (ownGroups + fillingOnlyGroups)
     }
 
     // Masas con al menos un producto sin conteo confirmado — el prellenado
@@ -486,8 +467,8 @@ fun ProductionLotDetailScreen(
                     viewModel.saveProductionSortOrder(companyId, branch.id, ids)
                     showSortDialog = false
                 },
-                recipeIdOf = { productId -> state.recipeRefByProductId[productId]?.id },
-                recipeNameOf = { productId -> state.recipeRefByProductId[productId]?.name }
+                recipeIdOf = { productId -> state.groupRefs[productId]?.id },
+                recipeNameOf = { productId -> state.groupRefs[productId]?.name }
             )
         }
     }
@@ -826,7 +807,7 @@ fun ProductionLotDetailScreen(
                             if (unconfirmedMasaGroups.isNotEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFFFEBEE),
+                                    color = BrandColors.ErrorSoft,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
@@ -834,7 +815,7 @@ fun ProductionLotDetailScreen(
                                             unconfirmedMasaGroups.joinToString(", ") { it.title } +
                                             ". Usa el lápiz de cada masa y presiona \"Guardar todo\".",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFC62828),
+                                        color = BrandColors.Danger,
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
@@ -856,7 +837,7 @@ fun ProductionLotDetailScreen(
                                 },
                                 enabled = unconfirmedMasaGroups.isEmpty(),
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Success)
                             ) { Text("Terminar lote y descontar stock", fontWeight = FontWeight.Bold) }
                             Spacer(Modifier.height(80.dp))
                         }
@@ -869,7 +850,7 @@ fun ProductionLotDetailScreen(
                     // Proporciones: panel de receta ~58% (1.4f) — necesita más espacio
                     // que la lista porque muestra tabla con ingredientes y conversiones.
                     LotBodyContent(modifier = Modifier.weight(1f).fillMaxHeight())
-                    VerticalDivider(color = Color(0xFFE0E0E0))
+                    VerticalDivider(color = BrandColors.DividerGray)
                     Box(modifier = Modifier.weight(1.4f).fillMaxHeight()) {
                         when {
                             selectedBatterId != null -> BakePanel(selectedBatterId, Modifier.fillMaxSize())
@@ -1055,7 +1036,7 @@ fun ProductionLotDetailScreen(
                             pendingEarlyComplete = null
                             onNavigateToComplete(lot.id)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Success)
                     ) { Text("Sí, completar producción", fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
@@ -1107,7 +1088,7 @@ fun ProductionLotDetailScreen(
  * helpers del ViewModel combinados justo como los combina [MasaProductionCard]. Con un
  * segundo cálculo paralelo, cualquier arreglo en pantalla dejaría el papel mintiendo.
  */
-private fun buildProductionOrderPrintData(
+internal fun buildProductionOrderPrintData(
     lot: ProductionLot,
     masaGroups: List<MasaGroup<ProductionLotLine>>,
     lines: List<ProductionLotLine>,
@@ -1196,7 +1177,7 @@ private fun LotHeaderCard(lot: com.bakery.erp.model.ProductionLot) {
             }
             if (!lot.stockDeducted && lot.status == ProductionLotStatus.COMPLETED) {
                 HorizontalDivider()
-                Surface(color = Color(0xFFFFF3E0), shape = RoundedCornerShape(6.dp)) {
+                Surface(color = BrandColors.AccentSoft, shape = RoundedCornerShape(6.dp)) {
                     Text(
                         "⚠ Stock pendiente de descontar",
                         modifier = Modifier.padding(8.dp),
@@ -1218,7 +1199,7 @@ private fun RecipeIssuePanel(
 ) {
     Column(
         modifier = modifier
-            .background(Color(0xFFFFF8E1))
+            .background(BrandColors.WarningSoft)
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1309,7 +1290,7 @@ private fun SpongeControlsForMasa(
 
     Surface(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-        color = Color(0xFFFFF8E1),
+        color = BrandColors.WarningSoft,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1323,12 +1304,12 @@ private fun SpongeControlsForMasa(
                             "✓ Esponja usada",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF2E7D32)
+                            color = BrandColors.Success
                         )
                         Text(
                             "$spongeBatchName — ${spongeGramsUsedTotal.gramsToLbDetail().fmt(2)} lb",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF2E7D32)
+                            color = BrandColors.Success
                         )
                     }
                     TextButton(onClick = { confirmRemove = true }) { Text("Quitar") }
@@ -1467,7 +1448,7 @@ private fun SpongeAmountDialog(
     var libras by remember { mutableStateOf("") }
     val saldoLb = batch.remainingWeightGrams.gramsToLbDetail()
     // El teclado numérico en español mete coma decimal, no punto.
-    val partialLb = libras.replace(',', '.').toDoubleOrNull()
+    val partialLb = libras.toDecimalOrNull()
     val partialValid = partialLb != null && partialLb > 0.0 && partialLb <= saldoLb + 0.01
 
     AlertDialog(
@@ -1555,7 +1536,7 @@ private fun SpongeConfirmDialog(
 
 @Composable
 private fun LateOrdersPanelHeader(count: Int, isInProgress: Boolean) {
-    val bg = if (isInProgress) Color(0xFFFFF3E0) else Color(0xFFFFFDE7)
+    val bg = if (isInProgress) BrandColors.AccentSoft else Color(0xFFFFFDE7)
     val accent = if (isInProgress) BrandColors.AccentDeep else Color(0xFFF9A825)
     Surface(
         color = bg,
@@ -1603,7 +1584,7 @@ private fun LateOrderCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, Color(0xFFFFE0B2)),
+        border = BorderStroke(1.dp, BrandColors.AccentSoftStrong),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1635,7 +1616,7 @@ private fun LateOrderCard(
                 Button(
                     onClick = onAdd,
                     enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Success)
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
@@ -1656,7 +1637,7 @@ private fun LateOrderCard(
             if (lines.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Surface(
-                    color = Color(0xFFFFF8E1),
+                    color = BrandColors.WarningSoft,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1737,7 +1718,7 @@ private fun StartShiftDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    color = Color(0xFFFFF8E1),
+                    color = BrandColors.WarningSoft,
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Row(
@@ -1787,7 +1768,7 @@ private fun StartShiftDialog(
                 onClick = { onStart(pin) },
                 enabled = !isStarting && (operatorName == null || pin.length == PIN_LENGTH),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0))
+                colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Info)
             ) {
                 if (isStarting) {
                     CircularProgressIndicator(
@@ -1823,7 +1804,7 @@ private fun ElapsedTimeBanner(startedAtMillis: Long) {
         s.toString().padStart(2, '0')
 
     Surface(
-        color = Color(0xFFFFF3E0),
+        color = BrandColors.AccentSoft,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1989,11 +1970,11 @@ private fun MasaProductionCard(
     // título liso sobre fondo blanco): así una tarjeta se distingue de la
     // siguiente de un vistazo al bajar la lista, no solo por el espaciado.
     val headerBg = when {
-        isRinging -> Color(0xFFFFEBEE)
+        isRinging -> BrandColors.ErrorSoft
         isSelected -> BrandColors.Primary
-        isFillingOnly -> Color(0xFFFFF8E1)
+        isFillingOnly -> BrandColors.WarningSoft
         isVisited -> Color(0xFFFDF6E7)
-        else -> Color(0xFFEAF3F8)
+        else -> BrandColors.PrimarySoft
     }
     val headerFg = if (isSelected) Color.White else BrandColors.Primary
     val headerMetaColor = if (isSelected) Color.White.copy(alpha = 0.82f) else BrandColors.PrimaryDark
@@ -2004,7 +1985,7 @@ private fun MasaProductionCard(
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         border = when {
-            isRinging -> BorderStroke(2.dp, Color(0xFFC62828))
+            isRinging -> BorderStroke(2.dp, BrandColors.Danger)
             isSelected -> BorderStroke(1.5.dp, BrandColors.Primary.copy(alpha = selectedBorderAlpha))
             isFillingOnly -> BorderStroke(1.dp, BrandColors.Accent)
             else -> null
@@ -2170,7 +2151,7 @@ private fun MasaProductionCard(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (missing) Color(0xFFC62828) else BrandColors.Primary
+                                    color = if (missing) BrandColors.Danger else BrandColors.Primary
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
@@ -2210,7 +2191,7 @@ private fun MasaProductionCard(
                                             line.productName,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
-                                            color = if (missing) Color(0xFFC62828) else MaterialTheme.colorScheme.onSurface
+                                            color = if (missing) BrandColors.Danger else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                     if (line.isSpecial && !missing) {
@@ -2225,7 +2206,7 @@ private fun MasaProductionCard(
                                         Text(
                                             "sin peso",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFC62828)
+                                            color = BrandColors.Danger
                                         )
                                     } else if (trayLabel != null) {
                                         Text(
@@ -2257,7 +2238,7 @@ private fun MasaProductionCard(
                     "Los productos en rojo no tienen peso en crudo configurado, así que no " +
                         "entran en el cálculo de la masa.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFC62828),
+                    color = BrandColors.Danger,
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
                 )
             }
@@ -2281,7 +2262,7 @@ private fun KneadingTimerChip(
         timer == null -> Surface(
             onClick = onStart,
             shape = RoundedCornerShape(50),
-            color = Color(0xFFEAF3F8),
+            color = BrandColors.PrimarySoft,
             border = BorderStroke(1.dp, BrandColors.Primary.copy(alpha = 0.35f))
         ) {
             Row(
@@ -2314,7 +2295,7 @@ private fun KneadingTimerChip(
             Surface(
                 onClick = onStop,
                 shape = RoundedCornerShape(50),
-                color = Color(0xFFC62828),
+                color = BrandColors.Danger,
                 modifier = Modifier.scale(scale)
             ) {
                 Row(
@@ -2335,7 +2316,7 @@ private fun KneadingTimerChip(
         else -> Surface(
             onClick = onStop,
             shape = RoundedCornerShape(50),
-            color = Color(0xFFFFF3E0),
+            color = BrandColors.AccentSoft,
             border = BorderStroke(1.dp, BrandColors.Accent)
         ) {
             Row(
@@ -2380,7 +2361,7 @@ private fun KneadingRingingBanner(
     )
     Column(
         modifier = Modifier.fillMaxWidth()
-            .background(Color(0xFFC62828).copy(alpha = alpha))
+            .background(BrandColors.Danger.copy(alpha = alpha))
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         timers.forEach { timer ->
@@ -2414,9 +2395,9 @@ private fun DeltaVsPlannedLabel(actual: Int, planned: Int) {
     if (planned <= 0) return
     val delta = actual - planned
     val (text, color) = when {
-        delta == 0 -> "✓ coincide con lo pedido" to Color(0xFF2E7D32)
-        delta > 0 -> "+$delta sobre lo pedido" to Color(0xFF2E7D32)
-        else -> "faltan ${-delta}" to Color(0xFFC62828)
+        delta == 0 -> "✓ coincide con lo pedido" to BrandColors.Success
+        delta > 0 -> "+$delta sobre lo pedido" to BrandColors.Success
+        else -> "faltan ${-delta}" to BrandColors.Danger
     }
     Text(text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.Medium)
 }
@@ -2688,7 +2669,7 @@ private fun RegisterProductionSheet(
                         // Solo enviamos las líneas donde se escribió algo — las que quedan
                         // en blanco no se tocan (conservan su producedQuantity actual).
                         val fromNet = netInputs.mapNotNull { (id, txt) ->
-                            txt.toDoubleOrNull()?.let { id to it }
+                            txt.toDecimalOrNull()?.let { id to it }
                         }
                         val fromTrays = lines.mapNotNull { line ->
                             val perTray = unitsPerTrayByProduct[line.productId] ?: 0
@@ -2718,9 +2699,9 @@ private fun RegisterProductionSheet(
 @Composable
 private fun LotStatusChip(status: String) {
     val (color, bg) = when (status) {
-        ProductionLotStatus.OPEN        -> Color(0xFF1565C0) to Color(0xFFE3F2FD)
-        ProductionLotStatus.IN_PROGRESS -> Color(0xFFF57C00) to Color(0xFFFFF3E0)
-        ProductionLotStatus.COMPLETED   -> Color(0xFF2E7D32) to Color(0xFFE8F5E9)
+        ProductionLotStatus.OPEN        -> BrandColors.Info to BrandColors.InfoSoft
+        ProductionLotStatus.IN_PROGRESS -> Color(0xFFF57C00) to BrandColors.AccentSoft
+        ProductionLotStatus.COMPLETED   -> BrandColors.Success to BrandColors.SuccessSoft
         else                            -> Color.Gray to Color(0xFFF5F5F5)
     }
     Surface(shape = RoundedCornerShape(20.dp), color = bg) {
@@ -2780,8 +2761,8 @@ private fun CustomerSpecChip(spec: CustomerLineSpec) {
             "Pastel"
         )
         CustomerOrderType.RETAIL_SPECIAL -> Triple(
-            Color(0xFF1565C0).copy(alpha = 0.18f),
-            Color(0xFF1565C0),
+            BrandColors.Info.copy(alpha = 0.18f),
+            BrandColors.Info,
             "Encargo"
         )
         else -> Triple(Color(0x11000000), Color(0xFF424242), "Cliente")
@@ -2926,7 +2907,7 @@ private fun ColumnScope.CountReviewContent(
                             "${r.surplus.toInt()} de más → quedan en el inventario de la planta.",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF2E7D32)
+                            color = BrandColors.Success
                         )
                     }
                     if (r.shortfall > 0.0) {
@@ -2934,7 +2915,7 @@ private fun ColumnScope.CountReviewContent(
                             "Faltan ${r.shortfall.toInt()}. ¿Qué pasó?",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFC62828)
+                            color = BrandColors.Danger
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),

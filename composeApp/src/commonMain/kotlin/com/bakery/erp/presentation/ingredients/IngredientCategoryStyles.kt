@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.ingredients
 
+import com.bakery.erp.ui.theme.BrandColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,9 +109,9 @@ internal fun stockStatus(stock: Double?, ingredient: Ingredient): StockStatus {
 @Composable
 internal fun StockBadge(status: StockStatus) {
     val (color, label) = when (status) {
-        StockStatus.OK      -> Color(0xFF2E7D32) to "Disponible"
+        StockStatus.OK      -> BrandColors.Success to "Disponible"
         StockStatus.LOW     -> Color(0xFFE65100) to "Bajo stock"
-        StockStatus.OUT     -> Color(0xFFC62828) to "Sin stock"
+        StockStatus.OUT     -> BrandColors.Danger to "Sin stock"
         StockStatus.NOT_SET -> Color(0xFF9E9E9E) to "Stock no establecido"
     }
     Surface(

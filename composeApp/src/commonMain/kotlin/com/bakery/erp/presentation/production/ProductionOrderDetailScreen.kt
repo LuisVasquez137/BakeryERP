@@ -287,7 +287,7 @@ fun ProductionOrderDetailContent(
         if (lotForOrder != null && order.status == ProductionOrderStatus.PENDING && !isProducingStaff) {
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))
+                    colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft)
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -435,7 +435,7 @@ fun ProductionOrderDetailContent(
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     BranchSupplyTable(
                         report = supply,
-                        recipeRefByProductId = state.recipeRefByProductId,
+                        recipeRefByProductId = state.groupRefs,
                         showSold = false,
                         modifier = Modifier.padding(12.dp)
                     )

@@ -196,8 +196,8 @@ private fun OpenSessionRow(s: CashSession, onCheck: () -> Unit) {
 @Composable
 private fun CheckRow(check: SpotCashCheck) {
     val diffColor = when {
-        check.difference > 0.01 -> Color(0xFF1B5E20)
-        check.difference < -0.01 -> Color(0xFFB00020)
+        check.difference > 0.01 -> BrandColors.SuccessDeep
+        check.difference < -0.01 -> BrandColors.ErrorText
         else -> MaterialTheme.colorScheme.onSurface
     }
     Card(
@@ -224,9 +224,9 @@ private fun CheckRow(check: SpotCashCheck) {
                 colors = AssistChipDefaults.assistChipColors(
                     containerColor = when (check.resolution) {
                         com.bakery.erp.model.SpotCashCheckResolution.FORCE_ADJUST ->
-                            Color(0xFFE3F2FD)
+                            BrandColors.InfoSoft
                         com.bakery.erp.model.SpotCashCheckResolution.REQUIRES_REVIEW ->
-                            Color(0xFFFFEBEE)
+                            BrandColors.ErrorSoft
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     }
                 )

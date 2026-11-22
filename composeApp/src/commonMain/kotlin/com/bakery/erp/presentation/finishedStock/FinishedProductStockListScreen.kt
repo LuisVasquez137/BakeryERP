@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.finishedStock
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -264,7 +266,7 @@ fun FinishedProductStockListScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     state.isLoading && state.rows.isEmpty() ->
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        ListSkeleton(leading = SkeletonLeading.ICON)
                     state.branches.isEmpty() ->
                         EmptyState(
                             title = "Sin sucursales accesibles",
@@ -304,7 +306,7 @@ fun FinishedProductStockListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.rows.isNotEmpty())
     }
 
     if (transformOpen && user != null) {

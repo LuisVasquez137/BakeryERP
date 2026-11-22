@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.preparationbatches
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -215,7 +216,7 @@ fun BakePlanDialog(
     var values by remember {
         mutableStateOf(rows.associate { r -> r.base.id to (current[r.base.id] ?: r.suggested.takeIf { it > 0 }?.toString().orEmpty()) })
     }
-    fun numberOf(id: String) = values[id]?.replace(',', '.')?.toDoubleOrNull() ?: 0.0
+    fun numberOf(id: String) = values[id]?.toDecimalOrNull() ?: 0.0
     val preview = batterMixes(
         rows.mapNotNull { r -> numberOf(r.base.id).takeIf { it > 0.0 }?.let { BakeMold(r.base, it) } },
         state.battersById

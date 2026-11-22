@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.reports.sales
 
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -231,7 +232,7 @@ fun SalesReportScreen(
                                                 Text(
                                                     "${c.transactionCount} tickets · ticket Q ${c.avgTicket.fmtMoney()}",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF607585)
+                                                    color = BrandColors.MutedBlueGray
                                                 )
                                             }
                                             if (showValue) {
@@ -296,7 +297,7 @@ private fun TopProductRow(name: String, quantity: Double, revenue: Double, showV
         Text(
             text = "${quantity.toInt()} u",
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF607585),
+            color = BrandColors.MutedBlueGray,
             modifier = Modifier.padding(end = 12.dp)
         )
         if (showValue) {

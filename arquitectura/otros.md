@@ -19,6 +19,19 @@
 - Tap sobre el push: `MainActivity` rescata `targetScreen`/`targetId` de los extras del intent y los deja en `PendingDeepLink`; `AppNavigation` los consume cuando ya hay sesión Y terminó la navegación inicial (si no, el `popUpTo(0)` del arranque se lleva la pantalla por delante).
 - Web: `WEB_PUSH_VAPID_KEY` en `FirebaseWeb.kt` (vacía = push web apagado, sin romper nada). Requiere HTTPS. El clic no aterriza en el pedido — la web no tiene rutas en la URL.
 
+#### Color e icono por tema (20 nov 2026)
+
+En la bandeja (hoja y pestaña Avisos) cada aviso lleva fondo suave + icono en círculo según
+su gravedad: rojo (faltante, venta anulada, accidente, traslado incompleto o sin recibir,
+boleta con diferencia o sin boleta), naranja (control: caja fuera de horario, pago corregido,
+oferta, conteo sin cerrar), teal (en camino / en el horno), verde (boleta que cuadra), azul (lo
+normal). Lógica en `presentation/notifications/NotificationStyle.kt` (`tone()`, `icon()`).
+**No hay campo de gravedad en el documento**: los tipos que mezclan casos (`STOCK_TRANSFER`,
+`BANK_DEPOSIT`, `COUNT_SHORTAGE`, `DISPATCH_QUANTITY_CHANGED`) se distinguen por el título, así
+también se pintan bien los avisos viejos. Si se cambia un título en la app o en `functions/`,
+revisar `NotificationStyleTest`. El color se queda al leerlo (más tenue); lo nuevo lleva punto
+y negrita. El push del sistema no cambia.
+
 ### Activos Fijos
 Inventario valorado por sucursal: maquinaria, mobiliario, vehículos, herramientas. Permisos: `VIEW_ASSETS`, `EDIT_ASSETS`, `MANAGE_ASSETS`, `ADD_ASSET_HISTORY`.
 

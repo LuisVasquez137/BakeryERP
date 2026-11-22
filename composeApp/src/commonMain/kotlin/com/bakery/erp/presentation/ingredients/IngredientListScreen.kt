@@ -1,5 +1,7 @@
 ﻿package com.bakery.erp.presentation.ingredients
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -176,7 +178,7 @@ fun IngredientListScreen(
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
                 state.isLoading && state.ingredientList.isEmpty() ->
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    ListSkeleton(leading = SkeletonLeading.ICON)
 
                 else -> Column(modifier = Modifier.fillMaxSize()) {
                     // â”€â”€ Barra de bÃºsqueda estilo Google â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -343,7 +345,7 @@ fun IngredientListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.ingredientList.isNotEmpty())
     }
 }
 

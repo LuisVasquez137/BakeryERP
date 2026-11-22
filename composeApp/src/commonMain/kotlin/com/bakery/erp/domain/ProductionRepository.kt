@@ -122,6 +122,17 @@ interface ProductionRepository {
         order: ProductionOrder,
         lines: List<ProductionOrderLine>
     )
+    /**
+     * Pedido de paches de un día en un solo paquete que sirve sin internet: al volver ya quedó
+     * aplicado en el teléfono; el [kotlinx.coroutines.Deferred] es la espera del servidor.
+     * Con [order] CANCELLED solo cambia el estado. [knownLineIds] = líneas que ya tenía.
+     */
+    suspend fun queuePacheriaOrder(
+        companyId: String,
+        order: ProductionOrder,
+        lines: List<ProductionOrderLine>,
+        knownLineIds: Set<String>
+    ): kotlinx.coroutines.Deferred<Unit>
     suspend fun updateOrderStatus(companyId: String, orderId: String, newStatus: String)
 
     /**

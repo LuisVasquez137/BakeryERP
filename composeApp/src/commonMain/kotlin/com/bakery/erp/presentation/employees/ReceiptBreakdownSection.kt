@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.employees
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,18 +48,18 @@ internal fun ReceiptBreakdownSection(
     aguinaldo: String, onAguinaldo: (String) -> Unit,
     bono14: String, onBono14: (String) -> Unit
 ) {
-    val hasOwn = listOf(receiptSalary, incentiveBonus, aguinaldo, bono14).any { (it.toDoubleOrNull() ?: 0.0) > 0.0 }
+    val hasOwn = listOf(receiptSalary, incentiveBonus, aguinaldo, bono14).any { (it.toDecimalOrNull() ?: 0.0) > 0.0 }
     var editing by rememberSaveable { mutableStateOf(false) }
     val open = editing || hasOwn
 
     val minWage = settings?.minimumWage ?: 0.0
-    val salary = receiptSalary.toDoubleOrNull()?.takeIf { it > 0 }
+    val salary = receiptSalary.toDecimalOrNull()?.takeIf { it > 0 }
         ?: if (minWage > 0) minOf(minWage, totalSalary) else 0.0
-    val bonus = incentiveBonus.toDoubleOrNull()?.takeIf { it > 0 } ?: settings?.incentiveBonus ?: 0.0
+    val bonus = incentiveBonus.toDecimalOrNull()?.takeIf { it > 0 } ?: settings?.incentiveBonus ?: 0.0
     val overtime = (totalSalary - salary - bonus).coerceAtLeast(0.0)
     // Lo legal (sin acuerdo) es un salario del recibo.
     fun benefit(own: String, company: Double): Pair<Double, String> = when {
-        (own.toDoubleOrNull() ?: 0.0) > 0 -> own.toDouble() to "propio"
+        (own.toDecimalOrNull() ?: 0.0) > 0 -> (own.toDecimalOrNull() ?: 0.0) to "propio"
         company > 0 -> company to "de la empresa"
         else -> salary to "ley: un salario"
     }
@@ -73,8 +74,8 @@ internal fun ReceiptBreakdownSection(
                 )
             }
             if (!isDaily) {
-                SourceRow("Salario", salary, if ((receiptSalary.toDoubleOrNull() ?: 0.0) > 0) "propio" else "de la empresa")
-                SourceRow("Bonificación", bonus, if ((incentiveBonus.toDoubleOrNull() ?: 0.0) > 0) "propio" else "de la empresa")
+                SourceRow("Salario", salary, if ((receiptSalary.toDecimalOrNull() ?: 0.0) > 0) "propio" else "de la empresa")
+                SourceRow("Bonificación", bonus, if ((incentiveBonus.toDecimalOrNull() ?: 0.0) > 0) "propio" else "de la empresa")
                 SourceRow("Horas extra", overtime, "el resto")
             }
             if (receivesBenefits) {

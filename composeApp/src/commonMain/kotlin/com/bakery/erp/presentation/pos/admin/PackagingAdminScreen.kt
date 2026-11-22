@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos.admin
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -182,7 +183,7 @@ private fun PackagingItemDialog(
     }
     var active by rememberSaveable(initial.id) { mutableStateOf(initial.active) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val price = priceText.replace(',', '.').trim().toDoubleOrNull()
+    val price = priceText.toDecimalOrNull()
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },

@@ -36,7 +36,7 @@ import com.bakery.erp.ui.theme.BrandColors
 // Apuntan a BrandColors para no re-declarar el hex (ver ui/theme/AppTheme.kt).
 val ReportPrimary = BrandColors.Primary
 val ReportAccent  = BrandColors.Accent
-val ReportMuted   = Color(0xFF607585)
+val ReportMuted   = BrandColors.MutedBlueGray
 val ReportSlate   = BrandColors.TextSlate
 val ReportSurface = BrandColors.Ivory
 

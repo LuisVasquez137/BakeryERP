@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,7 +54,7 @@ import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmtMoney
 
 /** Monto tecleado → número, o 0 si no se entiende. */
-internal fun parseMoneyInput(text: String): Double = text.replace(',', '.').toDoubleOrNull() ?: 0.0
+internal fun parseMoneyInput(text: String): Double = text.toDecimalOrNull() ?: 0.0
 
 /**
  * Banco y quién lleva el dinero: lo mismo a medio turno y en el cierre. Los bancos de siempre
@@ -229,7 +230,7 @@ fun AttachBankSlipDialog(
     var photo by remember { mutableStateOf<ByteArray?>(null) }
     var number by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf(deposit.amount.fmtMoney(2).replace(",", "")) }
-    val slipAmount = amountText.replace(',', '.').toDoubleOrNull()
+    val slipAmount = amountText.toDecimalOrNull()
     val problem = bankSlipProblem(photo != null, number, slipAmount)
     val diff = (slipAmount ?: 0.0) - deposit.amount
 

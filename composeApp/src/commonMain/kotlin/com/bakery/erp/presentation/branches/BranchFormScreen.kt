@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.branches
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmtMoney
@@ -188,13 +189,13 @@ fun BranchFormScreen(
         felEstablishmentCode = existing?.felEstablishmentCode ?: "",
         invoiceByDefault = existing?.invoiceByDefault ?: false,
         storeSharePercent = if (BranchCapability.CAN_PRODUCE in capabilities && BranchCapability.CAN_SELL in capabilities)
-            storeShareText.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
+            storeShareText.toDecimalOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
         else existing?.storeSharePercent ?: 0.0,
         dailyCourtesyQuota = if (canSetCourtesyQuota)
-            courtesyQuotaText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+            courtesyQuotaText.toDecimalOrNull()?.coerceAtLeast(0.0) ?: 0.0
         else existing?.dailyCourtesyQuota ?: 0.0,
         dailyStaffBreadUnits = if (canSetCourtesyQuota)
-            staffBreadText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+            staffBreadText.toDecimalOrNull()?.coerceAtLeast(0.0) ?: 0.0
         else existing?.dailyStaffBreadUnits ?: 0.0,
         active = active
     )
@@ -379,7 +380,7 @@ fun BranchFormScreen(
                         placeholder = { Text("Ej: 15") },
                         suffix = { Text("%") },
                         supportingText = {
-                            val pct = storeShareText.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
+                            val pct = storeShareText.toDecimalOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
                             Text("Ej: renta de Q5,000 → Q${(5000 * pct / 100).fmtMoney(0)} a la tienda y " +
                                 "Q${(5000 * (100 - pct) / 100).fmtMoney(0)} al costo del pan.")
                         },

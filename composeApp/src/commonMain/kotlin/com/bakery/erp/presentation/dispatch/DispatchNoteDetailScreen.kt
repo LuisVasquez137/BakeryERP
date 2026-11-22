@@ -153,7 +153,7 @@ fun DispatchNoteDetailScreen(
                         Spacer(Modifier.height(12.dp))
                         Timeline(note)
                         Spacer(Modifier.height(12.dp))
-                        LinesSection(note.lines, productionState.recipeRefByProductId, canSeeValue)
+                        LinesSection(note.lines, productionState.groupRefs, canSeeValue)
                         Spacer(Modifier.height(12.dp))
 
                         val isPlantStaff = user != null &&
@@ -518,7 +518,7 @@ private fun LinesSection(
                             if (!r2.isNullOrBlank() || line.discrepancyType != null) {
                                 val tag = line.discrepancyType?.let { "[${DiscrepancyType.label(it)}] " } ?: ""
                                 Text("Recep: $tag${r2.orEmpty()}", style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFB00020))
+                                    color = BrandColors.ErrorText)
                             }
                         }
                         Text(line.requestedQuantity.fmt(0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.7f))

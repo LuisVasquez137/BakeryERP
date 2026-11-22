@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -275,8 +276,8 @@ internal fun ScanQuantityDialog(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-    val q = qty.text.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val p = price.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val q = qty.text.toDecimalOrNull() ?: 0.0
+    val p = price.toDecimalOrNull() ?: 0.0
     val ok = q > 0.0 && p > 0.0
 
     AlertDialog(
@@ -357,9 +358,9 @@ internal fun ScanNewPresentationDialog(
     var perPackage by remember { mutableStateOf(template?.unitsPerPackage?.let { formatPurchaseQty(it) } ?: "1") }
     var price by remember { mutableStateOf("") }
     var qty by remember { mutableStateOf("1") }
-    val upp = perPackage.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val p = price.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val q = qty.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val upp = perPackage.toDecimalOrNull() ?: 0.0
+    val p = price.toDecimalOrNull() ?: 0.0
+    val q = qty.toDecimalOrNull() ?: 0.0
     val ok = description.isNotBlank() && upp > 0 && p > 0 && q > 0 && unit.isNotBlank() && !isSaving
 
     AlertDialog(

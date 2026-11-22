@@ -18,7 +18,13 @@ data class RecipeUiState(
     val isDetailLoading: Boolean = false,
     val error: String? = null,
     val isSaved: Boolean = false,
-    val isDeleted: Boolean = false
+    val isDeleted: Boolean = false,
+    /**
+     * Producto → recetas que lo tienen en "Productos que genera". La lista de recetas no trae
+     * los rendimientos (están en subcolección): esto se lee aparte, una vez por sesión.
+     */
+    val recipeNamesByProduct: Map<String, List<String>> = emptyMap(),
+    val yieldIndexLoaded: Boolean = false
 )
 
 class RecipeViewModel(
@@ -35,6 +41,21 @@ class RecipeViewModel(
             runCatching { repository.getRecipes(companyId) }
                 .onSuccess { _uiState.value = _uiState.value.copy(recipeList = it, isLoading = false) }
                 .onFailure { _uiState.value = _uiState.value.copy(isLoading = false, error = it.message) }
+        }
+    }
+
+    /** Lee qué recetas generan cada producto. Una lectura por receta: se guarda en la sesión. */
+    fun loadYieldIndex(companyId: String, force: Boolean = false) {
+        if (_uiState.value.yieldIndexLoaded && !force) return
+        viewModelScope.launch {
+            runCatching { repository.getRecipesWithYields(companyId) }
+                .onSuccess { recipes ->
+                    val index = recipes
+                        .flatMap { r -> r.yields.map { it.productId to r.name } }
+                        .groupBy({ it.first }, { it.second })
+                        .mapValues { (_, names) -> names.distinct() }
+                    _uiState.value = _uiState.value.copy(recipeNamesByProduct = index, yieldIndexLoaded = true)
+                }
         }
     }
 
@@ -76,7 +97,7 @@ class RecipeViewModel(
                 if (isNew) repository.addRecipe(companyId, finalRecipe)
                 else repository.updateRecipe(companyId, finalRecipe)
             }.onSuccess {
-                _uiState.value = _uiState.value.copy(isLoading = false, isSaved = true)
+                _uiState.value = _uiState.value.copy(isLoading = false, isSaved = true, yieldIndexLoaded = false)
                 loadRecipes(companyId)
             }.onFailure {
                 _uiState.value = _uiState.value.copy(isLoading = false, error = it.message)
@@ -89,7 +110,7 @@ class RecipeViewModel(
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             runCatching { repository.deleteRecipe(companyId, recipeId) }
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(isLoading = false, isDeleted = true, selectedRecipe = null)
+                    _uiState.value = _uiState.value.copy(isLoading = false, isDeleted = true, selectedRecipe = null, yieldIndexLoaded = false)
                     loadRecipes(companyId)
                 }
                 .onFailure { _uiState.value = _uiState.value.copy(isLoading = false, error = it.message) }

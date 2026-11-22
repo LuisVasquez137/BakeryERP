@@ -85,8 +85,8 @@ import kotlinx.datetime.toLocalDateTime
 import com.bakery.erp.ui.theme.BrandColors.Primary as KioskBlue
 import com.bakery.erp.ui.theme.BrandColors
 
-private val KioskGreen = Color(0xFF1B5E20)
-private val KioskRed = Color(0xFFB00020)
+private val KioskGreen = BrandColors.SuccessDeep
+private val KioskRed = BrandColors.ErrorText
 
 private enum class KioskStep { LIST, CONFIRM, SELFIE, SUCCESS }
 

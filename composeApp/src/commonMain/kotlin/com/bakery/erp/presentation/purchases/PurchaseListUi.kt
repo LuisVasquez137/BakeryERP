@@ -135,7 +135,7 @@ internal fun PurchaseKpiRow(
             KpiTile(
                 label = if (kpis.overdueCount > 0) "Vencido · ${kpis.overdueCount}" else "Vencido",
                 value = "Q${kpis.overdue.fmtMoney()}",
-                accent = if (kpis.overdue > 0) Color(0xFFB3261E) else BrandColors.MutedSlate,
+                accent = if (kpis.overdue > 0) BrandColors.ErrorStrong else BrandColors.MutedSlate,
                 onClick = onOverdueClick.takeIf { kpis.overdueCount > 0 }
             )
         }

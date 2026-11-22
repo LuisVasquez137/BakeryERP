@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -129,7 +130,7 @@ internal fun RepricingDialog(
                 onClick = {
                     val accepted = suggestions.mapNotNull { s ->
                         if (checked[s.productId] != true) return@mapNotNull null
-                        val value = prices[s.productId]?.replace(",", ".")?.toDoubleOrNull()
+                        val value = prices[s.productId]?.toDecimalOrNull()
                         if (value == null || value <= 0.0) null else s.productId to value
                     }.toMap()
                     onApply(accepted)

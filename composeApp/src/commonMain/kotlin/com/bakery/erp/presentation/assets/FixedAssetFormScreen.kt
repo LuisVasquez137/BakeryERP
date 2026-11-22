@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.assets
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -470,7 +471,7 @@ private fun FixedAssetFormContent(
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = {
-                                val cost = purchaseCostText.toDoubleOrNull() ?: 0.0
+                                val cost = purchaseCostText.toDecimalOrNull() ?: 0.0
                                 if (name.isBlank() || category.isBlank() || branchId.isBlank() || purchaseDate <= 0L || cost <= 0.0) {
                                     return@Button
                                 }
@@ -493,7 +494,7 @@ private fun FixedAssetFormContent(
                                     warrantyUntil = warrantyUntil.takeIf { it > 0L },
                                     status = status,
                                     usefulLifeMonths = usefulLifeMonthsText.toIntOrNull()?.takeIf { it > 0 },
-                                    residualValue = residualValueText.toDoubleOrNull() ?: 0.0,
+                                    residualValue = residualValueText.toDecimalOrNull() ?: 0.0,
                                     nextMaintenanceDate = nextMaintenanceDate.takeIf { it > 0L },
                                     maintenanceIntervalDays = maintenanceIntervalDaysText.toIntOrNull()?.takeIf { it > 0 },
                                     notes = notes.trim().takeIf { it.isNotEmpty() },
@@ -503,7 +504,7 @@ private fun FixedAssetFormContent(
                             },
                             enabled = !isSaving && name.isNotBlank() && category.isNotBlank() &&
                                 branchId.isNotEmpty() && purchaseDate > 0L &&
-                                (purchaseCostText.toDoubleOrNull() ?: 0.0) > 0.0,
+                                (purchaseCostText.toDecimalOrNull() ?: 0.0) > 0.0,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
                         ) {

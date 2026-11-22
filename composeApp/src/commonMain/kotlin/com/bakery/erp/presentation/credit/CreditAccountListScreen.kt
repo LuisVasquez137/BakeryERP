@@ -1,5 +1,8 @@
 package com.bakery.erp.presentation.credit
 
+import androidx.compose.foundation.layout.PaddingValues
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.clickable
@@ -173,7 +176,7 @@ fun CreditAccountListScreen(
                     )
                 }
                 if (state.isLoading && state.accounts.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    ListSkeleton(leading = SkeletonLeading.AVATAR)
                 } else if (visible.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.products
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -108,7 +109,7 @@ internal fun ResalePurchaseFormatsSection(
     // Margen contra la predeterminada: es el costo que el POS registra al vender.
     val reference = formats.firstOrNull { it.isDefault } ?: formats.firstOrNull()
     val cost = reference?.costPerUnit ?: 0.0
-    val price = salePrice.toDoubleOrNull() ?: 0.0
+    val price = salePrice.toDecimalOrNull() ?: 0.0
     if (cost > 0.0 && price > 0.0) {
         val margin = price - cost
         Text(
@@ -226,8 +227,8 @@ internal fun ResalePurchaseFormatDialog(
     var unitsPerPackage by remember { mutableStateOf(format?.unitsPerPackage?.let { qtyLabel(it) } ?: "") }
     var packageCost by remember { mutableStateOf(format?.packageCost?.takeIf { it > 0 }?.fmt(2) ?: "") }
 
-    val perPackage = unitsPerPackage.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val cost = packageCost.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val perPackage = unitsPerPackage.toDecimalOrNull() ?: 0.0
+    val cost = packageCost.toDecimalOrNull() ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -330,8 +331,8 @@ internal fun ResaleFormatFields(
     supplierItemName: String,
     onSupplierItemNameChange: (String) -> Unit
 ) {
-    val perPackage = unitsPerPackage.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val cost = packageCost.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val perPackage = unitsPerPackage.toDecimalOrNull() ?: 0.0
+    val cost = packageCost.toDecimalOrNull() ?: 0.0
     // Mismo campo que la presentación de un insumo: el nombre con que el proveedor lo pone en
     // su factura. Va aparte de "Presentación" porque en reventa ése es el EMPAQUE (caja, fardo)
     // y de su primera palabra sale "Precio por caja" en la captura.

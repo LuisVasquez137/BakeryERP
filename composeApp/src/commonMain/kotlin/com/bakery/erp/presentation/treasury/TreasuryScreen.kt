@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.treasury
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import com.bakery.erp.domain.StatementMonth
@@ -701,7 +702,7 @@ private fun AdminAccountDialog(status: com.bakery.erp.model.AdminAccountStatus?,
 
 // ── Diálogos ────────────────────────────────────────────────────────────────
 
-private fun parseAmount(text: String): Double? = text.replace(",", "").trim().toDoubleOrNull()
+private fun parseAmount(text: String): Double? = text.toDecimalOrNull()
 
 @Composable
 private fun AmountField(value: String, onChange: (String) -> Unit, label: String = "Monto (Q)") {

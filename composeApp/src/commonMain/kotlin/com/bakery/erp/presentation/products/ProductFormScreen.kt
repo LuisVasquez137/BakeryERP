@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.products
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.model.UnitFamily
 import com.bakery.erp.model.unitFamily
 import com.bakery.erp.model.pieceGrams
@@ -102,6 +103,8 @@ import com.bakery.erp.model.listRulePrice
 import com.bakery.erp.model.Product
 import com.bakery.erp.model.ProductCharacteristics
 import com.bakery.erp.model.ProductDecoration
+import com.bakery.erp.model.cakeIssues
+import com.bakery.erp.model.isCakeBase
 import com.bakery.erp.model.TransformExtra
 import com.bakery.erp.model.isTransformed
 import com.bakery.erp.model.Recipe
@@ -156,6 +159,7 @@ fun ProductFormScreen(
             supplierViewModel.loadSuppliers(companyId)
             ingredientViewModel.loadIngredients(companyId)
             recipeViewModel.loadRecipes(companyId)
+            recipeViewModel.loadYieldIndex(companyId)
         }
     }
     LaunchedEffect(companyId, productId) {
@@ -172,6 +176,12 @@ fun ProductFormScreen(
     var decorations by remember(existingProduct?.id) {
         mutableStateOf(existingProduct?.decorations ?: emptyList())
     }
+    // Bizcochos (preparaciones tipo Bizcocho): el pastel los elige en General, no en Adornos.
+    val cakeBasesById = remember(preparationState.preparationList) {
+        preparationState.preparationList.filter { it.isCounted }.associateBy { it.id }
+    }
+    // "¿Va sobre bizcocho?" prendido antes de elegir cuál.
+    var wantsCakeBase by rememberSaveable { mutableStateOf(false) }
     var doughFillings by remember(existingProduct?.id) {
         mutableStateOf(existingProduct?.doughFillings ?: emptyList())
     }
@@ -326,7 +336,7 @@ fun ProductFormScreen(
     val transforms = isInHouseProduced && portionOfProductId.isEmpty() && transformFromId.isNotEmpty()
 
     fun buildProduct(): Product {
-        val rawNumeric = rawWeightInput.toDoubleOrNull()
+        val rawNumeric = rawWeightInput.toDecimalOrNull()
         val rawGrams = rawNumeric?.let { if (rawWeightUnit == "oz") it.ozToGrams() else it }
         // Los datos solo-producción (peso crudo, organoléptico, ficha, adornos) no aplican
         // a la reventa: se persisten vacíos para no arrastrar basura.
@@ -339,10 +349,10 @@ fun ProductFormScreen(
             category = if (isInHouseProduced) category else RESALE_CATEGORY,
             active = active,
             imageUrl = existingProduct?.imageUrl,
-            salePrice = salePrice.toDoubleOrNull() ?: 0.0,
-            employeeDiscountPercent = (employeeDiscount.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+            salePrice = salePrice.toDecimalOrNull() ?: 0.0,
+            employeeDiscountPercent = (employeeDiscount.toDecimalOrNull() ?: 0.0).coerceIn(0.0, 100.0),
             unit = unit.trim(),
-            weightPerUnit = weightPerUnit.toDoubleOrNull(),
+            weightPerUnit = weightPerUnit.toDecimalOrNull(),
             rawWeightGrams = if (isInHouseProduced) rawGrams else null,
             rawWeightUnit = if (isInHouseProduced && rawGrams != null) rawWeightUnit else null,
             shelfLife = shelfLife.toIntOrNull(),
@@ -362,9 +372,9 @@ fun ProductFormScreen(
             technicalSheet = if (isInHouseProduced) BakingTechnicalSheet(
                 bakingTemperatureCelsius = bakingTemperature.toIntOrNull(),
                 bakingTimeMinutes = bakingTime.toIntOrNull(),
-                fermentationTimeHours = fermentationTime.toDoubleOrNull(),
+                fermentationTimeHours = fermentationTime.toDecimalOrNull(),
                 fermentationTemperatureCelsius = fermentationTemperature.toIntOrNull(),
-                hydrationPercentage = hydration.toDoubleOrNull(),
+                hydrationPercentage = hydration.toDecimalOrNull(),
                 shapingNotes = shapingNotes.trim().ifEmpty { null },
                 bakingNotes = bakingNotes.trim().ifEmpty { null }
             ) else BakingTechnicalSheet(),
@@ -390,13 +400,13 @@ fun ProductFormScreen(
             linkedIngredientId = if (!isInHouseProduced) linkedIngredientId else "",
             linkedIngredientName = if (!isInHouseProduced) linkedIngredientName else "",
             ingredientUnitsPerSale = if (!isInHouseProduced && linkedIngredientId.isNotEmpty())
-                ingredientUnitsPerSale.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+                ingredientUnitsPerSale.toDecimalOrNull()?.takeIf { it > 0.0 } ?: 1.0
             else 1.0,
             // Presentación de un pan nuestro: no se produce ni se pide, solo se vende.
             stockFromProductId = if (isInHouseProduced) stockFromProductId else "",
             stockFromProductName = if (isInHouseProduced && stockFromProductId.isNotEmpty()) stockFromProductName else "",
             stockUnitsPerSale = if (isInHouseProduced && stockFromProductId.isNotEmpty())
-                stockUnitsPerSale.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+                stockUnitsPerSale.toDecimalOrNull()?.takeIf { it > 0.0 } ?: 0.0
             else 0.0,
             soldOnlyInPacks = soldOnlyInPacks && stockFromProductId.isEmpty(),
             resellerOnly = resellerOnly,
@@ -412,11 +422,11 @@ fun ProductFormScreen(
                 (isMadeForStock || transforms),
             transformFromProductId = if (transforms) transformFromId else "",
             transformFromProductName = if (transforms) transformFromName else "",
-            transformYield = if (transforms) transformYield.replace(',', '.').toDoubleOrNull() ?: 0.0 else 0.0,
+            transformYield = if (transforms) transformYield.toDecimalOrNull() ?: 0.0 else 0.0,
             transformExtras = if (transforms) transformExtras.filter { it.ingredientId.isNotEmpty() && it.quantityPerUnit > 0.0 }
             else emptyList(),
             plantStockMinimum = if (isInHouseProduced && portionOfProductId.isEmpty() && (isMadeForStock || transforms))
-                plantStockMinimum.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+                plantStockMinimum.toDecimalOrNull()?.takeIf { it > 0.0 } ?: 0.0
             else 0.0,
             // La reventa y la porción no se producen: siempre panadería (no entran a ningún lote).
             productionArea = if (isInHouseProduced && portionOfProductId.isEmpty()) productionArea else ProductionArea.BAKERY,
@@ -429,7 +439,7 @@ fun ProductFormScreen(
     fun onSave() {
         var hasError = false
         if (name.isBlank()) { nameError = true; hasError = true }
-        if (salePrice.isBlank() || salePrice.toDoubleOrNull() == null || salePrice.toDouble() <= 0) {
+        if (salePrice.isBlank() || salePrice.toDecimalOrNull() == null || (salePrice.toDecimalOrNull() ?: 0.0) <= 0) {
             salePriceError = true; hasError = true
         }
         if (hasError) {
@@ -438,7 +448,7 @@ fun ProductFormScreen(
             return
         }
         if (isInHouseProduced && stockFromProductId.isNotEmpty() &&
-            (stockUnitsPerSale.replace(',', '.').toDoubleOrNull() ?: 0.0) <= 0.0
+            (stockUnitsPerSale.toDecimalOrNull() ?: 0.0) <= 0.0
         ) {
             formError = "Indica cuántas unidades de $stockFromProductName lleva la presentación"
             selectedTab = 0
@@ -452,7 +462,7 @@ fun ProductFormScreen(
             return
         }
         if (transforms) {
-            val yieldValue = transformYield.replace(',', '.').toDoubleOrNull() ?: 0.0
+            val yieldValue = transformYield.toDecimalOrNull() ?: 0.0
             val missingQty = transformExtras.filter { it.quantityPerUnit <= 0.0 }
             if (yieldValue <= 0.0 || missingQty.isNotEmpty()) {
                 formError = if (yieldValue <= 0.0) "Indica cuántos salen de un $transformFromName"
@@ -464,6 +474,19 @@ fun ProductFormScreen(
         // Un adorno/relleno elegido sin gramos por unidad se descartaba en silencio
         // al guardar (parecía que "no guardaba" el adorno). Ahora bloquea el guardado
         // y avisa cuál falta, en vez de perderlo sin decir nada.
+        if (isInHouseProduced && portionOfProductId.isEmpty() && stockFromProductId.isEmpty()) {
+            val bases = decorations.filter { it.isCakeBase(cakeBasesById) }
+            if (wantsCakeBase && bases.isEmpty()) {
+                formError = "Elige el bizcocho, o apaga \"¿Va sobre bizcocho?\""
+                selectedTab = 0
+                return
+            }
+            if (bases.any { !it.hasAmount }) {
+                formError = "Falta cuántos salen de 1 bizcocho"
+                selectedTab = 0
+                return
+            }
+        }
         if (isInHouseProduced) {
             val incomplete = decorations.filter {
                 (it.preparationId.isNotEmpty() || it.ingredientId.isNotEmpty()) && !it.hasAmount
@@ -483,7 +506,7 @@ fun ProductFormScreen(
         val pricesByList = mutableMapOf<String, Double>()
         val resets = mutableSetOf<String>()
         priceInputs.forEach { (listId, raw) ->
-            val value = raw.toDoubleOrNull()
+            val value = raw.toDecimalOrNull()
             if (value != null && value > 0) {
                 pricesByList[listId] = value
             } else if (listId in listsWithExistingOverride && listId != retailDefaultId) {
@@ -492,7 +515,7 @@ fun ProductFormScreen(
             }
         }
         if (retailDefaultId.isNotEmpty()) {
-            val retailPrice = salePrice.toDoubleOrNull() ?: 0.0
+            val retailPrice = salePrice.toDecimalOrNull() ?: 0.0
             if (retailPrice > 0) pricesByList[retailDefaultId] = retailPrice
         }
         val listNames = activeLists.associate { it.id to it.name }
@@ -622,7 +645,7 @@ fun ProductFormScreen(
                                         onUnitsChange = { v ->
                                             stockUnitsPerSale = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5)
                                         },
-                                        salePrice = salePrice.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                        salePrice = salePrice.toDecimalOrNull() ?: 0.0
                                     )
                                 }
                                 // Solo si ya tiene bolsa o cajita (o ya estaba marcado, para poder quitarlo).
@@ -672,6 +695,29 @@ fun ProductFormScreen(
                                         )
                                     }
                                     Switch(checked = resellerOnly, onCheckedChange = { resellerOnly = it })
+                                }
+                                // Un pastel que ya lleva bizcocho sigue mostrando la sección aunque
+                                // apaguen la opción en Ajustes: si no, no habría cómo quitárselo.
+                                val currentBases = decorations.filter { it.isCakeBase(cakeBasesById) }
+                                if (isInHouseProduced && portionOfProductId.isEmpty() && stockFromProductId.isEmpty() &&
+                                    (authState.usesBakedAhead || currentBases.isNotEmpty())
+                                ) {
+                                    val recipeNames = existingProduct?.let { recipeState.recipeNamesByProduct[it.id] }.orEmpty()
+                                    CakeBaseSection(
+                                        cakeBases = currentBases,
+                                        wantsBase = wantsCakeBase,
+                                        onWantsBaseChange = { wantsCakeBase = it },
+                                        onCakeBasesChange = { bases ->
+                                            decorations = bases + decorations.filterNot { it.isCakeBase(cakeBasesById) }
+                                        },
+                                        availableBases = cakeBasesById.values.filter { it.active }.sortedBy { it.name.lowercase() },
+                                        issues = cakeIssues(
+                                            buildProduct().copy(active = true, decorations = decorations),
+                                            cakeBasesById, recipeNames
+                                        ),
+                                        recipeNames = recipeNames,
+                                        isPastry = category == "Pastelería"
+                                    )
                                 }
                                 if (isInHouseProduced && stockFromProductId.isEmpty()) {
                                     PortionOfSection(
@@ -761,7 +807,7 @@ fun ProductFormScreen(
                                 val standardCost = priceState.standardCostForProduct
                                     ?.takeIf { isInHouseProduced && priceState.standardCostProductId == existingProduct?.id }
                                 EmployeeDiscountSection(
-                                    salePrice = salePrice.toDoubleOrNull() ?: 0.0,
+                                    salePrice = salePrice.toDecimalOrNull() ?: 0.0,
                                     unitCost = resaleCost ?: standardCost?.unitPrice,
                                     costSource = if (resaleCost != null) "presentación de compra"
                                         else standardCost?.priceListName?.replaceFirstChar { it.lowercase() }.orEmpty(),
@@ -771,11 +817,15 @@ fun ProductFormScreen(
                                 )
                             }
                             "Adornos" -> {
+                                // El bizcocho se elige en General ("¿Va sobre bizcocho?"): acá solo
+                                // lo que va encima o adentro, por peso o por unidad.
                                 DecorationsTabContent(
-                                    decorations = decorations,
-                                    onDecorationsChange = { decorations = it },
+                                    decorations = decorations.filterNot { it.isCakeBase(cakeBasesById) },
+                                    onDecorationsChange = { rest ->
+                                        decorations = decorations.filter { it.isCakeBase(cakeBasesById) } + rest
+                                    },
                                     availableDecorations = preparationState.preparationList.filter {
-                                        it.active && (it.usage == PreparationUsage.DECORATION || it.usage == PreparationUsage.BASE)
+                                        it.active && it.usage == PreparationUsage.DECORATION
                                     },
                                     availableIngredients = ingredientState.ingredientList.filter { it.active }
                                 )
@@ -1794,7 +1844,7 @@ private fun PresentationOfSection(
 ) {
     var showPicker by remember { mutableStateOf(false) }
     val linked = baseId.isNotEmpty()
-    val n = units.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val n = units.toDecimalOrNull() ?: 0.0
 
     Spacer(Modifier.height(8.dp))
     HorizontalDivider()
@@ -2000,7 +2050,7 @@ private fun TransformExtraRow(
             value = qtyText,
             onValueChange = { v ->
                 qtyText = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(8)
-                onChange(extra.copy(quantityPerUnit = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0))
+                onChange(extra.copy(quantityPerUnit = qtyText.toDecimalOrNull() ?: 0.0))
             },
             label = { Text("Por unidad") },
             singleLine = true,
@@ -2155,9 +2205,10 @@ private fun DecorationsTabContent(
     SectionHeader("Adornos y rellenos del producto")
     Text(
         "Lo que se aplica al producto terminado, además de la masa. Puede ser algo que " +
-            "preparamos nosotros (concha, relleno de esponja, el bizcocho del pastel) o un insumo " +
-            "que ya compramos hecho (relleno de higo en manga, mermelada). Indica los gramos por " +
-            "unidad, o del bizcocho cuántos salen de uno — al producir, el sistema descuenta automáticamente.",
+            "preparamos nosotros (concha, relleno de esponja) o un insumo que ya compramos hecho " +
+            "(relleno de higo en manga, mermelada). Indica los gramos o unidades por pieza: al " +
+            "producir, el sistema descuenta automáticamente. El bizcocho de un pastel va en General, " +
+            "en \"¿Va sobre bizcocho?\".",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -2206,7 +2257,7 @@ private fun DecorationsTabContent(
                 onPiecesChange = { text ->
                     // Campo vacío o en 0 mientras se borra el "1" para escribir otro número: no se
                     // toca el adorno. Si las piezas quedaran en 0, el adorno volvía a "Por peso".
-                    val n = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: return@DecorationRow
+                    val n = text.toDecimalOrNull()?.takeIf { it > 0.0 } ?: return@DecorationRow
                     onDecorationsChange(decorations.mapIndexed { i, d ->
                         if (i == idx) d.copy(piecesPerUnit = n, gramsPerUnit = n * pieceWeight) else d
                     })
@@ -2230,7 +2281,7 @@ private fun DecorationsTabContent(
                             // Coma o punto: el resto de los campos numéricos del formulario
                             // ya aceptan ambos. Sin este replace, escribir "40,5" resetea
                             // el campo a 0 y el adorno se descarta en silencio al guardar.
-                            if (i == idx) d.copy(gramsPerUnit = grams.replace(',', '.').toDoubleOrNull() ?: 0.0)
+                            if (i == idx) d.copy(gramsPerUnit = grams.toDecimalOrNull() ?: 0.0)
                             else d
                         }
                     )
@@ -2578,7 +2629,7 @@ private fun DoughFillingsTabContent(
                 onGramsChange = { grams ->
                     onDoughFillingsChange(
                         doughFillings.mapIndexed { i, f ->
-                            if (i == idx) f.copy(rawWeightGrams = grams.replace(',', '.').toDoubleOrNull() ?: 0.0)
+                            if (i == idx) f.copy(rawWeightGrams = grams.toDecimalOrNull() ?: 0.0)
                             else f
                         }
                     )
@@ -2757,7 +2808,7 @@ private fun PricesTabContent(
         return
     }
 
-    val retail = salePrice.toDoubleOrNull() ?: 0.0
+    val retail = salePrice.toDecimalOrNull() ?: 0.0
 
     Text(
         "Cascada: si dejas un precio vacío y la lista tiene factor, se aplica automáticamente sobre el precio al cliente final. Escribir un valor lo fija como override de ese producto.",
@@ -2770,7 +2821,7 @@ private fun PricesTabContent(
         val isRetailDefault = list.id == retailDefaultId
         val rawInput = priceInputs[list.id] ?: ""
         val value = if (isRetailDefault) salePrice else rawInput
-        val hasOverride = !isRetailDefault && rawInput.toDoubleOrNull()?.let { it > 0 } == true
+        val hasOverride = !isRetailDefault && rawInput.toDecimalOrNull()?.let { it > 0 } == true
         val hadOverrideBefore = list.id in listsWithExistingOverride
         val autoFromFactor: Double? = if (!isRetailDefault) list.listRulePrice(retail) else null
         val stepHit = list.priceSteps.any { samePrice(it.publicPrice, retail) }
@@ -2878,7 +2929,7 @@ private fun ProductionRoutingSection(
                         "sección 'Productos que produce'."
                 else "Reventa pura (ej. tostadas, chocolate): se sirve directo del stock terminado.",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF6E6E6E)
+                color = BrandColors.NeutralText
             )
         }
         Switch(

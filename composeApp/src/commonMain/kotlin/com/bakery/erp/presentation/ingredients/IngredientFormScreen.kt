@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.ingredients
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.model.unitFamily
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -225,10 +226,10 @@ fun IngredientFormScreen(
         allowedUnits = if (usage == IngredientUsage.SUPPLY) listOf(effectiveSupplyUnit)
                        else allowedUnits,
         unitWeightGrams = if (allowedUnits.any { countUnitsPer(it) != null })
-            unitWeightGrams.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+            unitWeightGrams.toDecimalOrNull()?.takeIf { it > 0.0 } ?: 0.0
         else 0.0,
         purchaseFormats = purchaseFormats,
-        stockAlert = stockAlert.toDoubleOrNull(),
+        stockAlert = stockAlert.toDecimalOrNull(),
         isPerishable = isPerishable,
         // Un suministro sin conteo no puede quedar con alerta de mínimo: no hay stock contra
         // el cual dispararla, y guardada quedaría esperando un evento que nunca llega.
@@ -501,7 +502,7 @@ fun IngredientFormScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         supportingText = {
-                            val g = unitWeightGrams.replace(',', '.').toDoubleOrNull()
+                            val g = unitWeightGrams.toDecimalOrNull()
                             if (g != null && g > 0.0) {
                                 Text(
                                     "= ${g.gramsToOz().fmt(2)} oz por unidad · " +
@@ -898,8 +899,8 @@ private fun PurchaseFormatDialog(
     var unitsPerPackage by remember { mutableStateOf(format?.unitsPerPackage?.takeIf { it != 1.0 || format.id.isNotEmpty() }?.let { it.fmt(2).trimEnd('0').trimEnd('.') } ?: "") }
     var packageCost by remember { mutableStateOf(format?.packageCost?.takeIf { it > 0 }?.let { it.fmt(2) } ?: "") }
 
-    val units = unitsPerPackage.toDoubleOrNull() ?: 0.0
-    val cost = packageCost.toDoubleOrNull() ?: 0.0
+    val units = unitsPerPackage.toDecimalOrNull() ?: 0.0
+    val cost = packageCost.toDecimalOrNull() ?: 0.0
     val costPerUnit = if (units > 0) cost / units else 0.0
 
     // Si es el primer formato (nuevo sin ID), marcar como default automáticamente
@@ -1167,8 +1168,8 @@ private fun PurchaseFormatDialog(
                             unit = selectedUnit,
                             supplierId = selectedSupplierId,
                             supplierName = selectedSupplierName.trim(),
-                            unitsPerPackage = unitsPerPackage.toDoubleOrNull() ?: 1.0,
-                            packageCost = packageCost.toDoubleOrNull() ?: 0.0,
+                            unitsPerPackage = unitsPerPackage.toDecimalOrNull() ?: 1.0,
+                            packageCost = packageCost.toDecimalOrNull() ?: 0.0,
                             isDefault = format?.isDefault ?: isFirstFormat,
                             supplierItemName = supplierItemName.trim(),
                             brand = brand.trim(),

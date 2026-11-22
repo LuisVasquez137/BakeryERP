@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +25,7 @@ fun QuantityDialog(
     onConfirm: (Double) -> Unit
 ) {
     var manualText by remember { mutableStateOf("") }
-    val manual = manualText.toDoubleOrNull() ?: 0.0
+    val manual = manualText.toDecimalOrNull() ?: 0.0
     // Un solo "sí" por diálogo: si la tablet tarda un instante en cerrarlo, el segundo toque
     // de quien creyó que no le agarró NO suma otra vez (pasaba: tocaba 1 y quedaban 2).
     var confirmed by remember { mutableStateOf(false) }

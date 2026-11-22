@@ -3,11 +3,24 @@
  * Firebase) para poder probarla: la usa `transferReminders.js`.
  *
  * Mientras no se recibe, lo que llegó está en el mostrador pero no en el inventario de la
- * tienda: si lo venden, la caja marca sobreventa. La caja insiste cada 30 minutos; si a las
- * 2 horas sigue sin recibirse, se le avisa al dueño (decisión del dueño, 31 oct 2026).
+ * tienda: si lo venden, la caja marca sobreventa. La caja insiste cada 30 minutos; al dueño
+ * se le avisa solo si a los 2 días de cuando lo tenían que recibir sigue sin recibirse.
+ * (31 oct 2026 era a las 2 horas del envío; 20 nov 2026 el dueño lo subió a 2 días porque le
+ * llegaban demasiados avisos de traslados que sí se recibían, solo que más tarde.)
+ *
+ * "Cuando lo tenían que recibir": el día pedido ([forDate], inicio del día) si nació de un
+ * pedido, o el envío. Si se envió después del día pedido, cuenta el envío: no se puede recibir
+ * antes de que salga.
  */
 
-const OVERDUE_AFTER_MS = 2 * 60 * 60 * 1000;
+const OVERDUE_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
+
+/** Desde cuándo se espera que lo reciban. 0 = sin fecha (no se avisa). */
+function dueAt(transfer) {
+  const sentAt = millis(transfer.sentAt);
+  if (sentAt <= 0) return 0;
+  return Math.max(sentAt, millis(transfer.forDate));
+}
 
 /** Fechas como número, o Timestamp de documentos viejos. */
 function millis(value) {
@@ -22,15 +35,17 @@ function millis(value) {
 function isOverdue(transfer, now) {
   if (!transfer || transfer.status !== "IN_TRANSIT") return false;
   if (millis(transfer.overdueNotifiedAt) > 0) return false;
-  const sentAt = millis(transfer.sentAt);
-  return sentAt > 0 && now - sentAt >= OVERDUE_AFTER_MS;
+  const due = dueAt(transfer);
+  return due > 0 && now - due >= OVERDUE_AFTER_MS;
 }
 
-/** "2 h 15 min". */
+/** "2 días 3 h", "2 h 15 min". */
 function waitedLabel(sentAt, now) {
   const minutes = Math.max(0, Math.floor((now - millis(sentAt)) / 60000));
-  const h = Math.floor(minutes / 60);
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60);
   const m = minutes % 60;
+  if (d > 0) return `${d} ${d === 1 ? "día" : "días"}` + (h > 0 ? ` ${h} h` : "");
   return h > 0 ? (m > 0 ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
 }
 
@@ -56,4 +71,4 @@ function overdueNotification(transferId, transfer, now) {
   };
 }
 
-module.exports = { OVERDUE_AFTER_MS, isOverdue, waitedLabel, overdueNotification, millis };
+module.exports = { OVERDUE_AFTER_MS, dueAt, isOverdue, waitedLabel, overdueNotification, millis };

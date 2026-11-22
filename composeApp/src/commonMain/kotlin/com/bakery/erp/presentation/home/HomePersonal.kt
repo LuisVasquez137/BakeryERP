@@ -34,7 +34,7 @@ data class PendingTask(
     val detail: String,
     val actionLabel: String? = null,
     /** Título del módulo del lanzador al que lleva el botón; HomeScreen revisa el permiso. */
-    val module: String? = null
+    val module: HomeModule? = null
 )
 
 data class BirthdayPerson(
@@ -150,7 +150,7 @@ fun buildPendingTasks(
                 detail = "Tu turno empezó a las ${employee.startTime}." +
                     if (canOpenAttendance) "" else " Márcala en el kiosko de la sucursal.",
                 actionLabel = if (canOpenAttendance) "Marcar" else null,
-                module = if (canOpenAttendance) "Asistencia" else null
+                module = if (canOpenAttendance) HomeModule.ASISTENCIA else null
             )
         }
     }
@@ -165,7 +165,7 @@ fun buildPendingTasks(
             title = if (arrived.size == 1) "Llegó el pedido de planta" else "Llegaron ${arrived.size} pedidos de planta",
             detail = "Falta contarlo y confirmar lo que llegó.",
             actionLabel = "Recibir",
-            module = "Reparto"
+            module = HomeModule.REPARTO
         )
     } else if (onTheWay.isNotEmpty()) {
         tasks += PendingTask(
@@ -174,7 +174,7 @@ fun buildPendingTasks(
             title = "El pedido de planta viene en camino",
             detail = onTheWay.first().shiftName.takeIf { it.isNotBlank() }?.let { "Turno $it." } ?: "Ten lista la mesa para contarlo.",
             actionLabel = "Ver",
-            module = "Reparto"
+            module = HomeModule.REPARTO
         )
     }
 
@@ -186,7 +186,7 @@ fun buildPendingTasks(
             title = "Tu caja ${s.registerName.ifBlank { "" }} sigue abierta".replace("  ", " "),
             detail = "Se abrió otro día. Ciérrala para que el cuadre de hoy empiece limpio.",
             actionLabel = "Cerrar",
-            module = "Punto de venta"
+            module = HomeModule.PUNTO_DE_VENTA
         )
     }
 
@@ -205,7 +205,7 @@ fun buildPendingTasks(
             detail = "El próximo: ${next.recipientName.ifBlank { next.customerName }}" +
                 if (next.deliveryTime.isNotBlank()) " a las ${next.deliveryTime}." else ".",
             actionLabel = "Ver",
-            module = "Pedidos de clientes"
+            module = HomeModule.PEDIDOS_CLIENTES
         )
     }
     return tasks

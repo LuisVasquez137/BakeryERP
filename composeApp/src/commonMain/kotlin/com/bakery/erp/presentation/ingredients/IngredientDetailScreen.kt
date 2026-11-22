@@ -1,5 +1,6 @@
 ﻿package com.bakery.erp.presentation.ingredients
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -67,6 +68,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -540,7 +543,7 @@ private fun StockLotRow(lot: StockLot, ingredient: Ingredient) {
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (urgent) Color(0xFFB3261E) else MaterialTheme.colorScheme.onSurface
+                    color = if (urgent) BrandColors.ErrorStrong else MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = buildString {
@@ -593,7 +596,9 @@ private fun BranchStockRow(bs: BranchStock, ingredient: Ingredient) {
                 text = formatStockDisplay(bs.currentStock, ingredient),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.End,
+                modifier = Modifier.padding(start = 12.dp).widthIn(max = 220.dp)
             )
         }
     }
@@ -674,7 +679,7 @@ private fun RecetasTab(
                 Text(
                     if (count > 0) "Nombre actualizado en $count receta(s)." else "Las recetas ya tenían el nombre al día.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF2E7D32),
+                    color = BrandColors.Success,
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -1035,7 +1040,7 @@ private fun ManualStockAdjustDialog(
     val baseUnit = ingredient.effectiveBaseUnit
     val inBaseUnit = selectedUnit == null || selectedUnit.key == "u:$baseUnit"
 
-    val typedValue = quantityText.replace(",", ".").toDoubleOrNull()
+    val typedValue = quantityText.toDecimalOrNull()
     // Lo tecleado ya pasado a la unidad del stock. Todo lo que sigue (delta, Kardex)
     // trabaja en la base, igual que antes; la unidad elegida solo cambia cómo se teclea.
     val enteredValue: Double? = when {

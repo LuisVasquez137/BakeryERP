@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.model.splitsStore
@@ -799,7 +800,7 @@ private fun QuickPurchaseLineEditor(
                 value = amountText,
                 onValueChange = {
                     amountText = it
-                    onChange(line.copy(amount = it.replace(',', '.').toDoubleOrNull() ?: 0.0))
+                    onChange(line.copy(amount = it.toDecimalOrNull() ?: 0.0))
                 },
                 label = { Text("Cuánto costó (Q) *") },
                 modifier = Modifier.fillMaxWidth(),
@@ -817,7 +818,7 @@ private fun QuickPurchaseLineEditor(
                         value = qtyText,
                         onValueChange = {
                             qtyText = it
-                            onChange(line.copy(quantity = it.replace(',', '.').toDoubleOrNull() ?: 0.0))
+                            onChange(line.copy(quantity = it.toDecimalOrNull() ?: 0.0))
                         },
                         label = { Text("Cuántos") },
                         modifier = Modifier.weight(1f),
@@ -871,7 +872,7 @@ private fun QuickPurchaseLineEditor(
                         value = qtyText,
                         onValueChange = {
                             qtyText = it
-                            onChange(line.copy(quantity = it.replace(',', '.').toDoubleOrNull() ?: 0.0))
+                            onChange(line.copy(quantity = it.toDecimalOrNull() ?: 0.0))
                         },
                         // Con unidad, porque "20" a secas no dice si son 20 libras o 20
                         // sandías, y el inventario se descuenta en la unidad del insumo.

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.model.isPacheria
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -97,7 +98,7 @@ private data class ReceiveLineState(
     val reason: String
 ) {
     fun toLine(): DispatchNoteLine {
-        val qty = receivedInput.toDoubleOrNull() ?: 0.0
+        val qty = receivedInput.toDecimalOrNull() ?: 0.0
         return original.copy(
             receivedQuantity = qty,
             discrepancyType = if (qty != original.packedQuantity) discrepancyType else null,
@@ -216,7 +217,7 @@ fun DispatchNoteReceiveScreen(
                             ArrivalChecklistSection(
                                 header = { HeaderCard(note) },
                                 lines = note.lines,
-                                recipeRefByProductId = productionState.recipeRefByProductId,
+                                recipeRefByProductId = productionState.groupRefs,
                                 arrivalChecks = arrivalChecks,
                                 isLoading = state.isLoading,
                                 basketsSent = note.basketsSent,
@@ -239,7 +240,7 @@ fun DispatchNoteReceiveScreen(
                             // PASO 2: Conteo final (ARRIVED → DELIVERED / DELIVERED_WITH_DISCREPANCY)
                             CountSection(
                                 lineStates = lineStates,
-                                recipeRefByProductId = productionState.recipeRefByProductId,
+                                recipeRefByProductId = productionState.groupRefs,
                                 isLoading = state.isLoading,
                                 onResetAll = {
                                     lineStates = lineStates.map {
@@ -310,7 +311,7 @@ fun DispatchNoteReceiveScreen(
                 Icon(
                     Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = Color(0xFF2E7D32)
+                    tint = BrandColors.Success
                 )
             },
             title = { Text("Conteo registrado") },
@@ -383,17 +384,17 @@ private fun ClosedNoteSection(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
+        colors = CardDefaults.cardColors(containerColor = BrandColors.SuccessSoft)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF2E7D32))
+                Icon(Icons.Default.CheckCircle, null, tint = BrandColors.Success)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     DispatchStatus.label(note.status),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF1B5E20)
+                    color = BrandColors.SuccessDeep
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -414,7 +415,7 @@ private fun ReceiveLineCard(
     state: ReceiveLineState,
     onChange: (ReceiveLineState) -> Unit
 ) {
-    val received = state.receivedInput.toDoubleOrNull() ?: 0.0
+    val received = state.receivedInput.toDecimalOrNull() ?: 0.0
     val diff = received != state.original.packedQuantity
     var typeExpanded by remember { mutableStateOf(false) }
 
@@ -504,7 +505,7 @@ private fun ReceiveLineCard(
                         )
                     },
                     colors = AssistChipDefaults.assistChipColors(
-                        containerColor = if (deltaQty < 0) Color(0xFFFFEBEE) else Color(0xFFFFF8E1)
+                        containerColor = if (deltaQty < 0) BrandColors.ErrorSoft else BrandColors.WarningSoft
                     ),
                     modifier = Modifier.padding(top = 6.dp)
                 )
@@ -628,11 +629,11 @@ private fun ColumnScope.ArrivalChecklistSection(
                                 "$checkedCount/$total",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (allChecked) Color(0xFF2E7D32) else BrandColors.AccentDeep
+                                color = if (allChecked) BrandColors.Success else BrandColors.AccentDeep
                             )
                         },
                         colors = AssistChipDefaults.assistChipColors(
-                            containerColor = if (allChecked) Color(0xFFE8F5E9) else Color(0xFFFFF3E0)
+                            containerColor = if (allChecked) BrandColors.SuccessSoft else BrandColors.AccentSoft
                         )
                     )
                 }
@@ -783,7 +784,7 @@ private fun ColumnScope.CountSection(
     }
 
     val needsReason = lineStates.filter {
-        val v = it.receivedInput.toDoubleOrNull() ?: 0.0
+        val v = it.receivedInput.toDecimalOrNull() ?: 0.0
         v != it.original.packedQuantity && (it.discrepancyType == null ||
             !isCompleteReason(it.reason, ReceptionReason.optionsFor(it.discrepancyType)))
     }
@@ -817,9 +818,9 @@ private fun ColumnScope.CountSection(
     }
 
     if (showConfirm) {
-        val units = lineStates.sumOf { it.receivedInput.toDoubleOrNull() ?: 0.0 }
+        val units = lineStates.sumOf { it.receivedInput.toDecimalOrNull() ?: 0.0 }
         val changed = lineStates.count {
-            (it.receivedInput.toDoubleOrNull() ?: 0.0) != it.original.packedQuantity
+            (it.receivedInput.toDecimalOrNull() ?: 0.0) != it.original.packedQuantity
         }
         AlertDialog(
             onDismissRequest = { showConfirm = false },

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -47,7 +48,7 @@ import com.bakery.erp.util.fmtMoney
 import kotlin.math.ceil
 
 private val BILL_DENOMINATIONS = listOf(1, 5, 10, 20, 50, 100, 200)
-private val SuccessGreen = Color(0xFF1B5E20)
+private val SuccessGreen = BrandColors.SuccessDeep
 private val SuccessContainer = Color(0xFFE6F4EA)
 
 /**
@@ -139,10 +140,10 @@ fun PaymentDialog(
     val creditReady = credit != null && (credit?.account?.requiresPerson != true || credit?.personName?.isNotBlank() == true)
     var tenderedText by remember { mutableStateOf("") }
     var bills by remember { mutableStateOf(emptyMap<Int, Int>()) }
-    val tendered = tenderedText.toDoubleOrNull() ?: 0.0
+    val tendered = tenderedText.toDecimalOrNull() ?: 0.0
     val splitAmounts = mapOf(
-        SalePaymentMethod.CARD to (cardText.toDoubleOrNull() ?: 0.0),
-        SalePaymentMethod.TRANSFER to (transferText.toDoubleOrNull() ?: 0.0)
+        SalePaymentMethod.CARD to (cardText.toDecimalOrNull() ?: 0.0),
+        SalePaymentMethod.TRANSFER to (transferText.toDecimalOrNull() ?: 0.0)
     )
     val splitActive = splitMode && !coveredByDeposit
     val splitProblem = if (splitActive) com.bakery.erp.model.splitPaymentProblem(total, splitAmounts) else null
@@ -354,7 +355,7 @@ fun PaymentDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     BILL_DENOMINATIONS.forEach { v ->
                         BillButton(value = v, count = bills[v] ?: 0) {
-                            val current = tenderedText.toDoubleOrNull() ?: 0.0
+                            val current = tenderedText.toDecimalOrNull() ?: 0.0
                             // Si ya había un monto tecleado sin billetes, los billetes no alcanzan
                             // a describirlo: se deja de llevar la cuenta.
                             val trackable = bills.isNotEmpty() || tenderedText.isEmpty()

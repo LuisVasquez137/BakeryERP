@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.recipes
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -153,7 +155,7 @@ fun RecipeListScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     state.isLoading && visibleRecipes.isEmpty() ->
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        ListSkeleton(leading = SkeletonLeading.ICON)
 
                     visibleRecipes.isEmpty() ->
                         EmptyRecipesPlaceholder()
@@ -190,7 +192,7 @@ fun RecipeListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    LoadingOverlay(visible = state.isLoading && state.recipeList.isNotEmpty())
     }
 }
 

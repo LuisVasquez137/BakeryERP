@@ -1,5 +1,6 @@
 ﻿package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.model.BarcodeHit
 import com.bakery.erp.model.BarcodeResolution
 import com.bakery.erp.model.resolveBarcodeForSupplier
@@ -230,7 +231,7 @@ fun PurchaseFormScreen(
     val grandTotal = state.draftLines.purchaseTotal()
     val taxRate = if (applyTax) DEFAULT_TAX_RATE_PERCENT else 0.0
     val breakdown = taxBreakdownFromGross(grandTotal, taxRate)
-    val declaredTotal = declaredTotalStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val declaredTotal = declaredTotalStr.toDecimalOrNull() ?: 0.0
 
     // Lo perecedero ya capturado —insumos Y productos de reventa marcados "Caduca"—: son los
     // únicos a los que se les pide lote y vencimiento. Se miran también los catálogos completos:
@@ -1548,7 +1549,7 @@ private fun IngredientTableRow(
     }
     var showQtyDialog by remember { mutableStateOf(false) }
 
-    val currentPackageCost = packageCostStr.toDoubleOrNull() ?: originalPackageCost
+    val currentPackageCost = packageCostStr.toDecimalOrNull() ?: originalPackageCost
     val currentQty = existingLine?.packagesReceived?.takeIf { it > 0 }
         ?: existingLine?.let { if (toBaseUnitFactor > 0) it.quantityReceived / toBaseUnitFactor else it.quantityReceived }
         ?: 0.0
@@ -1560,7 +1561,7 @@ private fun IngredientTableRow(
         fmt: PurchaseFormat? = selectedFormat,
         priceStr: String = packageCostStr
     ): PurchaseLine = ingredientFormatLine(
-        ingredient, fmt, packages, priceStr.toDoubleOrNull() ?: fmt?.packageCost ?: 0.0
+        ingredient, fmt, packages, priceStr.toDecimalOrNull() ?: fmt?.packageCost ?: 0.0
     )
 
     Surface(color = if (isSelected) Color(0xFFFFF3DC) else MaterialTheme.colorScheme.surface) {
@@ -1705,7 +1706,7 @@ private fun IngredientTableRow(
             onDismiss = { showQtyDialog = false },
             onConfirm = { qtyStr ->
                 showQtyDialog = false
-                onLineChanged(buildLine(qtyStr.toDoubleOrNull() ?: 0.0))
+                onLineChanged(buildLine(qtyStr.toDecimalOrNull() ?: 0.0))
             }
         )
     }
@@ -1733,7 +1734,7 @@ private fun QuantityInputDialog(
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
     fun confirmIfValid() {
-        if (qty.text.toDoubleOrNull()?.let { it > 0 } == true) onConfirm(qty.text)
+        if (qty.text.toDecimalOrNull()?.let { it > 0 } == true) onConfirm(qty.text)
     }
 
     AlertDialog(
@@ -1759,7 +1760,7 @@ private fun QuantityInputDialog(
         confirmButton = {
             Button(
                 onClick = { confirmIfValid() },
-                enabled = qty.text.toDoubleOrNull()?.let { it > 0 } == true
+                enabled = qty.text.toDecimalOrNull()?.let { it > 0 } == true
             ) { Text("Confirmar") }
         },
         dismissButton = {
@@ -2088,16 +2089,16 @@ private fun IngredientPurchaseRow(
         mutableStateOf(seedIngredientPrice(existingLine, selectedFormat))
     }
 
-    val currentPackageCost = packageCostStr.toDoubleOrNull() ?: originalPackageCost
-    val currentQty = qty.toDoubleOrNull() ?: 0.0
+    val currentPackageCost = packageCostStr.toDecimalOrNull() ?: originalPackageCost
+    val currentQty = qty.toDecimalOrNull() ?: 0.0
     val lineTotal = currentQty * currentPackageCost
     val priceChanged = currentPackageCost > 0 && currentPackageCost != originalPackageCost
 
     // Lee `qty`/`packageCostStr` en el momento de llamarse, no al componer: se llama desde
     // el mismo onValueChange que acaba de asignarlos.
     fun buildLine(fmt: PurchaseFormat? = selectedFormat): PurchaseLine = ingredientFormatLine(
-        ingredient, fmt, qty.toDoubleOrNull() ?: 0.0,
-        packageCostStr.toDoubleOrNull() ?: fmt?.packageCost ?: 0.0
+        ingredient, fmt, qty.toDecimalOrNull() ?: 0.0,
+        packageCostStr.toDecimalOrNull() ?: fmt?.packageCost ?: 0.0
     )
 
     Card(
@@ -2383,8 +2384,8 @@ private fun ResaleProductRow(
     }
     var priceStr by rememberSaveable(product.id, formKey, format?.id) { mutableStateOf(seedPrice(format)) }
 
-    val currentQty = qty.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val currentPrice = priceStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val currentQty = qty.toDecimalOrNull() ?: 0.0
+    val currentPrice = priceStr.toDecimalOrNull() ?: 0.0
     val preview = resalePurchaseLine(product, format, currentQty, currentPrice, linkedIngredient)
     // Lo que se cuenta del otro lado: unidades de tienda, o unidades base del insumo cuando
     // la línea va redirigida ("= 24 lt al inventario de Leche").
@@ -2396,8 +2397,8 @@ private fun ResaleProductRow(
     fun emit(fmt: PurchaseFormat? = format, price: String = priceStr) = onLineChanged(
         resalePurchaseLine(
             product, fmt,
-            qty.replace(",", ".").toDoubleOrNull() ?: 0.0,
-            price.replace(",", ".").toDoubleOrNull() ?: 0.0,
+            qty.toDecimalOrNull() ?: 0.0,
+            price.toDecimalOrNull() ?: 0.0,
             linkedIngredient
         )
     )

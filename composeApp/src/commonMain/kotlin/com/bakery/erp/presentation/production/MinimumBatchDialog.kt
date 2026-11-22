@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -91,7 +92,7 @@ internal fun MinimumBatchDecisionDialog(
     fun assignedFor(productId: String): Double = assigned
         .filterKeys { it.productId == productId }
         .values
-        .sumOf { it.toDoubleOrNull() ?: 0.0 }
+        .sumOf { it.toDecimalOrNull() ?: 0.0 }
 
     val overAssigned = check.lines.any { line ->
         assignedFor(line.productId) > (extras[line.productId] ?: 0.0)
@@ -115,7 +116,7 @@ internal fun MinimumBatchDecisionDialog(
                     onCancelProducts(check.lines.map { it.productId }.toSet(), affectedOrderIds)
                     showCancelConfirm = false
                 }) {
-                    Text("Sí, anular", fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
+                    Text("Sí, anular", fontWeight = FontWeight.Bold, color = BrandColors.Danger)
                 }
             },
             dismissButton = {
@@ -137,8 +138,8 @@ internal fun MinimumBatchDecisionDialog(
             Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFFFF8E1),
-                    border = BorderStroke(1.dp, Color(0xFFFFE0B2)),
+                    color = BrandColors.WarningSoft,
+                    border = BorderStroke(1.dp, BrandColors.AccentSoftStrong),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(12.dp)) {
@@ -238,7 +239,7 @@ internal fun MinimumBatchDecisionDialog(
                                 "Estás repartiendo ${assignedQty.asUnits()} pero solo sobran " +
                                     "${extra.asUnits()}.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFC62828)
+                                color = BrandColors.Danger
                             )
                         }
                     }
@@ -250,7 +251,7 @@ internal fun MinimumBatchDecisionDialog(
                 TextButton(onClick = { showCancelConfirm = true }) {
                     Text(
                         "No hornear: anular este producto",
-                        color = Color(0xFFC62828),
+                        color = BrandColors.Danger,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -268,7 +269,7 @@ internal fun MinimumBatchDecisionDialog(
                         val extra = extras[line.productId] ?: 0.0
                         totals[line.productId] = minimum
                         assigned.filterKeys { it.productId == line.productId }.forEach { (key, txt) ->
-                            val qty = txt.toDoubleOrNull() ?: 0.0
+                            val qty = txt.toDecimalOrNull() ?: 0.0
                             if (qty > 0.0) extraByOrder[key] = qty
                         }
                         retained[line.productId] =

@@ -156,7 +156,7 @@ fun stockTransferRequestError(transfer: StockTransfer): String? = when {
     transfer.originBranchId.isEmpty() -> "Elige a qué sucursal se lo pides"
     transfer.originBranchId == transfer.destinationBranchId -> "No te lo puedes pedir a ti misma"
     !transfer.ridesDelivery -> "Elige el día y el viaje del camión"
-    transfer.lines.none { it.requestedQuantity > 0.0 } -> "Agrega al menos un producto"
+    transfer.lines.none { it.requestedQuantity > 0.0 } -> "Agrega al menos un producto o insumo"
     transfer.lines.any { it.requestedQuantity < 0.0 } -> "Hay una cantidad negativa"
     transfer.lines.groupBy { it.kind to it.itemId }.any { it.value.size > 1 } ->
         "Un mismo producto está dos veces: júntalo en una línea"
@@ -168,7 +168,11 @@ fun stockTransferRequestError(transfer: StockTransfer): String? = when {
  * Se quedan las líneas pedidas aunque se manden en 0: así la sucursal ve qué no le llegó.
  */
 fun StockTransfer.sendingRequest(sent: List<Double>): StockTransfer =
-    copy(lines = lines.mapIndexed { i, l -> l.copy(quantity = sent.getOrElse(i) { 0.0 }.coerceAtLeast(0.0)) })
+    copy(lines = lines.mapIndexed { i, l ->
+        val q = sent.getOrElse(i) { 0.0 }.coerceAtLeast(0.0)
+        // "2 Bolsa 1 lb" es cómo se PIDIÓ; si va otra cantidad, la etiqueta mentiría.
+        l.copy(quantity = q, displayQuantity = if (kotlin.math.abs(q - l.requestedQuantity) < STOCK_LOT_EPSILON) l.displayQuantity else "")
+    })
 
 /** Líneas pedidas que salieron con menos de lo pedido. */
 val StockTransfer.shortOfRequest: List<StockTransferLine>

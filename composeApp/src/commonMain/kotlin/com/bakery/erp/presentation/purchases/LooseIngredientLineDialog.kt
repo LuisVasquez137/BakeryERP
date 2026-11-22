@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.purchases
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,8 +74,8 @@ internal fun LooseIngredientLineDialog(
     var amount by remember { mutableStateOf("") }
     var showPicker by remember { mutableStateOf(false) }
 
-    val qty = quantity.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val total = amount.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val qty = quantity.toDecimalOrNull() ?: 0.0
+    val total = amount.toDecimalOrNull() ?: 0.0
     val valid = ingredient != null && qty > 0.0 && total > 0.0
     val unit = ingredient?.effectiveBaseUnit.orEmpty()
 
@@ -189,8 +190,8 @@ internal fun LooseResaleLineDialog(
         current?.linkedIngredientId?.takeIf { it.isNotEmpty() }
             ?.let { id -> ingredients.find { it.id == id } }
     }
-    val qty = quantity.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val total = amount.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val qty = quantity.toDecimalOrNull() ?: 0.0
+    val total = amount.toDecimalOrNull() ?: 0.0
     val saleUnit = current?.unit?.ifBlank { null } ?: "unidad"
     val packageWord = format?.description?.split(" ")?.firstOrNull()?.lowercase() ?: saleUnit
     val valid = current != null && qty > 0.0 && total > 0.0

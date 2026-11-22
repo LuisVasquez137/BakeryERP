@@ -253,10 +253,10 @@ private fun CountCard(count: BreadCount, canSeeValue: Boolean, onClick: () -> Un
                     label = { Text(if (count.isVoided) "Anulado" else BreadCountStatus.label(count.status)) },
                     colors = AssistChipDefaults.assistChipColors(
                         containerColor = if (count.status == BreadCountStatus.CLOSED)
-                            Color(0xFF1B5E20).copy(alpha = 0.12f)
+                            BrandColors.SuccessDeep.copy(alpha = 0.12f)
                         else BurntOrange.copy(alpha = 0.18f),
                         labelColor = if (count.status == BreadCountStatus.CLOSED)
-                            Color(0xFF1B5E20) else BrandColors.AccentDeep
+                            BrandColors.SuccessDeep else BrandColors.AccentDeep
                     )
                 )
             }
@@ -278,7 +278,7 @@ private fun CountCard(count: BreadCount, canSeeValue: Boolean, onClick: () -> Un
                         Text("Mermas (valor)", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline)
                         Text("Q ${count.totalShortageValue.fmtMoney(2)}",
-                            color = Color(0xFFB00020), fontWeight = FontWeight.SemiBold)
+                            color = BrandColors.ErrorText, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

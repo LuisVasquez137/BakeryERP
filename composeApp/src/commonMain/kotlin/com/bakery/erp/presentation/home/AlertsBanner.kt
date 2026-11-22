@@ -46,7 +46,7 @@ import com.bakery.erp.ui.theme.BrandColors
 
 // CRITICAL en rojo y WARNING en naranja: pintar lo critico del color de marca hacia
 // que la alerta mas grave se leyera igual que un aviso rutinario.
-private val CriticalColor = Color(0xFFC62828)
+private val CriticalColor = BrandColors.Danger
 private val WarningColor  = BrandColors.AccentDeep
 
 @Composable
@@ -117,7 +117,7 @@ fun AlertsBanner(
                         Text(
                             text = alert.message,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF607585),
+                            color = BrandColors.MutedBlueGray,
                             // Alto fijo de 2 líneas: una alerta de 1 línea y otra de 2
                             // cambiaban la altura del banner cada 6 s y toda la lista de
                             // Home se recolocaba (se sentía como un tirón al hacer scroll).

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -184,8 +185,8 @@ fun CreditCollectDialog(
     var method by remember { mutableStateOf(SalePaymentMethod.CASH) }
     var tenderedText by remember { mutableStateOf("") }
     var bills by remember { mutableStateOf(emptyMap<Int, Int>()) }
-    val amount = amountText.toDoubleOrNull() ?: 0.0
-    val tendered = tenderedText.toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
+    val tendered = tenderedText.toDecimalOrNull() ?: 0.0
     val isCash = method == SalePaymentMethod.CASH
     val change = if (isCash && tenderedText.isNotEmpty()) (tendered - amount).coerceAtLeast(0.0) else 0.0
     val short = isCash && tenderedText.isNotEmpty() && tendered < amount
@@ -312,7 +313,7 @@ fun EmployeeAdvanceDialog(
     var account by remember { mutableStateOf<CreditAccount?>(null) }
     var amountText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
-    val amount = amountText.toDoubleOrNull() ?: 0.0
+    val amount = amountText.toDecimalOrNull() ?: 0.0
     val tooMuch = amount > cashAvailable + 0.004
 
     AlertDialog(

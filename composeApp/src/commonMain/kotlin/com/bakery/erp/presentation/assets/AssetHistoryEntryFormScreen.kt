@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.assets
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.layout.Arrangement
@@ -337,7 +338,7 @@ private fun EntryFormContent(
                         onClick = {
                             val transferOk = type != AssetEventType.TRANSFER || toBranchId.isNotEmpty()
                             if (description.isBlank() || date <= 0L || !transferOk) return@Button
-                            val cost = if (type.hasCost) (costText.toDoubleOrNull() ?: 0.0) else 0.0
+                            val cost = if (type.hasCost) (costText.toDecimalOrNull() ?: 0.0) else 0.0
                             val entry = (existing ?: AssetHistoryEntry()).copy(
                                 assetId = asset.id,
                                 type = type,

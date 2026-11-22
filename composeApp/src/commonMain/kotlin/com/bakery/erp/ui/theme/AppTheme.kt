@@ -68,6 +68,25 @@ object BrandColors {
 
     // Extremo vivo del degradado del encabezado (ver ui/BrandTopAppBar.kt). Blanco encima: 5.4:1.
     val HeaderBright = Color(0xFF0A6FA6)
+
+    // ── Semánticos que antes vivían sueltos en las pantallas ─────────────────
+    // Mismo valor exacto que tenían (nov 2026): se juntaron aquí sin cambiar cómo se ve nada.
+    // Hay rojos y grises casi iguales (ErrorText/ErrorStrong/Danger, NeutralText/MutedSlate);
+    // unificarlos es una decisión visual aparte, no una limpieza.
+    val SuccessDeep      = Color(0xFF1B5E20) // verde oscuro para texto "hecho"
+    val ErrorText        = Color(0xFFB00020) // rojo de error en texto
+    val ErrorStrong      = Color(0xFFB3261E) // rojo error de Material 3 (urgente)
+    val ErrorSoft        = Color(0xFFFFEBEE) // fondo pálido de error
+    val WarningSoft      = Color(0xFFFFF8E1) // fondo pálido de aviso
+    val Info             = Color(0xFF1565C0) // azul informativo (estado "en curso")
+    val InfoSoft         = Color(0xFFE3F2FD)
+    val Purple           = Color(0xFF6A1B9A) // estado "pendiente" de reparto/despacho
+    val PurpleSoft       = Color(0xFFF3E5F5)
+    val PrimarySoft      = Color(0xFFEAF3F8) // fondo azul muy pálido
+    val AccentSoftStrong = Color(0xFFFFE0B2) // naranja pálido un tono más fuerte que AccentSoft
+    val NeutralText      = Color(0xFF6E6E6E) // gris neutro de texto secundario
+    val MutedBlueGray    = Color(0xFF607585) // gris azulado de texto secundario
+    val DividerGray      = Color(0xFFE0E0E0) // líneas divisorias de tablas
 }
 
 private val BakeryLightColorScheme = lightColorScheme(

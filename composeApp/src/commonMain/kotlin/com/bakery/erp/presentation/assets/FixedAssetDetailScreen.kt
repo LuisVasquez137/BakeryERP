@@ -896,7 +896,7 @@ private fun EventTypeIcon(type: AssetEventType, small: Boolean = false) {
         AssetEventType.MAINTENANCE -> Icons.Default.Build to PrimaryBlue
         AssetEventType.REPAIR -> Icons.Default.Construction to BrandColors.AccentDeep
         AssetEventType.UPGRADE -> Icons.Default.Upgrade to Color(0xFF7A4D9F)
-        AssetEventType.INSPECTION -> Icons.Default.Verified to Color(0xFF0D7A8C)
+        AssetEventType.INSPECTION -> Icons.Default.Verified to BrandColors.Teal
         AssetEventType.TRANSFER -> Icons.Default.MoveDown to Color(0xFF1A56A0)
         AssetEventType.DISPOSAL -> Icons.Default.RemoveCircle to Color(0xFF7A7A7A)
         AssetEventType.SALE -> Icons.Default.AttachMoney to Color(0xFF1B7F3A)

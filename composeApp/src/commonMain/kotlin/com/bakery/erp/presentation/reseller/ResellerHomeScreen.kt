@@ -65,7 +65,7 @@ import com.bakery.erp.ui.theme.BrandColors.Ivory as WarmIvory
 import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -330,13 +330,13 @@ private fun OrderRow(order: CustomerOrder, onClick: () -> Unit) {
 @Composable
 private fun StatusPill(status: String) {
     val (bg, fg) = when (status) {
-        CustomerOrderStatus.PENDING -> Color(0xFFFFE0B2) to Color(0xFFE65100)
+        CustomerOrderStatus.PENDING -> BrandColors.AccentSoftStrong to Color(0xFFE65100)
         CustomerOrderStatus.CONFIRMED -> Color(0xFFBBDEFB) to Color(0xFF0D47A1)
         CustomerOrderStatus.IN_PRODUCTION -> Color(0xFFE1BEE7) to Color(0xFF4A148C)
-        CustomerOrderStatus.READY -> Color(0xFFC8E6C9) to Color(0xFF1B5E20)
+        CustomerOrderStatus.READY -> Color(0xFFC8E6C9) to BrandColors.SuccessDeep
         CustomerOrderStatus.DELIVERED -> Color(0xFFB2DFDB) to Color(0xFF004D40)
-        CustomerOrderStatus.CANCELLED -> Color(0xFFE0E0E0) to Color(0xFF424242)
-        else -> Color(0xFFE0E0E0) to Color(0xFF424242)
+        CustomerOrderStatus.CANCELLED -> BrandColors.DividerGray to Color(0xFF424242)
+        else -> BrandColors.DividerGray to Color(0xFF424242)
     }
     Box(
         modifier = Modifier

@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos.admin
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -152,7 +153,7 @@ private fun POSCategoryFormContent(
 
     val nameTooLong = name.length > POS_CATEGORY_NAME_MAX_CHARS
     val nameEmpty = name.trim().isEmpty()
-    val groupPrice = groupPriceText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val groupPrice = groupPriceText.toDecimalOrNull() ?: 0.0
 
     // Qué productos ya tiene OTRA categoría que se muestra en alguna sucursal en común.
     val draftForConflicts = (existing ?: POSCategory()).copy(branchIds = selectedBranches.toList())
@@ -507,7 +508,7 @@ private fun BranchScopeBanner(
 ) {
     val applyToAll = selectedBranches.isEmpty()
     val container = if (applyToAll) Color(0xFFE6F4EA) else Color(0xFFFFF4D6)
-    val onContainer = if (applyToAll) Color(0xFF1B5E20) else Color(0xFF8C6D00)
+    val onContainer = if (applyToAll) BrandColors.SuccessDeep else Color(0xFF8C6D00)
     val text = if (applyToAll) {
         "Aplica a TODAS las sucursales."
     } else {

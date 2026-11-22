@@ -84,7 +84,7 @@ import com.bakery.erp.ui.theme.BrandColors.Ivory as WarmIvory
 import com.bakery.erp.ui.theme.BrandColors.Accent as BurntOrange
 import com.bakery.erp.ui.theme.BrandColors
 
-private val MutedText = Color(0xFF6E6E6E)
+private val MutedText = BrandColors.NeutralText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -474,7 +474,7 @@ private fun ResellerCard(
 @Composable
 private fun ModalityBadge(mode: String) {
     val (label, color) = when (mode) {
-        ResellerDeliveryMode.DELIVERY -> "A domicilio" to Color(0xFF6A1B9A)
+        ResellerDeliveryMode.DELIVERY -> "A domicilio" to BrandColors.Purple
         else -> "Retira" to PrimaryBlue
     }
     Box(

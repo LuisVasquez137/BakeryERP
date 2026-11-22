@@ -152,7 +152,7 @@ private fun EmptyState(canEdit: Boolean, onCreate: () -> Unit) {
             if (canEdit) "Agrega revendedores y clientes recurrentes para gestionar sus pedidos."
             else "Tu administrador aún no ha registrado clientes externos.",
             style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFF6E6E6E)
+            color = BrandColors.NeutralText
         )
     }
 }
@@ -191,7 +191,7 @@ private fun CustomerCard(customer: ExternalCustomer, onClick: () -> Unit) {
                     Text(
                         customer.businessName,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF6E6E6E),
+                        color = BrandColors.NeutralText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -221,7 +221,7 @@ private fun CustomerCard(customer: ExternalCustomer, onClick: () -> Unit) {
                         Text(
                             customer.phone,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF6E6E6E)
+                            color = BrandColors.NeutralText
                         )
                     }
                 }

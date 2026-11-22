@@ -49,6 +49,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.Permission
 import com.bakery.erp.model.Preparation
+import com.bakery.erp.model.PreparationUsage
+import com.bakery.erp.presentation.products.baseSubtitle
+import com.bakery.erp.ui.theme.BrandChip
+import com.bakery.erp.ui.theme.ChipTone
 import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.hasPermission
 import com.bakery.erp.presentation.auth.AuthViewModel
@@ -62,6 +66,8 @@ fun PreparationListScreen(
     onNavigateBack: () -> Unit,
     onNavigateToDetail: (preparationId: String) -> Unit,
     onNavigateToForm: () -> Unit,
+    /** Pastelería: masa → bizcochos → pasteles. */
+    onNavigateToCakes: () -> Unit = {},
     authViewModel: AuthViewModel,
     viewModel: PreparationViewModel
 ) {
@@ -91,6 +97,14 @@ fun PreparationListScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    }
+                },
+                actions = {
+                    // Con bizcochos: el mapa de pastelería (qué pastel sale de qué bizcocho).
+                    if (authState.usesBakedAhead || visible.any { it.isCounted }) {
+                        androidx.compose.material3.TextButton(onClick = onNavigateToCakes) {
+                            Text("Pasteles", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -126,11 +140,20 @@ fun PreparationListScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(visible, key = { it.id }) { prep ->
-                            PreparationListCard(
-                                preparation = prep,
-                                onClick = { onNavigateToDetail(prep.id) }
-                            )
+                        // Por tipo, para que no se confunda la masa con el molde que sale de ella.
+                        preparationSections(visible).forEach { section ->
+                            item(key = "h_" + section.title) {
+                                SectionTitle(section.title, section.hint)
+                            }
+                            section.rows.forEach { row ->
+                                item(key = row.preparation.id) {
+                                    PreparationListCard(
+                                        preparation = row.preparation,
+                                        nested = row.nested,
+                                        onClick = { onNavigateToDetail(row.preparation.id) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -141,10 +164,66 @@ fun PreparationListScreen(
     }
 }
 
+/** Una fila de la lista: [nested] = bizcocho que va debajo de su masa. */
+private data class PrepRow(val preparation: Preparation, val nested: Boolean = false)
+
+private data class PrepSection(val title: String, val hint: String, val rows: List<PrepRow>)
+
+/**
+ * Pastelería (cada masa con sus bizcochos debajo), esponjas, adornos y al final las inactivas.
+ * Un bizcocho cuya masa no se ve (inactiva o de otra planta) va suelto al final de Pastelería.
+ */
+private fun preparationSections(all: List<Preparation>): List<PrepSection> {
+    val (active, inactive) = all.partition { it.active }
+    fun byName(list: List<Preparation>) = list.sortedBy { it.name.lowercase() }
+    val batters = byName(active.filter { it.usage == PreparationUsage.BATTER })
+    val bases = byName(active.filter { it.usage == PreparationUsage.BASE })
+    val batterIds = batters.map { it.id }.toSet()
+    val pastry = batters.flatMap { b ->
+        listOf(PrepRow(b)) + bases.filter { it.batterPreparationId == b.id }.map { PrepRow(it, nested = true) }
+    } + bases.filter { it.batterPreparationId !in batterIds }.map { PrepRow(it) }
+    return listOfNotNull(
+        PrepSection(
+            "Pastelería",
+            "La MASA se bate con sus insumos. Debajo, los BIZCOCHOS que se hornean con ella: el molde que se cuenta y se guarda frío.",
+            pastry
+        ).takeIf { pastry.isNotEmpty() },
+        PrepSection(
+            "Esponjas y masa madre",
+            "Se agregan a la masa del pan en el lote.",
+            byName(active.filter { it.usage == PreparationUsage.DOUGH }).map { PrepRow(it) }
+        ).takeIf { it.rows.isNotEmpty() },
+        PrepSection(
+            "Adornos y rellenos",
+            "Van encima o adentro del producto, por peso.",
+            byName(active.filter { it.usage == PreparationUsage.DECORATION }).map { PrepRow(it) }
+        ).takeIf { it.rows.isNotEmpty() },
+        PrepSection("Inactivas", "", byName(inactive).map { PrepRow(it) }).takeIf { it.rows.isNotEmpty() }
+    )
+}
+
 @Composable
-private fun PreparationListCard(preparation: Preparation, onClick: () -> Unit) {
+private fun SectionTitle(title: String, hint: String) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = BrandColors.Primary)
+        if (hint.isNotEmpty()) {
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+        }
+    }
+}
+
+/** Qué es, en una palabra. */
+private fun usageChip(p: Preparation): Pair<String, ChipTone> = when (p.usage) {
+    PreparationUsage.BATTER -> "Masa" to ChipTone.BRAND
+    PreparationUsage.BASE -> "Bizcocho" to ChipTone.PROGRESS
+    PreparationUsage.DECORATION -> "Adorno" to ChipTone.NEUTRAL
+    else -> "Esponja" to ChipTone.INFO
+}
+
+@Composable
+private fun PreparationListCard(preparation: Preparation, nested: Boolean = false, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().padding(start = if (nested) 28.dp else 0.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -179,6 +258,18 @@ private fun PreparationListCard(preparation: Preparation, onClick: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (preparation.isCounted) {
+                    // El bizcocho no tiene insumos: lo que dice es cuánta masa lleva el molde.
+                    Text(
+                        text = if (nested) baseSubtitle(preparation).substringAfter(" · ", "")
+                            .ifEmpty { "Falta cuánta masa lleva" }
+                        else baseSubtitle(preparation),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandColors.MutedSlate,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (!preparation.active) {
                     Text(
                         text = "Inactiva",
@@ -187,7 +278,10 @@ private fun PreparationListCard(preparation: Preparation, onClick: () -> Unit) {
                     )
                 }
             }
+            val (chipText, chipTone) = usageChip(preparation)
+            BrandChip(chipText, chipTone)
             if (preparation.ingredientCount > 0) {
+                Spacer(Modifier.width(6.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(50)

@@ -1,5 +1,7 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.ui.SkeletonLeading
+import com.bakery.erp.ui.ListSkeleton
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
@@ -304,7 +306,7 @@ fun ProductionOrderListScreen(
                     }
                 }
                 if (isWide && sidePanelOrderId != null && selectedTab != 2) {
-                    VerticalDivider(color = Color(0xFFE0E0E0))
+                    VerticalDivider(color = BrandColors.DividerGray)
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         ProductionOrderDetailContent(
                             orderId = sidePanelOrderId!!,
@@ -324,7 +326,8 @@ fun ProductionOrderListScreen(
             }
         }
     }
-    LoadingOverlay(visible = state.isLoading)
+    // Primera carga = esqueleto en la lista; con pedidos en pantalla el velo bloquea como antes.
+    LoadingOverlay(visible = state.isLoading && state.orders.isNotEmpty())
     }
 }
 
@@ -411,10 +414,8 @@ private fun OrdersTab(
             }
         }
 
-        if (isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+        if (isLoading && orders.isEmpty()) {
+            ListSkeleton(leading = SkeletonLeading.NONE)
             return
         }
 
@@ -616,7 +617,7 @@ private fun ProductionOrderTable(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
-                                if (isSelected) Color(0xFFE3F2FD) else Color.Transparent
+                                if (isSelected) BrandColors.InfoSoft else Color.Transparent
                             )
                             .clickable { onOrderClick(order.id) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -803,9 +804,9 @@ private fun ConsolidatedTab(
             .withIndex().associate { (i, id) -> id to i }
     }
     // El orden se guarda por producto; acá se traduce a orden de masas.
-    val recipeOrderIndex = remember(selectedBranch?.productSortOrder, state.recipeRefByProductId) {
+    val recipeOrderIndex = remember(selectedBranch?.productSortOrder, state.groupRefs) {
         recipeOrderIndexFrom(selectedBranch?.productSortOrder.orEmpty()) { productId ->
-            state.recipeRefByProductId[productId]?.id
+            state.groupRefs[productId]?.id
         }
     }
 
@@ -897,7 +898,7 @@ private fun ConsolidatedTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFEAF3F8), RoundedCornerShape(8.dp))
+                    .background(BrandColors.PrimarySoft, RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1091,16 +1092,16 @@ private fun ConsolidatedTab(
             // Agrupado por masa, igual que el formulario de pedido. El orden
             // configurado sigue mandando, pero ahora manda sobre las masas: subir
             // un producto sube toda su masa (ver recipeOrderIndexFrom).
-            val groups = remember(rows, sortIndex, recipeOrderIndex, state.recipeRefByProductId) {
+            val groups = remember(rows, sortIndex, recipeOrderIndex, state.groupRefs) {
                 groupByMasa(
                     items = rows,
                     recipeIdOf = { row ->
                         if (row.isSpecial) row.specialRecipeId.takeIf { it.isNotEmpty() }
-                        else state.recipeRefByProductId[row.productId]?.id
+                        else state.groupRefs[row.productId]?.id
                     },
                     recipeNameOf = { row ->
                         if (row.isSpecial) row.specialRecipeName.takeIf { it.isNotBlank() }
-                        else state.recipeRefByProductId[row.productId]?.name
+                        else state.groupRefs[row.productId]?.name
                     },
                     nameOf = { it.productName },
                     groupOrderIndex = { recipeOrderIndex[it] ?: Int.MAX_VALUE },
@@ -1202,7 +1203,7 @@ private fun ConsolidatedTab(
             val existingLot = state.lotForConsolidatedView
             if (existingLot != null) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
+                    colors = CardDefaults.cardColors(containerColor = BrandColors.SuccessSoft)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1212,25 +1213,25 @@ private fun ConsolidatedTab(
                         Icon(
                             Icons.Default.Lock,
                             contentDescription = null,
-                            tint = Color(0xFF2E7D32)
+                            tint = BrandColors.Success
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "Ya se creó un lote de producción para esta fecha y turno",
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF2E7D32),
+                                color = BrandColors.Success,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(
                                 "Estado: ${ProductionLotStatus.label(existingLot.status)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF1B5E20)
+                                color = BrandColors.SuccessDeep
                             )
                         }
                         TextButton(onClick = { onNavigateToLotDetail(existingLot.id) }) {
                             Text(
                                 "Ver lote",
-                                color = Color(0xFF2E7D32),
+                                color = BrandColors.Success,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1565,7 +1566,7 @@ private fun ProductionOrderCard(
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) Color(0xFFE3F2FD) else Color.White
+            containerColor = if (isSelected) BrandColors.InfoSoft else Color.White
         ),
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),

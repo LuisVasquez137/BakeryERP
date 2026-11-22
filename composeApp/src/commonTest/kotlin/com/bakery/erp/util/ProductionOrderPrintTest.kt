@@ -93,13 +93,16 @@ class ProductionOrderPrintTest {
 
     @Test
     fun `el titulo de masa cabe a doble ancho`() {
-        // A doble ancho la impresora solo dibuja cols/2 caracteres; el resto se pierde
-        // sin aviso, así que el builder debe truncar antes.
+        // A doble ancho la impresora solo dibuja cols/2 caracteres. Antes se truncaba y el
+        // final del nombre se perdía; ahora baja de línea y cada renglón cabe en 16.
         val long = sample().let { data ->
             data.copy(groups = data.groups.map { it.copy(title = "MASA CON UN NOMBRE LARGUISIMO") })
         }
-        val titleLine = escPosLines(long, 58).first { it.startsWith("MASA CON") }
-        assertEquals(16, titleLine.length)
+        val lines = escPosLines(long, 58)
+        val i = lines.indexOfFirst { it.startsWith("MASA CON") }
+        val title = lines.drop(i).takeWhile { !it.first().isDigit() }.take(4)
+        title.forEach { assertTrue(it.length <= 16, "'$it'") }
+        assertEquals("MASA CON UN NOMBRE LARGUISIMO", title.joinToString(" ").substringBefore(" -").trim())
     }
 
     @Test
@@ -112,12 +115,13 @@ class ProductionOrderPrintTest {
     @Test
     fun `el especial se marca y el nombre largo no descuadra la cantidad`() {
         val lines = escPosLines(sample(), 58)
-        val special = lines.first { it.startsWith("* Pirujo") }
-        val largeName = lines.first { it.startsWith("Cuadrados") }
-        assertEquals(32, special.length)
-        assertEquals(32, largeName.length)
-        assertTrue(special.endsWith("30"))
-        assertTrue(largeName.endsWith("50"))
+        // El nombre largo baja de línea; la cantidad cierra la ÚLTIMA, pegada a la derecha.
+        val specialAt = lines.indexOfFirst { it.startsWith("* Pirujo") }
+        val largeAt = lines.indexOfFirst { it.startsWith("Cuadrados") }
+        val specialQty = lines.drop(specialAt).first { it.endsWith("30") }
+        val largeQty = lines.drop(largeAt).first { it.endsWith("50") }
+        assertEquals(32, specialQty.length)
+        assertEquals(32, largeQty.length)
     }
 
     @Test
@@ -211,5 +215,38 @@ class ProductionOrderPrintTest {
         val text = escPosLines(sample(), 58).joinToString("\n")
         assertTrue("Manana" in text, "El turno debe salir sin ñ")
         assertTrue("En produccion" in text)
+    }
+
+    // ── Nombres largos en 58 mm: se bajan de línea, no se recortan ──────────────
+
+    @Test
+    fun nombreLargoNoSeRecortaEn58mm() {
+        val text = escPosLines(sample(), 58).joinToString(" ").replace(Regex(" +"), " ")
+        assertTrue("Cuadrados de pina con azucar glass" in text, "El nombre completo debe salir: $text")
+        assertTrue("Pirujo del doble de tamano" in text)
+    }
+
+    @Test
+    fun cantidadQuedaEnLaUltimaLineaDelNombre() {
+        val lines = padBetweenWrapped(32, "Cuadrados de pina con azucar glass", "50", "  ")
+        assertTrue(lines.size > 1)
+        assertTrue(lines.last().endsWith("50"))
+        assertTrue(lines.dropLast(1).none { it.endsWith("50") })
+        lines.forEach { assertTrue(it.length <= 32, "Linea de ${it.length}: '$it'") }
+    }
+
+    @Test
+    fun nombreCortoQuedaEnUnaLinea() {
+        assertEquals(listOf(padBetween(32, "Barcas", "40")), padBetweenWrapped(32, "Barcas", "40"))
+    }
+
+    @Test
+    fun tituloDeMasaLargoBajaDeLineaADobleAncho() {
+        val data = sample().copy(groups = listOf(
+            PrintMasaGroup(title = "Masa dulce de mantequilla", totalUnits = 10, doughLb = 1.0, hasSponge = false,
+                items = listOf(PrintProductLine("Concha", 10)))
+        ))
+        val text = escPosLines(data, 58).joinToString(" ")
+        assertTrue("MANTEQUILLA" in text, "El final del titulo no debe perderse: $text")
     }
 }

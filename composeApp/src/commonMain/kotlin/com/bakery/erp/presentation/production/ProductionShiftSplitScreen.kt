@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.BorderStroke
@@ -281,7 +282,7 @@ private fun ExistingLotsBanner(
             color = PrimaryBlue
         )
         lots.forEach { lot ->
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))) {
+            Card(colors = CardDefaults.cardColors(containerColor = BrandColors.SuccessSoft)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -291,16 +292,16 @@ private fun ExistingLotsBanner(
                         Text(
                             lot.shiftName.ifEmpty { "Turno" },
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF2E7D32)
+                            color = BrandColors.Success
                         )
                         Text(
                             com.bakery.erp.model.ProductionLotStatus.label(lot.status),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF1B5E20)
+                            color = BrandColors.SuccessDeep
                         )
                     }
                     TextButton(onClick = { onNavigateToLotDetail(lot.id) }) {
-                        Text("Ver lote", color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                        Text("Ver lote", color = BrandColors.Success, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -321,11 +322,11 @@ private fun ShiftSplitEditor(
     onResolveMinimum: (check: RecipeBatchCheck, isShiftA: Boolean) -> Unit,
     onConfirm: () -> Unit
 ) {
-    val groups = remember(state.shiftSplitLines) {
+    val groups = remember(state.shiftSplitLines, state.groupRefs) {
         groupByMasa(
             items = state.shiftSplitLines,
-            recipeIdOf = { it.recipeId },
-            recipeNameOf = { it.recipeName },
+            recipeIdOf = { it.recipeId.ifEmpty { state.groupRefs[it.productId]?.id.orEmpty() } },
+            recipeNameOf = { if (it.recipeId.isNotEmpty()) it.recipeName else state.groupRefs[it.productId]?.name },
             nameOf = { it.productName }
         )
     }
@@ -585,7 +586,7 @@ private fun FlourShiftLabel(shiftName: String, flour: Double?, minFlour: Double?
 @Composable
 private fun MinimumBatchWarningCard(shiftName: String, check: RecipeBatchCheck, onResolve: () -> Unit) {
     Surface(
-        color = Color(0xFFFFF3E0),
+        color = BrandColors.AccentSoft,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
     ) {
@@ -620,7 +621,7 @@ private fun MinimumBatchWarningCard(shiftName: String, check: RecipeBatchCheck, 
 @Composable
 private fun WarningBanner(text: String) {
     Surface(
-        color = Color(0xFFFFF3E0),
+        color = BrandColors.AccentSoft,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
     ) {
@@ -949,7 +950,7 @@ private fun ShiftQuantityField(
         value = text,
         onValueChange = { newText ->
             text = newText
-            newText.replace(',', '.').toDoubleOrNull()?.let(onChange)
+            newText.toDecimalOrNull()?.let(onChange)
         },
         label = { Text(label) },
         modifier = modifier,

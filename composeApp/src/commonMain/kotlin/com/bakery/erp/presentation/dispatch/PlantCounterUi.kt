@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.dispatch
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -142,7 +143,7 @@ internal fun PullToCounterDialog(
             .filter { q.isEmpty() || it.productName.lowercase().contains(q) }
             .sortedBy { it.productName.lowercase() }
     }
-    val units = inputs.mapValues { it.value.toDoubleOrNull() ?: 0.0 }.filterValues { it > 0.0 }
+    val units = inputs.mapValues { it.value.toDecimalOrNull() ?: 0.0 }.filterValues { it > 0.0 }
     val total = units.values.sum()
 
     Dialog(
@@ -308,7 +309,7 @@ private fun CorrectPullDialog(
     onSave: (newTotal: Double) -> Unit
 ) {
     var input by remember(line.id) { mutableStateOf(line.counterPulledQuantity.fmt(0)) }
-    val parsed = input.toDoubleOrNull()
+    val parsed = input.toDecimalOrNull()
     val canSave = parsed != null && parsed >= 0.0 && parsed != line.counterPulledQuantity
     AlertDialog(
         onDismissRequest = onCancel,
@@ -351,7 +352,7 @@ internal fun PlantRemainderCountDialog(
     onSave: (countedOnRack: Double) -> Unit
 ) {
     var input by remember(line.id) { mutableStateOf("") }
-    val counted = input.toDoubleOrNull()
+    val counted = input.toDecimalOrNull()
     val difference = counted?.let { remainder?.differenceFor(it) }
 
     AlertDialog(

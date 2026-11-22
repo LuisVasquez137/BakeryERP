@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.products
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -49,7 +50,7 @@ internal fun EmployeeDiscountSection(
     onPercentChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val percent = percentText.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val percent = percentText.toDecimalOrNull() ?: 0.0
     val preview = employeeDiscountPreview(salePrice, unitCost, percent)
 
     // El precio se recalcula del % salvo mientras lo están tecleando.
@@ -116,7 +117,7 @@ internal fun EmployeeDiscountSection(
                         val clean = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(9)
                         editingPrice = true
                         priceText = clean
-                        val typed = clean.replace(',', '.').toDoubleOrNull()
+                        val typed = clean.toDecimalOrNull()
                         when {
                             clean.isEmpty() -> onPercentChange("")
                             typed != null -> employeeDiscountPercentFor(salePrice, typed)
@@ -128,7 +129,7 @@ internal fun EmployeeDiscountSection(
                     singleLine = true,
                     enabled = salePrice > 0.0,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    isError = priceText.replace(',', '.').toDoubleOrNull()?.let { it > salePrice } == true,
+                    isError = priceText.toDecimalOrNull()?.let { it > salePrice } == true,
                     modifier = Modifier.weight(1f)
                 )
             }

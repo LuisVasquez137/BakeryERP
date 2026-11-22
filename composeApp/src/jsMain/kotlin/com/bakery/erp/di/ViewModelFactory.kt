@@ -168,7 +168,8 @@ actual fun createAppViewModels(): AppViewModels {
             productionRepo, ingredientRepo, recipeRepo, branchRepo,
             preparationRepo, preparationBatchRepo, dispatchRepo, customerOrderRepo,
             finishedStockRepo, notificationRepo, weatherRepo,
-            JsSpecialOrderImageUploader(storage)
+            JsSpecialOrderImageUploader(storage),
+            productRepoJs
         ),
         plantIssue = PlantIssueViewModel(plantIssueRepo, ingredientRepo, branchRepo),
         employee = EmployeeViewModel(

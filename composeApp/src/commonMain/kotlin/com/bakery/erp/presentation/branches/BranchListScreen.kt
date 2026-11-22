@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.branches
 
+import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.background
@@ -221,7 +222,7 @@ private fun BranchListCard(branch: Branch, onClick: () -> Unit) {
 @Composable
 internal fun CapabilityChip(capability: BranchCapability) {
     val (label, color) = when (capability) {
-        BranchCapability.CAN_PRODUCE -> "Producción" to Color(0xFF1B5E20)
+        BranchCapability.CAN_PRODUCE -> "Producción" to BrandColors.SuccessDeep
         BranchCapability.CAN_SELL -> "Venta" to Color(0xFF0D47A1)
         BranchCapability.IS_WAREHOUSE -> "Almacén" to Color(0xFF4A148C)
         BranchCapability.HAS_RESTAURANT -> "Restaurante" to com.bakery.erp.ui.theme.BrandColors.AccentDeep

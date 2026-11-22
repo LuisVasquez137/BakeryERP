@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.preparationbatches
 
+import com.bakery.erp.util.toDecimalOrNull
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bakery.erp.domain.BranchRepository
@@ -87,7 +88,7 @@ data class BakeSheetUiState(
 ) {
     val plannedMolds: List<BakeMold>
         get() = rows.mapNotNull { r ->
-            val units = toBake[r.base.id]?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
+            val units = toBake[r.base.id]?.toDecimalOrNull()?.takeIf { it > 0.0 }
             units?.let { BakeMold(r.base, it) }
         }
     val mixes: List<BatterMix> get() = batterMixes(plannedMolds, battersById)
