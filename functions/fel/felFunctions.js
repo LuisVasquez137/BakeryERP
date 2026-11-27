@@ -560,11 +560,25 @@ async function certificarSolicitadasHuerfanas() {
     const grupos = new Map();
     for (const d of snap.docs) {
       const v = d.data();
-      if ((Number(v.createdAt) || 0) > limite) continue;
       const clave = v.checkoutId || d.id;
-      grupos.set(clave, [...(grupos.get(clave) || []), d.id]);
+      grupos.set(clave, [...(grupos.get(clave) || []), { id: d.id, ...v }]);
     }
-    for (const saleIds of grupos.values()) {
+    for (const [clave, leidas] of grupos) {
+      // El grupo se completa con todas las del cobro: el límite de 20 puede haber cortado una.
+      let ventas = leidas;
+      if (leidas[0].checkoutId) {
+        const mismas = await empresa.collection("sales").where("checkoutId", "==", clave).get();
+        ventas = mismas.docs.map((d) => ({ id: d.id, ...d.data() }))
+          .filter((v) => v.invoiceStatus === "SOLICITADA");
+        if (!ventas.length) continue;
+      }
+      // La edad es la del cobro, no la de cada venta: la cuenta del restaurante nace cuando
+      // ComandaYa la manda (`createdAt` viejo) y se cobra mucho después (`collectedAt`). Con
+      // `createdAt` el barrido la facturaba sola mientras el pan del mismo cobro todavía no
+      // cumplía los 2 minutos, y el pan salía en otra factura (26 nov 2026).
+      const masNueva = Math.max(...ventas.map((v) => Math.max(Number(v.createdAt) || 0, Number(v.collectedAt) || 0)));
+      if (masNueva > limite) continue;
+      const saleIds = ventas.map((v) => v.id);
       try {
         await certificarVentas({ companyId: empresa.id, saleIds, receptor: null, sinDetalle: undefined, userId: "" });
       } catch (e) {

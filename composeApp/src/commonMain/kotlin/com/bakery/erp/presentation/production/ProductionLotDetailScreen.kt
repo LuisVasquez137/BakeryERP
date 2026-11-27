@@ -1,5 +1,10 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.model.Product
+import com.bakery.erp.model.PlantTask
+import com.bakery.erp.model.plantTask
+import com.bakery.erp.model.bagsAtCounter
+import com.bakery.erp.model.plantTransformPlan
 import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -99,16 +104,25 @@ private fun Double.gramsToLbDetail(): Double = this / GRAMS_PER_LB_DETAIL
 
 /** "4 band. + 8 sueltos" bajo la cantidad de un producto — null si el producto
  *  no tiene bandeja configurada (no aplica el desglose). */
-private fun formatTrayBreakdown(qty: Int, unitsPerTray: Int): String? {
-    if (unitsPerTray <= 0 || qty <= 0) return null
-    val trays = qty / unitsPerTray
-    val loose = qty % unitsPerTray
-    return when {
-        trays > 0 && loose > 0 -> "$trays band. + $loose sueltos"
-        trays > 0 -> "$trays band."
-        else -> "$loose sueltos"
+/**
+ * Lo que dice la tarjeta del panadero para un trabajo de planta (ver `model/PlantTask.kt`):
+ * "De la tienda: 30 Pirujo con mantequilla → 10 bolsas" o "Tostar y moler todo el pan desabrido".
+ */
+internal fun plantTaskNote(product: Product, quantity: Double): String = when (product.plantTask) {
+    PlantTask.FROM_WASTE -> "Tostar y moler todo el pan desabrido"
+    PlantTask.TRANSFORM -> if (product.bagsAtCounter) {
+        "Tostar ${quantity.toInt()} ${product.transformFromProductName} de la tienda; servicio al cliente los embolsa"
+    } else {
+        val plan = product.plantTransformPlan(quantity)
+        "De la tienda: ${quantity.toInt()} ${product.transformFromProductName} → " +
+            "${plan.producedUnits.toInt()} ${product.unit.lowercase()}"
     }
+    else -> ""
 }
+
+/** "5 band. + 2 tiras + 3 sueltos" (las tiras solo si el pan se maneja en tiras). */
+private fun formatTrayBreakdown(qty: Int, unitsPerTray: Int, unitsPerStrip: Int = 0): String? =
+    com.bakery.erp.model.packBreakdownLabel(qty, unitsPerTray, unitsPerStrip)
 
 /**
  * Estado en vivo del timer de amasado de una masa (`recipeId`). `isRinging`
@@ -446,6 +460,13 @@ fun ProductionLotDetailScreen(
     val unitsPerTrayByProduct = remember(productState.productList) {
         productState.productList.associate { it.id to it.unitsPerTray }
     }
+    val unitsPerStripByProduct = remember(productState.productList) {
+        productState.productList.filter { it.unitsPerStrip > 0 }.associate { it.id to it.unitsPerStrip }
+    }
+    // Pirujo con ajo y miga: no se hornean de una masa, la tarjeta dice qué hacer (PlantTask).
+    val plantTaskProducts = remember(productState.productList) {
+        productState.productList.filter { it.plantTask != PlantTask.NONE }.associateBy { it.id }
+    }
     // Paches: el color de su pita junto al nombre (el pan no tiene y no pinta nada).
     val pitaByProduct = remember(productState.productList) {
         productState.productList.filter { it.pitaColor.isNotEmpty() }.associate { it.id to it.pitaColor }
@@ -577,7 +598,9 @@ fun ProductionLotDetailScreen(
                                     lines = lines,
                                     viewModel = viewModel,
                                     unitsPerTrayByProduct = unitsPerTrayByProduct,
-                                    showProduced = it.status == ProductionLotStatus.COMPLETED
+                                    unitsPerStripByProduct = unitsPerStripByProduct,
+                                    showProduced = it.status == ProductionLotStatus.COMPLETED,
+                                    plantTaskProducts = plantTaskProducts
                                 )
                             }
                         }
@@ -728,7 +751,9 @@ fun ProductionLotDetailScreen(
                             kneadingTimeSeconds = state.recipesById[group.key]?.kneadingTimeSeconds ?: 0,
                             kneadingTimer = kneadingTimers[group.key],
                             unitsPerTrayByProduct = unitsPerTrayByProduct,
+                            unitsPerStripByProduct = unitsPerStripByProduct,
                             pitaByProduct = pitaByProduct,
+                            plantTaskProducts = plantTaskProducts,
                             onRegisterCount = if (canManage && lot.status == ProductionLotStatus.IN_PROGRESS &&
                                 group.items.isNotEmpty()
                             ) {
@@ -962,6 +987,9 @@ fun ProductionLotDetailScreen(
                 RegisterProductionSheet(
                     masaGroups = targetGroups,
                     unitsPerTrayByProduct = unitsPerTrayByProduct,
+                    packOptionsByProduct = remember(productState.productList) {
+                        com.bakery.erp.model.packOptionsByBase(productState.productList)
+                    },
                     pitaByProduct = pitaByProduct,
                     sheetState = registerSheetState,
                     onDismiss = { registerSheetTarget = null },
@@ -1094,7 +1122,9 @@ internal fun buildProductionOrderPrintData(
     lines: List<ProductionLotLine>,
     viewModel: ProductionViewModel,
     unitsPerTrayByProduct: Map<String, Int>,
-    showProduced: Boolean
+    unitsPerStripByProduct: Map<String, Int> = emptyMap(),
+    showProduced: Boolean,
+    plantTaskProducts: Map<String, Product> = emptyMap()
 ): ProductionOrderPrintData {
     val groups = masaGroups.map { group ->
         val extraDoughGrams = viewModel.extraDoughGramsForRecipe(lines, group.key)
@@ -1115,9 +1145,8 @@ internal fun buildProductionOrderPrintData(
                 PrintProductLine(
                     name = line.productName,
                     quantity = qty,
-                    trayBreakdown = formatTrayBreakdown(
-                        qty, unitsPerTrayByProduct[line.productId] ?: 0
-                    ).orEmpty(),
+                    trayBreakdown = plantTaskProducts[line.productId]?.let { plantTaskNote(it, qty.toDouble()) }
+                        ?: formatTrayBreakdown(qty, unitsPerTrayByProduct[line.productId] ?: 0, unitsPerStripByProduct[line.productId] ?: 0).orEmpty(),
                     isSpecial = line.isSpecial,
                     missingWeight = line.productId in missing,
                     customerNotes = line.customerSpecs.map { spec ->
@@ -1924,8 +1953,12 @@ private fun MasaProductionCard(
     kneadingTimer: KneadingTimerState?,
     /** `productId` → unidades por bandeja, para el desglose bajo cada cantidad. */
     unitsPerTrayByProduct: Map<String, Int> = emptyMap(),
+    /** `productId` → unidades por tira (francés de 6): el desglose también dice las tiras. */
+    unitsPerStripByProduct: Map<String, Int> = emptyMap(),
     /** `productId` → color de pita (solo paches). */
     pitaByProduct: Map<String, String> = emptyMap(),
+    /** Pirujo con ajo y miga: la tarjeta dice qué hacer en vez del desglose de bandejas. */
+    plantTaskProducts: Map<String, Product> = emptyMap(),
     /** null = oculta el ícono. Abre el registro de conteo real filtrado a
      *  SOLO esta masa (mismo sheet que "Registrar conteo" del TopAppBar). */
     onRegisterCount: (() -> Unit)? = null,
@@ -2059,31 +2092,31 @@ private fun MasaProductionCard(
                         }
                     }
                 }
+                // Dos botones de verdad (fondo, borde, sombra) y separados: antes eran dos
+                // íconos sueltos pegados, parecían etiquetas y el panadero tocaba el que no era.
                 if (onAdjustProduction != null) {
-                    IconButton(onClick = onAdjustProduction, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Default.ReportProblem,
-                            contentDescription = "Se perdió pan o hay que hacer más de ${group.title}",
-                            // Naranja = "esto necesita tus ojos": hay merma o producción
-                            // extra anotada en esta masa. Sin nada anotado va en el color
-                            // del encabezado, como un botón más.
-                            tint = if (hasAdjustments) BrandColors.Accent else headerFg,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    LotHeaderActionButton(
+                        icon = Icons.Default.ReportProblem,
+                        contentDescription = "Se perdió pan o hay que hacer más de ${group.title}",
+                        // Naranja relleno = "esto necesita tus ojos": hay merma o pan de más
+                        // anotado en esta masa. Sin nada anotado es un botón blanco más.
+                        container = if (hasAdjustments) BrandColors.Accent else Color.White,
+                        tint = if (hasAdjustments) BrandColors.OnAccent else BrandColors.AccentDeep,
+                        onClick = onAdjustProduction
+                    )
+                    Spacer(Modifier.width(12.dp))
                 }
                 if (onRegisterCount != null) {
-                    IconButton(onClick = onRegisterCount, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            if (countConfirmed) Icons.Default.CheckCircle else Icons.Default.Edit,
-                            contentDescription = if (countConfirmed)
-                                "Conteo confirmado de ${group.title} — toca para ajustar"
-                            else "Registrar conteo de ${group.title}",
-                            tint = if (countConfirmed) Color(0xFF66BB6A) else headerFg,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(2.dp))
+                    LotHeaderActionButton(
+                        icon = if (countConfirmed) Icons.Default.CheckCircle else Icons.Default.Edit,
+                        contentDescription = if (countConfirmed)
+                            "Conteo confirmado de ${group.title} — toca para ajustar"
+                        else "Registrar conteo de ${group.title}",
+                        container = if (countConfirmed) BrandColors.SuccessSoft else Color.White,
+                        tint = if (countConfirmed) BrandColors.Success else BrandColors.Primary,
+                        onClick = onRegisterCount
+                    )
+                    Spacer(Modifier.width(10.dp))
                 }
                 if (kneadingTimeSeconds > 0) {
                     KneadingTimerChip(
@@ -2146,16 +2179,18 @@ private fun MasaProductionCard(
                                 // El desglose de bandejas va DEBAJO DEL NOMBRE, no dentro de
                                 // la placa: meterlo en la placa la ensanchaba tanto que dejaban
                                 // de caber 2-3 productos por línea.
-                                val trayLabel = formatTrayBreakdown(
-                                    qty.toInt(), unitsPerTrayByProduct[line.productId] ?: 0
-                                )
+                                val taskProduct = plantTaskProducts[line.productId]
+                                val trayLabel = taskProduct?.let { plantTaskNote(it, qty) }
+                                    ?: formatTrayBreakdown(qty.toInt(), unitsPerTrayByProduct[line.productId] ?: 0, unitsPerStripByProduct[line.productId] ?: 0)
+                                val isWasteTask = taskProduct?.plantTask == PlantTask.FROM_WASTE
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = if (missing) BrandColors.Danger else BrandColors.Primary
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
-                                            "${qty.toInt()}",
+                                            // La miga no lleva cantidad: se saca todo el pan desabrido.
+                                            if (isWasteTask) "Sacar" else "${qty.toInt()}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White,
@@ -2251,6 +2286,29 @@ private fun MasaProductionCard(
  * (toca para iniciar), corriendo (cuenta regresiva, toca para cancelar) y
  * sonando (toca para detener la alarma).
  */
+/** Botón cuadrado con ícono para el encabezado de una masa: se tiene que ver tocable. */
+@Composable
+private fun LotHeaderActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    container: Color,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = container,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier.size(36.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
 @Composable
 private fun KneadingTimerChip(
     totalSeconds: Int,
@@ -2408,6 +2466,8 @@ private fun RegisterProductionSheet(
     masaGroups: List<MasaGroup<ProductionLotLine>>,
     /** `productId` → unidades por bandeja (0 = sin configurar, conteo solo por unidad neta). */
     unitsPerTrayByProduct: Map<String, Int>,
+    /** `productId` → bolsas / cajitas: lo embolsado en la planta se puede contar así. */
+    packOptionsByProduct: Map<String, List<com.bakery.erp.model.PackOption>> = emptyMap(),
     /** `productId` → color de pita (solo paches). */
     pitaByProduct: Map<String, String> = emptyMap(),
     sheetState: SheetState,
@@ -2568,6 +2628,20 @@ private fun RegisterProductionSheet(
                                             netInputs[line.id]?.toIntOrNull()?.let { actual ->
                                                 Spacer(Modifier.height(2.dp))
                                                 DeltaVsPlannedLabel(actual = actual, planned = planned)
+                                            }
+                                            val packs = packOptionsByProduct[line.productId].orEmpty()
+                                            if (packs.isNotEmpty()) {
+                                                var countingPacks by remember(line.id) { mutableStateOf(false) }
+                                                TextButton(onClick = { countingPacks = true }) { Text("Contar en bolsa") }
+                                                if (countingPacks) com.bakery.erp.ui.PackCountDialog(
+                                                    title = "Contar ${line.productName}",
+                                                    options = packs,
+                                                    onDismiss = { countingPacks = false },
+                                                    onConfirm = { units, _, _ ->
+                                                        countingPacks = false
+                                                        netInputs = netInputs.toMutableMap().also { it[line.id] = units.toInt().toString() }
+                                                    }
+                                                )
                                             }
                                         }
                                     }

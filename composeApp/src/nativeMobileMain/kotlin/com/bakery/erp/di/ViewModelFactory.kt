@@ -54,7 +54,7 @@ actual fun createAppViewModels(): AppViewModels {
         salesReport = koin.get(),
         productionReport = koin.get(),
         financialReport = koin.get(),
-        branchSupplyReport = koin.get(),
+        breadAudit = koin.get(),
         productCost = koin.get(),
         standardCost = koin.get(),
         deliveryCost = koin.get(),

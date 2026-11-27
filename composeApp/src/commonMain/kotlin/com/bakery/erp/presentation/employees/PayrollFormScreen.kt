@@ -231,7 +231,7 @@ fun PayrollFormScreen(
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     PayFieldM("ISR (Q)", isrStr, { isrStr = it }, Modifier.weight(1f))
-                    PayFieldM("Créditos y adelantos (Q)", advancesStr, { advancesStr = it }, Modifier.weight(1f))
+                    PayFieldM("Créditos, vales y multas (Q)", advancesStr, { advancesStr = it }, Modifier.weight(1f))
                 }
                 state.employeeCreditBalance?.let { debt ->
                     Text(
@@ -261,7 +261,7 @@ fun PayrollFormScreen(
                         PaySummaryRow("Total bruto", "Q${totalGross.fmt(2)}", false)
                         PaySummaryRow("IGSS empleado", "- Q${igssEmployee.fmt(2)}", false)
                         PaySummaryRow("ISR", "- Q${isr.fmt(2)}", false)
-                        if (advances > 0) PaySummaryRow("Créditos y adelantos", "- Q${advances.fmt(2)}", false)
+                        if (advances > 0) PaySummaryRow("Créditos, vales y multas", "- Q${advances.fmt(2)}", false)
                         if (otherDeductions > 0) PaySummaryRow("Otras deducciones", "- Q${otherDeductions.fmt(2)}", false)
                         HorizontalDivider()
                         PaySummaryRow("TOTAL NETO", "Q${totalNet.fmt(2)}", true)

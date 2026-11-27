@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.DispatchNote
 import com.bakery.erp.model.DispatchNoteLine
 import com.bakery.erp.model.PlantRemainder
+import com.bakery.erp.model.plantRackSpareFor
 import com.bakery.erp.model.PriceSourceTag
 import com.bakery.erp.model.isSelfDispatch
 import com.bakery.erp.model.User
@@ -309,6 +310,14 @@ fun PackingMatrixContent(
                     showBranchOrderDialog = false
                 }
             )
+        }
+
+        // Sucursales que reciben todo en un despacho: lo que otro turno ya empacó para
+        // ellas sale en el mismo camión que esto (model/MergedShipment.kt).
+        val destinationsNow = state.notes.map { it.destinationBranchId }.toSet()
+        val earlierParts = state.earlierShipmentParts.filter { it.destinationBranchId in destinationsNow }
+        if (earlierParts.isNotEmpty()) {
+            EarlierShipmentPartsCard(earlierParts)
         }
 
         // Contenido principal
@@ -580,7 +589,7 @@ private fun MatrixOrTabs(
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         if (maxWidth >= 720.dp) {
-            PackingMatrixTable(notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct, openPlantCount)
+            PackingMatrixTable(notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct, openPlantCount, plantRemainders)
         } else {
             PackingBranchTabs(
                 notes, recipeRefByProductId, onToggleCheck, onEditQty, shortfallByBranchProduct,
@@ -640,7 +649,8 @@ private fun PackingMatrixTable(
     onToggleCheck: (noteId: String, lineId: String, currentlyChecked: Boolean) -> Unit,
     onEditQty: (noteId: String, lineId: String, qty: Double, reason: String?, donorNoteId: String?, donorLineId: String?) -> Unit,
     shortfallByBranchProduct: Map<String, ShiftShortfall> = emptyMap(),
-    onPlantCount: (noteId: String, lineId: String) -> Unit = { _, _ -> }
+    onPlantCount: (noteId: String, lineId: String) -> Unit = { _, _ -> },
+    plantRemainders: Map<String, PlantRemainder> = emptyMap()
 ) {
     // Build rows: union de productos. Cada nota = una columna sucursal destino.
     val rows = remember(notes) { buildMatrixRows(notes) }
@@ -780,13 +790,15 @@ private fun PackingMatrixTable(
     editTarget?.let { target ->
         EditPackedQuantityDialog(
             target = target,
-            donors = donorsFor(notes, target.productId, target.noteId),
+            donors = donorsFor(notes, target.productId, target.noteId, plantRemainders),
             shortfall = shortfallByBranchProduct[
                 "${notes.find { it.id == target.noteId }?.destinationBranchId}|${target.productId}"
             ],
             onCancel = { editTarget = null },
             onSave = { newQty, reason, donor ->
-                onEditQty(target.noteId, target.lineId, newQty, reason, donor?.noteId, donor?.lineId)
+                // Lo que sale del estante de la planta no se le resta a ninguna nota.
+                val from = donor?.takeUnless { it.fromPlantRack }
+                onEditQty(target.noteId, target.lineId, newQty, reason, from?.noteId, from?.lineId)
                 editTarget = null
             }
         )
@@ -992,13 +1004,15 @@ private fun PackingBranchTabs(
     editTarget?.let { target ->
         EditPackedQuantityDialog(
             target = target,
-            donors = donorsFor(notes, target.productId, target.noteId),
+            donors = donorsFor(notes, target.productId, target.noteId, plantRemainders),
             shortfall = shortfallByBranchProduct[
                 "${notes.find { it.id == target.noteId }?.destinationBranchId}|${target.productId}"
             ],
             onCancel = { editTarget = null },
             onSave = { newQty, reason, donor ->
-                onEditQty(target.noteId, target.lineId, newQty, reason, donor?.noteId, donor?.lineId)
+                // Lo que sale del estante de la planta no se le resta a ninguna nota.
+                val from = donor?.takeUnless { it.fromPlantRack }
+                onEditQty(target.noteId, target.lineId, newQty, reason, from?.noteId, from?.lineId)
                 editTarget = null
             }
         )
@@ -1192,19 +1206,39 @@ private data class DonorOption(
     val noteId: String,
     val lineId: String,
     val branchName: String,
-    val available: Double
+    val available: Double,
+    /**
+     * Sale de lo que quedó en la planta (estante sin contar): no se le escribe nada a la nota de
+     * la planta, su cuadre ya lo resta al contar. Ver `plantRackSpareFor`.
+     */
+    val fromPlantRack: Boolean = false
 )
 
-/** Las demás sucursales del turno que llevan [productId], con lo que tienen empacado. */
+/**
+ * De dónde puede salir lo de más: primero lo que quedó en la planta (lo normal: el redondeo a
+ * bandejas cae en el pedido de la tienda de la planta), después las demás sucursales del turno
+ * que llevan [productId], con lo que tienen empacado.
+ */
 private fun donorsFor(
     notes: List<DispatchNote>,
     productId: String,
-    excludeNoteId: String
-): List<DonorOption> = notes.mapNotNull { note ->
-    if (note.id == excludeNoteId) return@mapNotNull null
-    val line = note.lines.find { it.productId == productId } ?: return@mapNotNull null
-    if (line.packedQuantity <= 0.0) null
-    else DonorOption(note.id, line.id, note.destinationBranchName, line.packedQuantity)
+    excludeNoteId: String,
+    plantRemainders: Map<String, PlantRemainder>
+): List<DonorOption> {
+    val plantNote = notes.firstOrNull { it.isSelfDispatch }
+    val rack = plantNote?.let { pn ->
+        val spare = plantRackSpareFor(productId, excludeNoteId, notes, plantRemainders[productId]?.bakerCount)
+        val line = pn.lines.find { it.productId == productId }
+        if (spare == null || line == null) null
+        else DonorOption(pn.id, line.id, "Lo que quedó en la planta", spare, fromPlantRack = true)
+    }
+    val branches = notes.mapNotNull { note ->
+        if (note.id == excludeNoteId) return@mapNotNull null
+        val line = note.lines.find { it.productId == productId } ?: return@mapNotNull null
+        if (line.packedQuantity <= 0.0) null
+        else DonorOption(note.id, line.id, note.destinationBranchName, line.packedQuantity)
+    }
+    return listOfNotNull(rack) + branches
 }
 
 private data class UnmarkTarget(
@@ -1224,7 +1258,9 @@ private fun EditPackedQuantityDialog(
 ) {
     var qtyInput by remember(target.lineId) { mutableStateOf(target.packed.fmt(0)) }
     var reason by remember(target.lineId) { mutableStateOf(target.existingReason) }
-    var donor by remember(target.lineId) { mutableStateOf<DonorOption?>(null) }
+    // Lo de más sale por defecto de lo que quedó en la planta: es lo que la encargada quiere
+    // casi siempre (repartir el redondeo a bandejas) y así basta con teclear el número.
+    var donor by remember(target.lineId) { mutableStateOf(donors.firstOrNull { it.fromPlantRack }) }
 
     val parsed = qtyInput.toDecimalOrNull() ?: -1.0
     val isValid = parsed >= 0.0
@@ -1320,16 +1356,16 @@ private fun EditPackedQuantityDialog(
                         color = BrandColors.AccentDeep
                     )
                     Text(
-                        "Ese pan ya salió del horno, así que tiene que salir del envío de " +
-                            "otra sucursal. ¿De cuál?",
+                        "Ese pan ya salió del horno: sale de lo que quedó en la planta o del " +
+                            "envío de otra sucursal. ¿De dónde?",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(6.dp))
                     if (donors.isEmpty()) {
                         Text(
-                            "Ninguna otra sucursal lleva este producto en este turno, así que " +
-                                "no hay de dónde sacarlo. Bajá la cantidad.",
+                            "No quedó de este pan en la planta y ninguna otra sucursal lo lleva en " +
+                                "este turno, así que no hay de dónde sacarlo. Baja la cantidad.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -1356,8 +1392,13 @@ private fun EditPackedQuantityDialog(
                                     color = if (fits) DeepSeaBlue else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    if (fits) "lleva ${option.available.fmt(0)} → quedaría con ${(option.available - extra).fmt(0)}"
-                                    else "solo lleva ${option.available.fmt(0)}, no alcanza",
+                                    when {
+                                        option.fromPlantRack && fits ->
+                                            "quedan ${option.available.fmt(0)} → quedarían ${(option.available - extra).fmt(0)} para la tienda de la planta"
+                                        option.fromPlantRack -> "solo quedan ${option.available.fmt(0)}, no alcanza"
+                                        fits -> "lleva ${option.available.fmt(0)} → quedaría con ${(option.available - extra).fmt(0)}"
+                                        else -> "solo lleva ${option.available.fmt(0)}, no alcanza"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (fits) MaterialTheme.colorScheme.onSurfaceVariant
                                             else MaterialTheme.colorScheme.error
@@ -1401,7 +1442,7 @@ private fun EditPackedQuantityDialog(
                         // reposición de un viaje anterior, también.
                         needsDonor -> listOfNotNull(
                             reason.takeIf { it.startsWith(PackingReason.REPLENISH) },
-                            donor?.let { PackingReason.takenFrom(it.branchName) }
+                            donor?.let { PackingReason.takenFrom(if (it.fromPlantRack) "la planta" else it.branchName) }
                         ).joinToString(" · ").ifBlank { null }
                         else -> null
                     }
@@ -1729,4 +1770,47 @@ internal fun formatDayLabel(millis: Long): String {
         "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
     val mn = monthNames[(ld.monthNumber - 1).coerceIn(0, 11)]
     return "$wd ${ld.dayOfMonth} de $mn"
+}
+
+/**
+ * "Va junto con lo de noche": lo que un turno anterior ya empacó para una sucursal que recibe
+ * todo en un solo despacho. Sin esto, quien arma las canastas de día no tenía cómo saber que
+ * en la planta esperaban otras canastas para la misma tienda.
+ */
+@Composable
+private fun EarlierShipmentPartsCard(parts: List<EarlierShipmentPart>) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable { expanded = !expanded },
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = BrandColors.PrimarySoft)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            parts.forEach { p ->
+                val units = p.lines.sumOf { it.second }
+                Text(
+                    "${p.destinationBranchName}: va en un solo despacho con lo de ${p.shiftName.lowercase()} " +
+                        "(${p.lines.size} producto(s), ${units.fmt(0)} u" +
+                        (if (p.basketsSent > 0) ", ${p.basketsSent} canasta${if (p.basketsSent == 1) "" else "s"}" else "") +
+                        ") · " + com.bakery.erp.model.DispatchStatus.label(p.status).lowercase(),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BrandColors.Primary
+                )
+                if (expanded) {
+                    p.lines.forEach { (name, qty) ->
+                        Text(
+                            "· $name: ${qty.fmt(0)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrandColors.TextSlate,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
+            }
+            if (!expanded) {
+                Text("Toca para ver qué lleva", style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedSlate)
+            }
+        }
+    }
 }

@@ -162,7 +162,10 @@ class FirebaseDispatchRepository(
                     if (!o.isForCustomer || o.customerName.isNotEmpty()) o
                     else o.copy(customerName = customerNameOf(companyId, o.customerId))
                 } ?: continue
+            // Pirujo con ajo y miga (trabajos de planta, `model/PlantTask.kt`) no viajan: se
+            // quedan en la planta y entran a su inventario al transformar o al embolsar.
             val orderLines = productionRepository.getOrderLines(companyId, orderId)
+                .filter { it.plantTask.isEmpty() }
             if (orderLines.isEmpty()) continue
 
             // Cantidad que le corresponde a ESTA orden en ESTE lote/turno:
@@ -695,6 +698,8 @@ class FirebaseDispatchRepository(
         orderLine: com.bakery.erp.model.ProductionOrderLine,
         newRequested: Double
     ) {
+        // Trabajo de planta (pirujo con ajo, miga): nunca está en la nota, no hay nada que ajustar.
+        if (orderLine.plantTask.isNotEmpty()) return
         val note = getNote(companyId, noteId) ?: error("No se encontró la nota de despacho")
         if (note.status != DispatchStatus.DRAFT) error("La nota ya no está en preparación")
         val existing = note.lines.find { it.productId == orderLine.productId && !it.isSpecial }
@@ -1001,6 +1006,9 @@ class FirebaseDispatchRepository(
         }
         notesCol(companyId).document(note.id).update(mapOf("stockPending" to false))
     }
+
+    override suspend fun getReceptionStockByProduct(companyId: String, noteId: String): Map<String, Double> =
+        receptionQuantitiesByProduct(companyId, noteId, fixedOnly = null)
 
     /**
      * Unidades RECEPCION ya escritas para la nota, por producto. `fixedOnly = false` solo

@@ -51,6 +51,7 @@ import com.bakery.erp.domain.ForecastPeriod
 import com.bakery.erp.domain.WeatherCondition
 import com.bakery.erp.model.Branch
 import com.bakery.erp.model.DISPATCH_TRIP_BOTH
+import com.bakery.erp.model.DISPATCH_TRIP_SECOND
 import com.bakery.erp.model.DISPATCH_TRIP_FIRST
 import com.bakery.erp.model.Product
 import com.bakery.erp.model.ProductionOrderLine
@@ -78,7 +79,15 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.math.roundToInt
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.model.isPortion
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.bakery.erp.model.isOrderableIn
+import com.bakery.erp.model.PlantTask
+import com.bakery.erp.model.plantTask
+import com.bakery.erp.model.requestsLabel
+import com.bakery.erp.model.plantTransformPlan
+import com.bakery.erp.model.transformOrderError
+import com.bakery.erp.model.transformSourcePerOutput
 import com.bakery.erp.model.StockOrderInfo
 
 /** Estado del permiso de ubicación al crear un pedido — ver
@@ -100,7 +109,9 @@ fun ProductionOrderFormScreen(
     onLocationDenied: () -> Unit = {},
     authViewModel: AuthViewModel,
     viewModel: ProductionViewModel,
-    productViewModel: ProductViewModel
+    productViewModel: ProductViewModel,
+    /** "Te queda poco": lo que se hace para existencia se pide aquí como solicitud de traslado. */
+    stockTransferViewModel: com.bakery.erp.presentation.transfers.StockTransferViewModel? = null
 ) {
     val isEdit = !orderId.isNullOrEmpty()
     val state by viewModel.uiState.collectAsState()
@@ -150,6 +161,7 @@ fun ProductionOrderFormScreen(
     var notesText by rememberSaveable { mutableStateOf("") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
+    val formScope = rememberCoroutineScope()
 
     // Sugerencias del historial + pronóstico de lluvia: ocupaban dos tarjetas
     // fijas arriba del formulario, empujando los productos —que es a lo que se
@@ -303,9 +315,33 @@ fun ProductionOrderFormScreen(
                 it.isOrderableIn(sellingBranchIdForFilter, producingBranchIdForFilter)
         }
     }
+    // ── "Te queda poco" (model/RestockReminder.kt) ───────────────────────────
+    val restockState = stockTransferViewModel?.uiState?.collectAsState()?.value
+    LaunchedEffect(companyId, sellingBranchIdForFilter) {
+        if (companyId.isNotEmpty() && sellingBranchIdForFilter.isNotEmpty()) {
+            stockTransferViewModel?.loadRestockReminders(companyId, sellingBranchIdForFilter)
+        }
+    }
+    /** productId → cantidad escrita ("" = la planta decide / todavía nada). */
+    var restockPicks by remember(sellingBranchIdForFilter) { mutableStateOf(mapOf<String, String>()) }
+    // Lo que va en bolsa / cajita se pide así (productId → presentación → cuántas).
+    var restockPackPicks by remember(sellingBranchIdForFilter) { mutableStateOf(mapOf<String, Map<String, Int>>()) }
+    var restockTrip by rememberSaveable(sellingBranchIdForFilter) { mutableStateOf(DISPATCH_TRIP_FIRST) }
+    val restockReminders = restockState?.takeIf { it.restockBranchId == sellingBranchIdForFilter }
+        ?.restockReminders.orEmpty()
+
     LaunchedEffect(companyId, producingBranchIdForFilter, stockProductsInForm.map { it.id }) {
         if (companyId.isNotEmpty()) viewModel.loadStockOrderInfo(companyId, producingBranchIdForFilter, stockProductsInForm)
     }
+    // ── "Te lo están pidiendo" (PlantDemand): solo en el pedido de la planta a sí misma ──
+    LaunchedEffect(companyId, producingBranchIdForFilter, stockProductsInForm.map { it.id }) {
+        if (companyId.isNotEmpty() && stockProductsInForm.isNotEmpty()) {
+            stockTransferViewModel?.loadPlantDemand(companyId, producingBranchIdForFilter, stockProductsInForm)
+        }
+    }
+    val plantDemand = restockState?.takeIf {
+        stockProductsInForm.isNotEmpty() && it.plantDemandBranchId == producingBranchIdForFilter
+    }?.plantDemand.orEmpty()
 
     // Sucursal sin coordenadas guardadas: pedir el permiso de ubicación del
     // sistema UNA vez y guardarlas (ver Branch.latitude) antes de dejar seguir
@@ -658,12 +694,45 @@ fun ProductionOrderFormScreen(
                 rainExtraUnitsByProduct = state.rainExtraUnitsByProduct,
                 expectedQuantityByProduct = state.expectedQuantityByProduct,
                 stockOrderInfoByProduct = state.stockOrderInfoByProductId,
+                plantDemandByProduct = plantDemand.associateBy { it.product.id },
                 onAddSpecial = { editingSpecialLine = null; specialDialogOpen = true },
                 onEditSpecial = { line -> editingSpecialLine = line; specialDialogOpen = true },
                 onRemoveSpecial = { productId -> viewModel.removeDraftOrderLine(productId) },
                 onConfirm = {
                     if (state.draftOrderLines.isEmpty()) return@OrderFormStep2
+                    // Pirujo con ajo va de 3 en 3 (3 por bolsa): el panadero no embolsa, así que
+                    // la encargada pide piezas y el sistema no deja mandar una bolsa a medias.
+                    val productsById = productState.productList.associateBy { it.id }
+                    val transformError = state.draftOrderLines.firstNotNullOfOrNull { l ->
+                        productsById[l.productId]?.transformOrderError(l.requestedQuantity)
+                    }
+                    if (transformError != null) {
+                        formScope.launch { snackbarHostState.showSnackbar(transformError) }
+                        return@OrderFormStep2
+                    }
                     step = 3
+                },
+                restockPanel = {
+                    val toMake = plantDemand.filter { it.shouldMake }
+                    if (toMake.isNotEmpty()) PlantDemandCard(toMake)
+                    if (restockReminders.isNotEmpty()) {
+                        RestockReminderCard(
+                            reminders = restockReminders,
+                            picks = restockPicks,
+                            packPicks = restockPackPicks,
+                            onPackPick = { id, counts ->
+                                restockPackPicks = restockPackPicks + (id to counts)
+                                if (counts.values.any { it > 0 }) restockPicks = restockPicks + (id to "packs")
+                                else restockPicks = restockPicks - id
+                            },
+                            onPick = { id, text ->
+                                restockPicks = if (text == null) restockPicks - id else restockPicks + (id to text)
+                            },
+                            trip = if (sellingBranchTripRestriction != DISPATCH_TRIP_BOTH) sellingBranchTripRestriction else restockTrip,
+                            canChooseTrip = sellingBranchTripRestriction == DISPATCH_TRIP_BOTH,
+                            onTripChange = { restockTrip = it }
+                        )
+                    }
                 },
                 resellerPanel = {
                     if (state.pendingCustomerOrdersForSelling.isNotEmpty()) {
@@ -709,6 +778,27 @@ fun ProductionOrderFormScreen(
                 isLoading = state.isLoading,
                 onBack = { step = 2 },
                 onSend = {
+                    // Lo elegido en "Te queda poco" sale como solicitud a la planta que lo guarda,
+                    // para el día del pedido y el viaje elegido. No entra al pedido de producción.
+                    val reminderPacks = stockTransferViewModel?.uiState?.value?.restockReminders.orEmpty()
+                        .associate { it.product.id to it.packs }
+                    val packPicks = restockPackPicks.mapValues { (id, c) ->
+                        com.bakery.erp.model.packCountsOf(reminderPacks[id].orEmpty(), c)
+                    }.filterValues { it.isNotEmpty() }
+                    val picks = restockPicks.mapValues { (id, t) ->
+                        packPicks[id]?.let { com.bakery.erp.model.packTotalUnits(it) }
+                            ?: t.toDecimalOrNull()?.takeIf { it > 0.0 }
+                    }
+                    val restockBranchId = sellingBranchIdForFilter
+                    val restockDate = if (isEdit) state.selectedOrder?.requestedDate ?: targetDate else targetDate
+                    val restockTripFinal = if (sellingBranchTripRestriction != DISPATCH_TRIP_BOTH) sellingBranchTripRestriction else restockTrip
+                    if (picks.isNotEmpty() && user != null && stockTransferViewModel != null) {
+                        stockTransferViewModel.requestRestock(
+                            companyId, user, restockBranchId, restockDate, restockTripFinal, picks, packPicks
+                        )
+                        restockPicks = emptyMap()
+                        restockPackPicks = emptyMap()
+                    }
                     if (isEdit) {
                         val id = orderId ?: return@OrderReviewStep
                         viewModel.updateExistingOrder(companyId, id, selectedShift, notesText)
@@ -1088,6 +1178,8 @@ private fun OrderFormStep2(
     expectedQuantityByProduct: Map<String, Double> = emptyMap(),
     /** `productId` → saldo y mínimo de lo que la planta hace para existencia. */
     stockOrderInfoByProduct: Map<String, StockOrderInfo> = emptyMap(),
+    /** Lo que las sucursales le piden a la planta, por producto (solo en su propio pedido). */
+    plantDemandByProduct: Map<String, com.bakery.erp.model.PlantDemand> = emptyMap(),
     /** Abre el diálogo de alta de un pedido especial (pan fuera de catálogo). */
     onAddSpecial: () -> Unit = {},
     onEditSpecial: (ProductionOrderLine) -> Unit = {},
@@ -1095,7 +1187,8 @@ private fun OrderFormStep2(
     onConfirm: () -> Unit,
     /** Panel opcional renderizado encima del editor de líneas. Usado para mostrar
      *  pedidos de revendedores pendientes que la encargada puede incluir. */
-    resellerPanel: @Composable () -> Unit = {}
+    resellerPanel: @Composable () -> Unit = {},
+    restockPanel: @Composable () -> Unit = {}
 ) {
     // Masas que se piden por tanda: cuántas recetas suma cada una y si cierra en recetas
     // enteras (½ grande + ½ pequeña = 1). Una masa a medias no se puede amasar: bloquea el envío.
@@ -1227,6 +1320,9 @@ private fun OrderFormStep2(
                     // fijo: son lo primero que se ve al entrar (que es cuando la
                     // encargada los tiene frescos) pero se van con el scroll en
                     // vez de comerse pantalla mientras escribe 40 cantidades.
+                    // "Te queda poco" / "Te lo están pidiendo" también van dentro de la lista:
+                    // anclados arriba tapaban los productos en pantallas chicas.
+                    item(key = "__existencia__") { restockPanel() }
                     item(key = "__pedidos_especiales__") {
                         SpecialOrdersSection(
                             lines = draftLines.filter { it.isSpecial },
@@ -1286,6 +1382,7 @@ private fun OrderFormStep2(
                                 expectedQuantity = expectedQuantityByProduct[product.id],
                                 rainExtraUnits = rainExtraUnitsByProduct[product.id] ?: 0,
                                 stockInfo = stockOrderInfoByProduct[product.id],
+                                demand = plantDemandByProduct[product.id],
                                 isLast = product.id == lastProductId,
                                 onImeNext = {
                                     // El teclado avanza al campo de abajo en vez de cerrarse.
@@ -1301,7 +1398,11 @@ private fun OrderFormStep2(
                                             productId = product.id,
                                             productName = product.name,
                                             requestedQuantity = qty,
-                                            productUnit = product.unit,
+                                            // Lo transformado se pide en piezas del original
+                                            // (pirujos), no en la unidad de venta (bolsa).
+                                            productUnit = if (product.plantTask == PlantTask.TRANSFORM)
+                                                product.transformFromProductName else product.unit,
+                                            plantTask = product.plantTask,
                                             // Bajar la cantidad total no puede dejar un
                                             // encargo mayor que lo pedido.
                                             earlyShiftQuantity = existingLine?.earlyShiftQuantity
@@ -1866,6 +1967,8 @@ private fun ProductOrderRow(
     rainExtraUnits: Int = 0,
     /** Solo en lo que la planta hace para existencia: saldo y mínimo. */
     stockInfo: StockOrderInfo? = null,
+    /** Lo que le piden las sucursales a la planta de este producto. */
+    demand: com.bakery.erp.model.PlantDemand? = null,
     /** Último producto de la lista: el teclado muestra "Listo" en vez de "Siguiente". */
     isLast: Boolean = false,
     onImeNext: () -> Unit = {},
@@ -1879,8 +1982,24 @@ private fun ProductOrderRow(
     earlyShiftNote: String = "",
     onEarlyShiftChange: (Double?, String) -> Unit = { _, _ -> }
 ) {
-    var qtyText by remember(quantity) {
-        mutableStateOf(if (quantity > 0) quantity.toInt().toString() else "")
+    // Pan que sale en tiras (francés de 6): se puede pedir en tiras. La cantidad se guarda
+    // siempre en unidades; esto solo cambia lo que se teclea.
+    val unitsPerStrip = product.unitsPerStrip.takeIf {
+        it > 0 && orderBatch == null &&
+            product.plantTask != PlantTask.TRANSFORM && product.plantTask != PlantTask.FROM_WASTE
+    }
+    var byStrip by rememberSaveable(product.id) {
+        mutableStateOf(unitsPerStrip != null && quantity.toInt() % unitsPerStrip == 0)
+    }
+    val inStrips = byStrip && unitsPerStrip != null
+    var qtyText by remember(quantity, inStrips) {
+        mutableStateOf(
+            when {
+                quantity <= 0 -> ""
+                inStrips -> (quantity.toInt() / unitsPerStrip!!).toString()
+                else -> quantity.toInt().toString()
+            }
+        )
     }
     val unusualMessage = remember(quantity, expectedQuantity) {
         unusualQuantityMessage(quantity, expectedQuantity)
@@ -1901,15 +2020,47 @@ private fun ProductOrderRow(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(product.name, fontWeight = FontWeight.SemiBold, color = BrandColors.Primary)
-                    Text(product.unit, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                    val per = product.transformSourcePerOutput
+                    Text(
+                        when {
+                            product.plantTask == PlantTask.FROM_WASTE -> "Tostar y moler el pan desabrido"
+                            product.plantTask == PlantTask.TRANSFORM && per != null ->
+                                "Pide ${product.transformFromProductName} de $per en $per ($per por ${product.unit.lowercase()})"
+                            product.plantTask == PlantTask.TRANSFORM -> "Pide los ${product.transformFromProductName} enteros a tostar; servicio al cliente los embolsa"
+                            else -> product.unit
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray
+                    )
+                    if (product.plantTask == PlantTask.TRANSFORM && quantity > 0.0) {
+                        val plan = product.plantTransformPlan(quantity)
+                        Text(
+                            product.transformOrderError(quantity)
+                                ?: (if (per == null) "Salen unas ${plan.producedUnits.fmtTrim(0)} ${product.unit.lowercase()} (las cuenta quien empaca)"
+                                    else "Salen ${plan.producedUnits.fmtTrim(0)} ${product.unit.lowercase()}"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (product.transformOrderError(quantity) != null) BrandColors.Danger else BrandColors.Primary
+                        )
+                    }
                     if (stockInfo != null) {
                         val low = stockInfo.minimum > 0.0 && stockInfo.onHand < stockInfo.minimum
                         Text(
                             "Hay ${stockInfo.onHand.fmtTrim(1)}" +
+                                (if (stockInfo.sourceProductName.isNotEmpty()) " ${stockInfo.sourceProductName} en la tienda" else "") +
                                 (if (stockInfo.minimum > 0.0) " · mínimo ${stockInfo.minimum.fmtTrim(1)}" else ""),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = if (low) BrandColors.AccentDeep else BrandColors.MutedSlate
+                        )
+                    }
+                    if (demand != null) {
+                        Text(
+                            "Te piden: ${demand.requestsLabel()}" +
+                                (if (demand.shouldMake) "" else " · te alcanza"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (demand.shouldMake) BrandColors.AccentDeep else BrandColors.MutedSlate
                         )
                     }
                     if (rainExtraUnits > 0) {
@@ -1924,7 +2075,19 @@ private fun ProductOrderRow(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                if (orderBatch != null) {
+                if (product.plantTask == PlantTask.FROM_WASTE) {
+                    // Sin cantidad: el panadero tuesta y muele todo el pan desabrido que haya.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sacar miga", style = MaterialTheme.typography.labelLarge, color = BrandColors.Primary)
+                        Spacer(Modifier.width(6.dp))
+                        Switch(
+                            checked = quantity > 0.0,
+                            onCheckedChange = { on ->
+                                onQuantityChange(if (on) PlantTask.FROM_WASTE_ORDER_QUANTITY else 0.0)
+                            }
+                        )
+                    }
+                } else if (orderBatch != null) {
                     BatchStepper(
                         batches = orderBatch.batchesIn(quantity),
                         step = orderBatch.step,
@@ -1934,10 +2097,19 @@ private fun ProductOrderRow(
                     value = qtyText,
                     onValueChange = { text ->
                         qtyText = text
-                        onQuantityChange(text.toDecimalOrNull() ?: 0.0)
+                        val n = text.toDecimalOrNull() ?: 0.0
+                        onQuantityChange(if (inStrips) kotlin.math.floor(n) * unitsPerStrip!! else n)
                     },
-                    label = { Text("Cant.") },
-                    isError = unusualMessage != null,
+                    label = {
+                        Text(
+                            when {
+                                inStrips -> "Tiras"
+                                product.plantTask == PlantTask.TRANSFORM -> "Piezas"
+                                else -> "Cant."
+                            }
+                        )
+                    },
+                    isError = unusualMessage != null || product.transformOrderError(quantity) != null,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = if (isLast) ImeAction.Done else ImeAction.Next
@@ -1949,6 +2121,33 @@ private fun ProductOrderRow(
                     modifier = Modifier.width(90.dp),
                     singleLine = true
                 )
+            }
+            if (unitsPerStrip != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !inStrips,
+                        onClick = { byStrip = false },
+                        label = { Text("Unidades") }
+                    )
+                    FilterChip(
+                        selected = inStrips,
+                        onClick = { byStrip = true },
+                        label = { Text("Tiras de $unitsPerStrip") }
+                    )
+                    if (quantity > 0) {
+                        Text(
+                            if (inStrips) "= ${quantity.toInt()} ${product.unit}"
+                            else "= ${com.bakery.erp.model.stripCountLabel(quantity.toInt(), unitsPerStrip)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.Primary
+                        )
+                    }
+                }
             }
             if (orderBatch != null) {
                 val n = orderBatch.batchesIn(quantity)
@@ -2788,3 +2987,150 @@ private fun formatRequestedDay(millis: Long): String {
         "${ldt.dayOfMonth.toString().padStart(2,'0')}/${ldt.monthNumber.toString().padStart(2,'0')}/${ldt.year}"
     }.getOrElse { "—" }
 }
+
+/**
+ * "Te queda poco" (ver `model/RestockReminder.kt`): lo que se hace para existencia y la sucursal
+ * tiene bajo el mínimo. Se pide aquí mismo y, al enviar el pedido, sale como solicitud de
+ * traslado a la planta que lo guarda. No es pan del panadero: lo manda la encargada de existencia.
+ */
+@Composable
+private fun RestockReminderCard(
+    reminders: List<com.bakery.erp.model.RestockReminder>,
+    picks: Map<String, String>,
+    onPick: (productId: String, text: String?) -> Unit,
+    packPicks: Map<String, Map<String, Int>> = emptyMap(),
+    onPackPick: (productId: String, counts: Map<String, Int>) -> Unit = { _, _ -> },
+    trip: Int,
+    canChooseTrip: Boolean,
+    onTripChange: (Int) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft),
+        border = androidx.compose.foundation.BorderStroke(1.dp, BrandColors.Accent),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Te queda poco", fontWeight = FontWeight.Bold, color = BrandColors.Primary,
+                style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Se pide a la planta como solicitud y llega en el camión. No va en la lista del panadero.",
+                style = MaterialTheme.typography.labelSmall,
+                color = BrandColors.MutedSlate
+            )
+            reminders.forEach { r ->
+                val picked = r.product.id in picks
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.product.name, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                        Text(
+                            "Quedan ${r.onHand.fmtTrim(1)} · mínimo ${r.threshold.fmtTrim(1)} · de ${r.keeperPlantName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (r.onHand <= 0.0) BrandColors.Danger else BrandColors.AccentDeep
+                        )
+                    }
+                    when {
+                        r.alreadyRequestedFolio != null -> Text(
+                            "Ya lo pediste (${r.alreadyRequestedFolio})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.Success
+                        )
+                        r.packs.isNotEmpty() -> Unit
+                        r.senderDecides -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Pedir", style = MaterialTheme.typography.labelLarge, color = BrandColors.Primary)
+                            Spacer(Modifier.width(6.dp))
+                            Switch(checked = picked, onCheckedChange = { on -> onPick(r.product.id, if (on) "" else null) })
+                        }
+                        else -> OutlinedTextField(
+                            value = picks[r.product.id].orEmpty(),
+                            onValueChange = { t ->
+                                val clean = t.filter { c -> c.isDigit() || c == '.' }.take(5)
+                                onPick(r.product.id, clean.ifEmpty { null })
+                            },
+                            label = { Text(r.product.unit.ifBlank { "Cant." }) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.width(96.dp)
+                        )
+                    }
+                }
+                if (r.packs.isNotEmpty() && r.alreadyRequestedFolio == null) {
+                    com.bakery.erp.ui.PackStepperEditor(
+                        options = r.packs,
+                        counts = packPicks[r.product.id].orEmpty(),
+                        loose = null,
+                        onChange = { c, _ -> onPackPick(r.product.id, c) },
+                        unitsName = r.product.name.lowercase()
+                    )
+                }
+            }
+            if (picks.isNotEmpty()) {
+                if (canChooseTrip) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Que llegue en:", style = MaterialTheme.typography.labelMedium, color = BrandColors.Primary)
+                        listOf(DISPATCH_TRIP_FIRST, DISPATCH_TRIP_SECOND).forEach { t ->
+                            FilterChip(
+                                selected = trip == t,
+                                onClick = { onTripChange(t) },
+                                label = { Text(com.bakery.erp.model.tripTitle(t)) }
+                            )
+                        }
+                    }
+                } else {
+                    Text("Llega en el ${com.bakery.erp.model.tripTitle(trip)}",
+                        style = MaterialTheme.typography.labelMedium, color = BrandColors.Primary)
+                }
+                Text(
+                    "Se pide al enviar el pedido. Queda pendiente hasta que la planta lo mande y tú lo recibas.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BrandColors.MutedSlate
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "Te lo están pidiendo" (ver `model/RestockReminder.kt`, `PlantDemand`): en el pedido de la
+ * planta, lo de existencia que las sucursales le pidieron por solicitud y que, después de
+ * mandarlo, la deja bajo su mínimo. Es un recordatorio para mandarlo a hacer; lo que tiene de
+ * sobra no sale aquí.
+ */
+@Composable
+private fun PlantDemandCard(demand: List<com.bakery.erp.model.PlantDemand>) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft),
+        border = androidx.compose.foundation.BorderStroke(1.dp, BrandColors.Accent),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Te lo están pidiendo", fontWeight = FontWeight.Bold, color = BrandColors.Primary,
+                style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Las sucursales te lo pidieron y con lo que tienes no te alcanza. Mándalo a hacer en este pedido.",
+                style = MaterialTheme.typography.labelSmall,
+                color = BrandColors.MutedSlate
+            )
+            demand.forEach { d ->
+                Column(Modifier.fillMaxWidth()) {
+                    Text(d.product.name, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                    Text(d.requestsLabel(), style = MaterialTheme.typography.labelSmall, color = BrandColors.Primary)
+                    val left = d.leftAfterSending
+                    Text(
+                        "Tienes ${d.onHand.fmtTrim(1)}" +
+                            (if (d.requestedTotal > 0.0)
+                                (if (left < 0.0) " · te faltan ${(-left).fmtTrim(1)}" else " · te quedan ${left.fmtTrim(1)}")
+                            else "") +
+                            " · mínimo ${d.minimum.fmtTrim(1)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (left < 0.0) BrandColors.Danger else BrandColors.AccentDeep
+                    )
+                }
+            }
+        }
+    }
+}
+

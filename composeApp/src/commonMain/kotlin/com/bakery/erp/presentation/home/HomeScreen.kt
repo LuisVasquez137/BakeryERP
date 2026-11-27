@@ -32,6 +32,24 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.material3.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,6 +172,8 @@ internal val ALL_SECTIONS = listOf(
             "traslados mover enviar pasar pedir solicitar producto insumo otra sucursal transferencia"),
         ModuleItem(HomeModule.CONTEO_PAN, "Cierre de día con merma",   Icons.Default.Checklist,
             "contar sobrante merma cierre inventario fisico"),
+        ModuleItem(HomeModule.AUDITORIA_PAN, "Dónde se pierde el pan, por sucursal", Icons.Default.FactCheck,
+            "auditoria auditar revisar faltante perdida recorrido pedido empaque reparto conteo sucursal"),
     )),
     // Ventas = el teal que la app ya usa en las categorias del POS.
     ModuleSection("Ventas", Icons.Default.PointOfSale, BrandColors.Teal, BrandColors.TealSoft, listOf(
@@ -179,6 +199,8 @@ internal val ALL_SECTIONS = listOf(
             "fiado cuentas por cobrar deudas adelanto empleado cobrar"),
         ModuleItem(HomeModule.CUENTAS_EQUIPO,  "Lo que debe cada colaborador", Icons.Default.Groups,
             "deuda colaboradores empleados adelantos credito planilla cuanto debe"),
+        ModuleItem(HomeModule.APUNTAR_COLABORADOR, "Multas, vales y faltantes", Icons.Default.PersonAdd,
+            "multa penalizacion vale faltante castigo descuento planilla apuntar colaborador empleado"),
         ModuleItem(HomeModule.MI_CUENTA,           "Lo que debo en la tienda", Icons.Default.Savings,
             "mi deuda credito adelanto cuanto debo fiado"),
     )),
@@ -350,10 +372,14 @@ private fun hasModuleAccess(module: HomeModule, user: User) = with(user) {
         HomeModule.REVENDEDORES -> hasPermission(Permission.MANAGE_EXTERNAL_CUSTOMERS)
         HomeModule.OFERTAS -> hasPermission(Permission.MANAGE_PROMOTIONS)
         HomeModule.CREDITOS          -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
-        HomeModule.CUENTAS_EQUIPO -> hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
+        HomeModule.CUENTAS_EQUIPO -> role == UserRole.OWNER
+        HomeModule.APUNTAR_COLABORADOR -> hasPermission(Permission.CHARGE_EMPLOYEE_DEBTS) ||
+            hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS)
         // Cada colaborador ve solo la suya. El dueño no tiene ficha: ve todas en la de arriba.
         HomeModule.MI_CUENTA         -> role != UserRole.OWNER
         HomeModule.REPORTES          -> canSeeAnyReport()
+        // Dice quién estaba en cada paso: el mismo permiso que los faltantes del conteo.
+        HomeModule.AUDITORIA_PAN     -> hasPermission(Permission.VIEW_COUNT_SHORTAGES)
         HomeModule.CUMPLEANOS -> true
     }
 }
@@ -400,11 +426,13 @@ fun HomeScreen(
     onNavigateToCardRules: () -> Unit = {},
     onNavigateToCredit: () -> Unit = {},
     onNavigateToTeamCredit: () -> Unit = {},
+    onNavigateToEmployeeCharge: () -> Unit = {},
     onNavigateToMyCredit: () -> Unit = {},
     onNavigateToBreadCount: () -> Unit = {},
     onNavigateToSpotCashCheck: () -> Unit = {},
     onNavigateToSalesReport: () -> Unit = {},
     onNavigateToReports: () -> Unit = {},
+    onNavigateToBreadAudit: () -> Unit = {},
     onNavigateToBirthdays: () -> Unit = {},
     /** (employeeId, nombre nuevo): la persona del equipo corrigió su nombre en su perfil. */
     onOperatorRenamed: (String, String) -> Unit = { _, _ -> },
@@ -515,8 +543,10 @@ fun HomeScreen(
             HomeModule.REVENDEDORES    -> onNavigateToResellerApproval()
             HomeModule.CREDITOS                -> onNavigateToCredit()
             HomeModule.CUENTAS_EQUIPO      -> onNavigateToTeamCredit()
+            HomeModule.APUNTAR_COLABORADOR -> onNavigateToEmployeeCharge()
             HomeModule.MI_CUENTA               -> onNavigateToMyCredit()
             HomeModule.REPORTES                -> onNavigateToReports()
+            HomeModule.AUDITORIA_PAN           -> onNavigateToBreadAudit()
             HomeModule.CUMPLEANOS              -> onNavigateToBirthdays()
         }
     }
@@ -643,7 +673,12 @@ fun HomeScreen(
                 HomeTab.AVISOS  -> Unit
             }
         }
-        when (tab) {
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = { homeTabTransition() },
+            label = "homeTab"
+        ) { current ->
+        when (current) {
             HomeTab.INICIO -> {
                 // Deslizar hacia abajo desde arriba vuelve a pedir todo: alertas, gráficas,
                 // pendientes y cumpleaños. Sin esto el Home se quedaba con lo de la mañana.
@@ -655,7 +690,9 @@ fun HomeScreen(
                     LazyColumn(
                         state = homeListState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)
+                        // Arriba poco aire: el saludo, los accesos y las gráficas tienen que caber en la
+                        // primera pantalla y que se asome lo de abajo (pendientes, avisos).
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 20.dp)
                     ) {
                         item {
                             // Al reiniciar la app el usuario tarda un instante: en vez de "Hola, Usuario"
@@ -668,21 +705,21 @@ fun HomeScreen(
                                 photoUrl = avatarUrl,
                                 onAvatarClick = { showProfile = true }
                             )
-                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 UpdatedAgo(
                                     lastUpdatedAt = homeState.lastUpdatedAt,
                                     refreshing = homeState.isRefreshing,
                                     onRefresh = { user?.let { homeViewModel.pullToRefresh(it) } }
                                 )
                             }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(2.dp))
                             state.operator?.let { op ->
                                 OperatorBar(
                                     name = op.name,
                                     device = state.accountUser?.displayName.orEmpty(),
                                     onSwitch = viewModel::lockOperator
                                 )
-                                Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(8.dp))
                             }
                         }
                         // Los accesos van primero y en chico: es lo que la persona viene a tocar, y
@@ -693,7 +730,7 @@ fun HomeScreen(
                         if (!homeState.shortcutsLoaded || user == null) {
                             item(key = "shortcuts_skeleton") {
                                 ShortcutsSkeleton()
-                                Spacer(Modifier.height(20.dp))
+                                Spacer(Modifier.height(8.dp))
                             }
                         } else if (visibleTitles.isNotEmpty()) {
                             item(key = "shortcuts") {
@@ -702,7 +739,7 @@ fun HomeScreen(
                                     onEdit = { showShortcutEditor = true },
                                     onOpen = { navigate(it) }
                                 )
-                                Spacer(Modifier.height(20.dp))
+                                Spacer(Modifier.height(8.dp))
                             }
                         }
                         // Sin usuario todavía no se sabe si verá gráficas: se pinta su esqueleto para
@@ -721,7 +758,20 @@ fun HomeScreen(
                                     },
                                     isHomeScrolling = { homeListState.isScrollInProgress }
                                 )
-                                Spacer(Modifier.height(24.dp))
+                                Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                        // Mientras llega la primera carga, lo de abajo (pendientes, avisos, cumpleaños)
+                        // también tiene su esqueleto: así se ve desde el inicio que hay más que bajar.
+                        val belowLoading = user == null || (
+                            homeState.lastUpdatedAt == 0L && homeState.error == null &&
+                                homeState.pendingTasks.isEmpty() && homeState.alerts.isEmpty() &&
+                                homeState.birthdays == null
+                            )
+                        if (belowLoading) {
+                            item(key = "below_skeleton") {
+                                BelowSectionSkeleton()
+                                Spacer(Modifier.height(16.dp))
                             }
                         }
                         if (homeState.pendingTasks.isNotEmpty()) {
@@ -897,7 +947,29 @@ fun HomeScreen(
                 }
             }
         }
+        }
     }
+}
+
+/**
+ * Cambio de pestaña: la nueva entra deslizándose desde el lado del botón tocado (a la derecha
+ * si está más a la derecha en la barra) mientras aparece, y la anterior se va un poco hacia el
+ * otro lado desvaneciéndose y encogiéndose apenas. Desplazamiento corto (1/6 del ancho) para
+ * que se sienta ágil, no como cambio de pantalla completa.
+ */
+private fun AnimatedContentTransitionScope<HomeTab>.homeTabTransition(): ContentTransform {
+    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+    val enter = slideInHorizontally(
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+    ) { width -> dir * width / 6 } +
+        fadeIn(tween(durationMillis = 260, delayMillis = 60, easing = LinearOutSlowInEasing)) +
+        scaleIn(tween(320, easing = FastOutSlowInEasing), initialScale = 0.97f)
+    val exit = slideOutHorizontally(
+        animationSpec = tween(220, easing = FastOutSlowInEasing)
+    ) { width -> -dir * width / 10 } +
+        fadeOut(tween(160)) +
+        scaleOut(tween(220), targetScale = 0.97f)
+    return (enter togetherWith exit).using(SizeTransform(clip = false))
 }
 
 /** Las 4 partes del Home. Va por nombre en rememberSaveable para sobrevivir al ir y volver. */
@@ -922,15 +994,25 @@ private fun HomeBottomBar(selected: HomeTab, unreadCount: Int, onSelect: (HomeTa
                 selected = isSelected,
                 onClick = { onSelect(t) },
                 icon = {
+                    // Al escogerla, el ícono da un pequeño rebote (se encoge y vuelve con resorte).
+                    val bounce = remember { Animatable(1f) }
+                    var wasSelected by remember { mutableStateOf(isSelected) }
+                    LaunchedEffect(isSelected) {
+                        if (isSelected && !wasSelected) {
+                            bounce.snapTo(0.72f)
+                            bounce.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+                        }
+                        wasSelected = isSelected
+                    }
                     val icon = if (isSelected) t.iconSelected else t.icon
                     if (t == HomeTab.AVISOS && unreadCount > 0) {
                         BadgedBox(badge = {
                             Badge(containerColor = BrandColors.Accent, contentColor = BrandColors.OnAccent) {
                                 Text(if (unreadCount > 9) "9+" else "$unreadCount", fontWeight = FontWeight.Bold)
                             }
-                        }) { Icon(icon, contentDescription = t.label) }
+                        }) { Icon(icon, contentDescription = t.label, modifier = Modifier.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }) }
                     } else {
-                        Icon(icon, contentDescription = t.label)
+                        Icon(icon, contentDescription = t.label, modifier = Modifier.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value })
                     }
                 },
                 label = {
@@ -1090,13 +1172,37 @@ private fun GreetingSkeleton() {
     }
 }
 
+/** Esqueleto de lo que va debajo de las gráficas: un título y dos tarjetas como las de pendientes. */
+@Composable
+private fun BelowSectionSkeleton() {
+    val brush = rememberShimmerBrush()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SkeletonBox(brush, Modifier.width(150.dp).height(18.dp), RoundedCornerShape(9.dp))
+        repeat(2) { i ->
+            Surface(shape = RoundedCornerShape(14.dp), color = Color.White, shadowElevation = 1.dp) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SkeletonBox(brush, Modifier.size(40.dp), RoundedCornerShape(12.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SkeletonBox(brush, Modifier.fillMaxWidth(if (i == 0) 0.65f else 0.5f).height(14.dp), RoundedCornerShape(7.dp))
+                        SkeletonBox(brush, Modifier.fillMaxWidth(if (i == 0) 0.85f else 0.7f).height(11.dp), RoundedCornerShape(6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Esqueleto de [ShortcutsSection]: título y una fila de íconos, como los accesos reales. */
 @Composable
 private fun ShortcutsSkeleton() {
     val brush = rememberShimmerBrush()
     Column {
         Row(
-            Modifier.fillMaxWidth().height(40.dp),
+            Modifier.fillMaxWidth().height(32.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SkeletonBox(brush, Modifier.width(96.dp).height(14.dp), RoundedCornerShape(7.dp))
@@ -1319,13 +1425,18 @@ private fun ShortcutsSection(
                 color = SlateText,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(
-                    if (items.isEmpty()) "Agregar" else "Editar",
-                    color = PrimaryBlue,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            // Texto tocable en vez de TextButton: el botón exige 48 dp de alto y separaba de más
+            // el título de los íconos.
+            Text(
+                if (items.isEmpty()) "Agregar" else "Editar",
+                color = PrimaryBlue,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onEdit)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            )
         }
         if (items.isEmpty()) {
             Surface(

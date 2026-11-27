@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.delivery
 
+import com.bakery.erp.model.isOverdueRequest
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -91,6 +92,14 @@ internal fun TripTransfersCard(
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
+                        // Solicitud de otro día que nadie mandó: sigue pendiente aquí hasta enviarla.
+                        if (t.isOverdueRequest(com.bakery.erp.presentation.transfers.startOfDayMillis())) {
+                            Text(
+                                "Atrasado: era para ${com.bakery.erp.presentation.transfers.forDateLabel(t.forDate)}",
+                                color = BrandColors.Danger, fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
                     TransferStateChip(t, user, supervision)
                 }

@@ -100,6 +100,8 @@ enum class Permission {
     FORGIVE_STAFF_ACCIDENT,
     /** Poner productos en oferta en su sucursal (tope 50%, avisa al dueño). Ver `Promotion`. */
     MANAGE_PROMOTIONS,
+    /** Sacar producto para degustación o promoción, a costo y sin cuota. Ver `CounterRemoval`. */
+    GIVE_TASTING_SAMPLES,
 
     // Conteo de pan (cierre de día)
     COUNT_FINISHED_STOCK,
@@ -113,7 +115,6 @@ enum class Permission {
     /** Caja general y bancos: ver saldos, recibir retiros, pagar el sueldo del dueño. */
     MANAGE_TREASURY,
     VIEW_INVENTORY_REPORT,
-    VIEW_BRANCH_SUPPLY_REPORT,
     /**
      * Faltantes del conteo de pan con razón, nota y quién contó (nov 2026). Recibe el aviso
      * cuando una noche falta más de Q50. Es para el dueño: deja ver a quién señalar.
@@ -133,7 +134,9 @@ enum class Permission {
     SELL_ON_CREDIT,
     COLLECT_CREDIT_PAYMENT,
     GIVE_EMPLOYEE_ADVANCE,
-    MANAGE_CREDIT_ACCOUNTS;
+    MANAGE_CREDIT_ACCOUNTS,
+    /** Faltantes de caja, multas y vales a la cuenta de un colaborador (nov 2026). */
+    CHARGE_EMPLOYEE_DEBTS;
 
     val label: String get() = when (this) {
         VIEW_PRODUCTS -> "Ver productos"
@@ -196,6 +199,7 @@ enum class Permission {
         BANK_DEPOSIT -> "Depositar al banco desde la caja"
         FORGIVE_STAFF_ACCIDENT -> "Perdonar accidentes de colaboradores"
         MANAGE_PROMOTIONS -> "Poner productos en oferta"
+        GIVE_TASTING_SAMPLES -> "Sacar para degustación o promoción"
         COUNT_FINISHED_STOCK -> "Conteo de pan al cierre"
         VIEW_BREAD_COUNTS -> "Ver conteos de pan"
         VIEW_OPERATIONS_REPORT -> "Ver gráficas del inicio"
@@ -204,7 +208,6 @@ enum class Permission {
         VIEW_FINANCIAL_REPORT -> "Ver reporte financiero"
         MANAGE_TREASURY -> "Tesorería (caja general y bancos)"
         VIEW_INVENTORY_REPORT -> "Ver reporte de inventario"
-        VIEW_BRANCH_SUPPLY_REPORT -> "Ver pedido vs. recibido"
         VIEW_COUNT_SHORTAGES -> "Ver faltantes del conteo"
         VIEW_CUSTOMER_ORDERS -> "Ver pedidos de clientes"
         CREATE_RESELLER_ORDER -> "Crear pedido de revendedor"
@@ -217,6 +220,7 @@ enum class Permission {
         COLLECT_CREDIT_PAYMENT -> "Cobrar créditos en caja"
         GIVE_EMPLOYEE_ADVANCE -> "Dar adelantos a colaboradores"
         MANAGE_CREDIT_ACCOUNTS -> "Administrar cuentas de crédito"
+        CHARGE_EMPLOYEE_DEBTS -> "Apuntar faltantes, multas y vales a colaboradores"
     }
 
     val description: String get() = when (this) {
@@ -278,6 +282,7 @@ enum class Permission {
         VIEW_CASH_AUDIT -> "Puede ver la bitácora de cajas por sucursal y recibe el aviso cuando alguien entra al cierre fuera del horario de esa caja"
         WITHDRAW_AT_CLOSE -> "Puede sacar efectivo de la gaveta al cerrar el turno; lo que queda pasa al siguiente turno o al día siguiente"
         MANAGE_PROMOTIONS -> "Puede poner productos en oferta en su sucursal (por cantidad, fechas, días u horario), hasta 50% de descuento. El dueño recibe aviso de cada oferta"
+        GIVE_TASTING_SAMPLES -> "Puede sacar producto de la estantería para degustación o promoción (por ejemplo, paches para dar a probar). Sale a costo, sin cuota de regalos, y en los reportes va aparte como gasto de promoción"
         FORGIVE_STAFF_ACCIDENT -> "Puede perdonar el cobro de producto que a otra colaboradora se le cayó o arruinó en el mostrador. Nunca el suyo propio: ése lo decide el dueño, que recibe aviso"
         BANK_DEPOSIT -> "Puede sacar efectivo de la gaveta para llevarlo al banco (a medio turno o al cerrar) y adjuntar la foto de la boleta; el dueño recibe aviso"
         COUNT_FINISHED_STOCK -> "Puede contar físicamente el pan al cierre del día y aplicar mermas automáticas por las diferencias"
@@ -289,7 +294,6 @@ enum class Permission {
         VIEW_FINANCIAL_REPORT -> "Puede consultar el estado financiero del mes, el costo de cada producto, el costo estándar, el costo de reparto y lo que gana cada sucursal"
         VIEW_INVENTORY_REPORT -> "Puede consultar el reporte de inventario: rotación, mermas valoradas y movimientos por sucursal"
         VIEW_COUNT_SHORTAGES -> "Puede ver cada faltante del conteo de pan con su razón, nota y quién contó, y recibe el aviso cuando una noche falta más de Q50"
-        VIEW_BRANCH_SUPPLY_REPORT -> "Puede ver, para sus sucursales, cuánto pidieron, cuánto les mandó la planta en cada turno, cuánto recibieron y cuánto vendieron"
         VIEW_CUSTOMER_ORDERS -> "Puede ver el listado y detalle de pedidos de clientes (revendedores, encargos especiales, pasteles)"
         CREATE_RESELLER_ORDER -> "Puede crear pedidos para tiendas revendedoras con lista mayorista"
         CREATE_RETAIL_SPECIAL_ORDER -> "Puede crear encargos especiales de cliente final (panes especiales, cantidades grandes)"
@@ -301,6 +305,7 @@ enum class Permission {
         COLLECT_CREDIT_PAYMENT -> "Puede recibir en su caja el pago de una cuenta de crédito"
         GIVE_EMPLOYEE_ADVANCE -> "Puede entregar un adelanto de salario desde su caja; se carga a la cuenta del colaborador"
         MANAGE_CREDIT_ACCOUNTS -> "Puede crear cuentas de crédito, autorizar personas, registrar pagos y ajustes"
+        CHARGE_EMPLOYEE_DEBTS -> "Puede cargarle a un colaborador un faltante de caja, una multa o un vale; se le descuenta en planilla"
     }
 
     val group: String get() = when (this) {
@@ -333,17 +338,17 @@ enum class Permission {
         OPERATE_POS, VIEW_SALES, MANAGE_POS_CONFIG,
         VIEW_SALES_VALUE, VOID_SALE,
         MANAGE_DAILY_CASH_CLOSE, SPOT_CHECK_CASH, VIEW_CASH_AUDIT, WITHDRAW_AT_CLOSE, BANK_DEPOSIT,
-        FORGIVE_STAFF_ACCIDENT, MANAGE_PROMOTIONS -> "Ventas (POS)"
+        FORGIVE_STAFF_ACCIDENT, MANAGE_PROMOTIONS, GIVE_TASTING_SAMPLES -> "Ventas (POS)"
         COUNT_FINISHED_STOCK, VIEW_BREAD_COUNTS -> "Distribución"
         VIEW_OPERATIONS_REPORT, VIEW_SALES_REPORT,
         VIEW_PRODUCTION_REPORT, VIEW_FINANCIAL_REPORT,
-        VIEW_INVENTORY_REPORT, VIEW_BRANCH_SUPPLY_REPORT, MANAGE_TREASURY, VIEW_COUNT_SHORTAGES -> "Reportes"
+        VIEW_INVENTORY_REPORT, MANAGE_TREASURY, VIEW_COUNT_SHORTAGES -> "Reportes"
         VIEW_CUSTOMER_ORDERS, CREATE_RESELLER_ORDER,
         CREATE_RETAIL_SPECIAL_ORDER, CREATE_CAKE_ORDER,
         MANAGE_CUSTOMER_ORDERS, MANAGE_EXTERNAL_CUSTOMERS,
         COLLECT_ORDER_PAYMENT -> "Pedidos de Clientes"
         SELL_ON_CREDIT, COLLECT_CREDIT_PAYMENT,
-        GIVE_EMPLOYEE_ADVANCE, MANAGE_CREDIT_ACCOUNTS -> "Créditos"
+        GIVE_EMPLOYEE_ADVANCE, MANAGE_CREDIT_ACCOUNTS, CHARGE_EMPLOYEE_DEBTS -> "Créditos"
     }
 
     /**
@@ -364,6 +369,8 @@ enum class Permission {
             this == FORGIVE_STAFF_ACCIDENT ||
             // Bajar precios también es dar dinero de la empresa.
             this == MANAGE_PROMOTIONS ||
+            // Regalar producto sin cuota también: lo decide el dueño, persona por persona.
+            this == GIVE_TASTING_SAMPLES ||
             // Muestra quién contó cada faltante: es para el dueño, no para el grupo Reportes entero.
             this == VIEW_COUNT_SHORTAGES ||
             // Cuánto se compra y cuánto se debe a proveedores es información del dueño.

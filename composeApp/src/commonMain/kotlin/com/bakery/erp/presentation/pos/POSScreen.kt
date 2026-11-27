@@ -1,6 +1,7 @@
 package com.bakery.erp.presentation.pos
 
 import com.bakery.erp.model.priceFor
+import com.bakery.erp.model.bagsAtCounter
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.ui.graphics.graphicsLayer
@@ -76,6 +77,7 @@ import com.bakery.erp.util.fmtMoney
 import kotlinx.coroutines.launch
 import com.bakery.erp.ui.theme.BrandColors
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ShoppingBag
 import com.bakery.erp.model.isPortion
 import com.bakery.erp.presentation.finishedStock.PortioningDialog
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -155,7 +157,7 @@ fun POSScreen(
     val showCreditBalance: (com.bakery.erp.model.CreditAccount) -> Boolean = { acc ->
         com.bakery.erp.model.showsCreditBalance(
             acc, user?.operatorEmployeeId.orEmpty(),
-            seesBalances = user?.hasPermission(com.bakery.erp.model.Permission.MANAGE_CREDIT_ACCOUNTS) == true
+            seesBalances = com.bakery.erp.model.seesEmployeeBalances(user)
         )
     }
     val snackbar = remember { SnackbarHostState() }
@@ -203,6 +205,8 @@ fun POSScreen(
     var creditCollectOpen by remember { mutableStateOf(false) }
     var advanceOpen by remember { mutableStateOf(false) }
     var portioningOpen by remember { mutableStateOf(false) }
+    var baggingOpen by remember { mutableStateOf(false) }
+    var transformBaggingOpen by remember { mutableStateOf(false) }
     var removalOpen by remember { mutableStateOf(false) }
     val removalState = counterRemovalViewModel?.uiState?.collectAsState()?.value
     LaunchedEffect(removalState?.notice) {
@@ -212,10 +216,11 @@ fun POSScreen(
             snackbar.showSnackbar(it)
         }
     }
-    LaunchedEffect(state.notice, state.isCreditBusy, state.isPortioning) {
+    LaunchedEffect(state.notice, state.isCreditBusy, state.isPortioning, state.isBagging) {
         // Cerrar el diálogo cuando terminó bien (hay aviso) — si falló, queda abierto con el error.
         if (!state.isCreditBusy && state.notice != null) { creditCollectOpen = false; advanceOpen = false }
         if (!state.isPortioning && state.notice != null) portioningOpen = false
+        if (!state.isBagging && state.notice != null) baggingOpen = false
     }
     LaunchedEffect(state.justCollected) {
         state.justCollected?.let { collected ->
@@ -633,6 +638,20 @@ fun POSScreen(
                                         },
                                         leadingIcon = { Icon(Icons.Default.DeleteSweep, null) }
                                     )
+                                    if (state.products.any { it.madeFromWaste }) DropdownMenuItem(
+                                        text = { Text("Embolsar miga") },
+                                        onClick = { overflowOpen = false; baggingOpen = true },
+                                        leadingIcon = { Icon(Icons.Default.ShoppingBag, null) }
+                                    )
+                                    // Pan tostado: solo en la tienda que lo guarda (la planta que lo tiene asignado).
+                                    val toBag = state.products.filter {
+                                        it.bagsAtCounter && state.branch?.assignedProductIds?.contains(it.id) == true
+                                    }
+                                    if (toBag.isNotEmpty()) DropdownMenuItem(
+                                        text = { Text(if (toBag.size == 1) "Embolsar ${toBag.first().name.lowercase()}" else "Embolsar tostado") },
+                                        onClick = { overflowOpen = false; transformBaggingOpen = true },
+                                        leadingIcon = { Icon(Icons.Default.ShoppingBag, null) }
+                                    )
                                     if (state.products.any { it.isPortion }) DropdownMenuItem(
                                         text = { Text("Porcionar pastel") },
                                         onClick = { overflowOpen = false; portioningOpen = true },
@@ -882,6 +901,28 @@ fun POSScreen(
     if (closeBlockedOpen) {
         CloseBlockedByHeldDialog(held = state.heldCarts, onDismiss = { closeBlockedOpen = false })
     }
+    if (transformBaggingOpen && user != null) {
+        BagTransformedDialog(
+            products = state.products.filter {
+                it.bagsAtCounter && state.branch?.assignedProductIds?.contains(it.id) == true
+            },
+            sourceStockOf = { id -> state.stocksByProductId[id]?.currentStock ?: 0.0 },
+            isBusy = state.isBagging,
+            onDismiss = { transformBaggingOpen = false },
+            onConfirm = { product, source, bags ->
+                transformBaggingOpen = false
+                viewModel.bagTransformed(companyId, product, source, bags, user)
+            }
+        )
+    }
+    if (baggingOpen && user != null) {
+        BagFromWasteDialog(
+            products = state.products.filter { it.madeFromWaste },
+            isBusy = state.isBagging,
+            onDismiss = { baggingOpen = false },
+            onConfirm = { product, bags -> viewModel.bagFromWaste(companyId, product, bags, user) }
+        )
+    }
     // Porción cobrada sin existencias pero con enteros: se ofrece cortar ahí mismo.
     state.portionPrompt?.let { portion ->
         if (user != null && !portioningOpen) {
@@ -916,6 +957,7 @@ fun POSScreen(
                 },
                 state = removalState,
                 selfEmployeeId = counterRemovalViewModel.selfEmployeeId(user),
+                canGiveTasting = user.hasPermission(Permission.GIVE_TASTING_SAMPLES),
                 onDismiss = { removalOpen = false },
                 onConfirm = { draft, photo, pin ->
                     counterRemovalViewModel.register(companyId, sess, draft, photo, pin, user)
@@ -1261,6 +1303,7 @@ fun POSScreen(
                 creditState.movements.takeIf { creditState.selected?.id == acc.id && !creditState.isDetailLoading }
             },
             onSelectAccount = { acc -> creditViewModel.loadAccount(companyId, acc.id) },
+            showBalance = showCreditBalance,
             isBusy = state.isCreditBusy,
             onDismiss = { creditCollectOpen = false },
             onConfirm = { acc, amount, method, tendered, bills ->

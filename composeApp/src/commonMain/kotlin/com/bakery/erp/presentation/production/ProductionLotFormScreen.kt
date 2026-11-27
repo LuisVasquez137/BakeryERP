@@ -319,6 +319,7 @@ fun ProductionLotFormScreen(
             check = check,
             orders = state.pendingOrdersForDate,
             linesByOrder = state.pendingOrderLinesMap,
+            unitsPerTrayByProduct = state.productsById.mapValues { it.value.unitsPerTray },
             onDismiss = { pendingMinimumCheck = null },
             onBakeMinimum = { totals, retained, extras ->
                 viewModel.resolveMinimumBatchByBaking(

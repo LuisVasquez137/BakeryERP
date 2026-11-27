@@ -222,6 +222,9 @@ fun ProductFormScreen(
     var unitsPerTray by rememberSaveable {
         mutableStateOf(existingProduct?.unitsPerTray?.takeIf { it > 0 }?.toString() ?: "")
     }
+    var unitsPerStrip by rememberSaveable {
+        mutableStateOf(existingProduct?.unitsPerStrip?.takeIf { it > 0 }?.toString() ?: "")
+    }
     var notes by rememberSaveable { mutableStateOf(existingProduct?.notes ?: "") }
     // ¿Producto in-house o de reventa? La asignación de plantas que pueden
     // producirlo se hace desde el módulo de Sucursales (Branch.assignedProductIds),
@@ -257,6 +260,11 @@ fun ProductFormScreen(
     }
     // Se hace por adelantado y se guarda en la planta (pan molde): no se pide a planta.
     var isMadeForStock by rememberSaveable { mutableStateOf(existingProduct?.isMadeForStock ?: false) }
+    var madeFromWaste by rememberSaveable { mutableStateOf(existingProduct?.madeFromWaste ?: false) }
+    var restockBelow by rememberSaveable {
+        mutableStateOf(existingProduct?.restockReminderBelow?.takeIf { it > 0.0 }?.fmtTrim(1) ?: "")
+    }
+    var restockSenderDecides by rememberSaveable { mutableStateOf(existingProduct?.restockSenderDecides ?: false) }
     // Quién lo hace en la planta (panadería o pachería).
     var productionArea by rememberSaveable { mutableStateOf(existingProduct?.area ?: ProductionArea.BAKERY) }
     var pitaColor by rememberSaveable { mutableStateOf(existingProduct?.pitaColor ?: com.bakery.erp.model.PitaColor.NONE) }
@@ -360,6 +368,7 @@ fun ProductFormScreen(
             isPerishable = !isInHouseProduced && isPerishable,
             storageType = storageType.trim().ifEmpty { null },
             unitsPerTray = if (isInHouseProduced) unitsPerTray.toIntOrNull()?.takeIf { it > 0 } ?: 0 else 0,
+            unitsPerStrip = if (isInHouseProduced) unitsPerStrip.toIntOrNull()?.takeIf { it > 0 } ?: 0 else 0,
             notes = notes.trim().ifEmpty { null },
             characteristics = if (isInHouseProduced) ProductCharacteristics(
                 crustColor = crustColor.trim().ifEmpty { null },
@@ -420,6 +429,11 @@ fun ProductFormScreen(
             // Lo que se hace de otro producto también se guarda hecho y se pide por traslado.
             isMadeForStock = isInHouseProduced && portionOfProductId.isEmpty() && stockFromProductId.isEmpty() &&
                 (isMadeForStock || transforms),
+            // La miga es para existencia sin receta: solo con "Se hace para existencia" y sin transformar.
+            madeFromWaste = isInHouseProduced && portionOfProductId.isEmpty() && stockFromProductId.isEmpty() &&
+                !transforms && isMadeForStock && madeFromWaste,
+            restockReminderBelow = restockBelow.toDecimalOrNull()?.takeIf { it > 0.0 } ?: 0.0,
+            restockSenderDecides = restockSenderDecides,
             transformFromProductId = if (transforms) transformFromId else "",
             transformFromProductName = if (transforms) transformFromName else "",
             transformYield = if (transforms) transformYield.toDecimalOrNull() ?: 0.0 else 0.0,
@@ -606,6 +620,7 @@ fun ProductFormScreen(
                                 shelfLife = shelfLife, onShelfLifeChange = { shelfLife = it },
                                 isPerishable = isPerishable, onIsPerishableChange = { isPerishable = it },
                                 unitsPerTray = unitsPerTray, onUnitsPerTrayChange = { unitsPerTray = it },
+                                unitsPerStrip = unitsPerStrip, onUnitsPerStripChange = { unitsPerStrip = it },
                                 rawWeightInput = rawWeightInput, onRawWeightInputChange = { rawWeightInput = it },
                                 rawWeightUnit = rawWeightUnit, onRawWeightUnitChange = { rawWeightUnit = it },
                                 rawWeightUnitExpanded = rawWeightUnitExpanded,
@@ -773,10 +788,25 @@ fun ProductFormScreen(
                                             )
                                         }
                                     }
+                                    if (showMadeForStock && portionOfProductId.isEmpty() &&
+                                        (isMadeForStock || transformFromId.isNotEmpty())
+                                    ) {
+                                        RestockReminderSection(
+                                            below = restockBelow,
+                                            onBelowChange = { v ->
+                                                restockBelow = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6)
+                                            },
+                                            senderDecides = restockSenderDecides || madeFromWaste,
+                                            senderDecidesLocked = madeFromWaste,
+                                            onSenderDecidesChange = { restockSenderDecides = it }
+                                        )
+                                    }
                                     if (showMadeForStock && portionOfProductId.isEmpty() && transformFromId.isEmpty()) {
                                         MadeForStockSection(
                                             isMadeForStock = isMadeForStock,
                                             onMadeForStockChange = { isMadeForStock = it },
+                                            madeFromWaste = madeFromWaste,
+                                            onMadeFromWasteChange = { madeFromWaste = it },
                                             minimum = plantStockMinimum,
                                             onMinimumChange = { v ->
                                                 plantStockMinimum = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6)
@@ -1004,6 +1034,7 @@ private fun GeneralTabContent(
     shelfLife: String, onShelfLifeChange: (String) -> Unit,
     isPerishable: Boolean, onIsPerishableChange: (Boolean) -> Unit,
     unitsPerTray: String, onUnitsPerTrayChange: (String) -> Unit,
+    unitsPerStrip: String, onUnitsPerStripChange: (String) -> Unit,
     rawWeightInput: String, onRawWeightInputChange: (String) -> Unit,
     rawWeightUnit: String, onRawWeightUnitChange: (String) -> Unit,
     rawWeightUnitExpanded: Boolean, onRawWeightUnitExpandedChange: (Boolean) -> Unit,
@@ -1122,6 +1153,7 @@ private fun GeneralTabContent(
                         weightPerUnit, onWeightPerUnitChange,
                         shelfLife, onShelfLifeChange,
                         unitsPerTray, onUnitsPerTrayChange,
+                        unitsPerStrip, onUnitsPerStripChange,
                         rawWeightInput, onRawWeightInputChange,
                         rawWeightUnit, onRawWeightUnitChange,
                         rawWeightUnitExpanded, onRawWeightUnitExpandedChange,
@@ -1148,6 +1180,7 @@ private fun GeneralTabContent(
                     weightPerUnit, onWeightPerUnitChange,
                     shelfLife, onShelfLifeChange,
                     unitsPerTray, onUnitsPerTrayChange,
+                        unitsPerStrip, onUnitsPerStripChange,
                     rawWeightInput, onRawWeightInputChange,
                     rawWeightUnit, onRawWeightUnitChange,
                     rawWeightUnitExpanded, onRawWeightUnitExpandedChange,
@@ -1394,6 +1427,7 @@ private fun ProductDataBlock(
     weightPerUnit: String, onWeightPerUnitChange: (String) -> Unit,
     shelfLife: String, onShelfLifeChange: (String) -> Unit,
     unitsPerTray: String, onUnitsPerTrayChange: (String) -> Unit,
+    unitsPerStrip: String, onUnitsPerStripChange: (String) -> Unit,
     rawWeightInput: String, onRawWeightInputChange: (String) -> Unit,
     rawWeightUnit: String, onRawWeightUnitChange: (String) -> Unit,
     rawWeightUnitExpanded: Boolean, onRawWeightUnitExpandedChange: (Boolean) -> Unit,
@@ -1437,6 +1471,23 @@ private fun ProductDataBlock(
                 if (unitsPerTray.toIntOrNull()?.let { it > 0 } == true)
                     "\"Registrar conteo\" va a poder contar en bandejas + sueltos"
                 else "Déjalo vacío si no aplica: el conteo se hará solo en unidades netas"
+            )
+        }
+    )
+
+    OutlinedTextField(
+        value = unitsPerStrip,
+        onValueChange = { txt -> if (txt.all { it.isDigit() }) onUnitsPerStripChange(txt) },
+        label = { Text("Unidades por tira") },
+        placeholder = { Text("Ej. 6") },
+        modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        supportingText = {
+            Text(
+                if (unitsPerStrip.toIntOrNull()?.let { it > 0 } == true)
+                    "Las sucursales van a poder pedirlo en tiras y el panadero lo ve en tiras"
+                else "Déjalo vacío si este pan no sale en tiras"
             )
         }
     )
@@ -2080,6 +2131,8 @@ private fun TransformExtraRow(
 private fun MadeForStockSection(
     isMadeForStock: Boolean,
     onMadeForStockChange: (Boolean) -> Unit,
+    madeFromWaste: Boolean,
+    onMadeFromWasteChange: (Boolean) -> Unit,
     minimum: String,
     onMinimumChange: (String) -> Unit
 ) {
@@ -2108,6 +2161,26 @@ private fun MadeForStockSection(
             Switch(checked = isMadeForStock, onCheckedChange = onMadeForStockChange)
         }
         if (isMadeForStock) {
+            // Miga de pan: la planta la saca de la merma, sin receta ni cantidad. Ver `model/PlantTask.kt`.
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Sale de la merma",
+                        color = BrandColors.Primary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (madeFromWaste)
+                            "En su pedido la planta solo marca \"Sacar miga\" (sin cantidad) y no descuenta " +
+                                "pan. Entra al inventario cuando la tienda la embolsa."
+                        else "Para la miga de pan: se hace con el pan desabrido que ya se contó como merma.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = madeFromWaste, onCheckedChange = onMadeFromWasteChange)
+            }
             OutlinedTextField(
                 value = minimum,
                 onValueChange = onMinimumChange,
@@ -2118,6 +2191,55 @@ private fun MadeForStockSection(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 supportingText = { Text("Si quedan menos, el inicio avisa que toca hacer. Vacío = sin aviso.") }
             )
+        }
+    }
+}
+
+/**
+ * Cómo se lo recuerdan y cómo lo piden las sucursales (ver `model/RestockReminder.kt`): en el
+ * pedido de pan sale "Te queda poco" cuando tienen menos del mínimo, y lo piden con cantidad o
+ * dejando que la planta decida cuánto manda.
+ */
+@Composable
+private fun RestockReminderSection(
+    below: String,
+    onBelowChange: (String) -> Unit,
+    senderDecides: Boolean,
+    senderDecidesLocked: Boolean,
+    onSenderDecidesChange: (Boolean) -> Unit
+) {
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider()
+    Spacer(Modifier.height(12.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Recordatorio a las sucursales",
+            color = BrandColors.Primary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        OutlinedTextField(
+            value = below,
+            onValueChange = onBelowChange,
+            label = { Text("Recordar cuando tengan menos de") },
+            placeholder = { Text("10") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            supportingText = { Text("Sale en su pedido de pan como \"Te queda poco\". Vacío = 10.") }
+        )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("La planta decide cuánto manda", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (senderDecidesLocked) "La miga siempre: se manda lo que salió de la merma."
+                    else if (senderDecides) "La sucursal solo marca que lo necesita, sin cantidad."
+                    else "La sucursal escribe cuánto quiere.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = senderDecides, onCheckedChange = onSenderDecidesChange, enabled = !senderDecidesLocked)
         }
     }
 }

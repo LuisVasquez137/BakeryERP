@@ -12,6 +12,12 @@ interface DispatchRepository {
 
     suspend fun getNote(companyId: String, noteId: String): DispatchNote?
 
+    /**
+     * Unidades que la recepción de [noteId] dejó en el Kardex (RECEPCION), por producto.
+     * Es el paso "Entró al inventario" del recorrido del pan: una sola consulta por igualdad.
+     */
+    suspend fun getReceptionStockByProduct(companyId: String, noteId: String): Map<String, Double>
+
     /** Lista (todas las notas + sus líneas) por rango de fechas (`productionDate`). */
     suspend fun getNotesInRange(companyId: String, fromMillis: Long, untilMillis: Long): List<DispatchNote>
 

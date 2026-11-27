@@ -48,6 +48,7 @@ beforeEach(async () => {
       cajeraA: profile({ permissions: ['OPERATE_POS'], branchIds: ['b1'] }),
       rrhhA: profile({ permissions: ['MANAGE_EMPLOYEES', 'VIEW_EMPLOYEE_DOCUMENTS'] }),
       nominaA: profile({ permissions: ['VIEW_EMPLOYEE_SALARY'] }),
+      auditorA: profile({ permissions: ['VIEW_COUNT_SHORTAGES'] }),
       resellerA: profile({ role: 'RESELLER' }),
       pendingA: profile({ isApproved: false, isActive: false }),
       inactiveA: profile({ isActive: false }),
@@ -407,6 +408,25 @@ describe('fase 4', () => {
     await assertSucceeds(deleteDoc(doc(db, 'companies/orgA/creditMovements/cm1')));
     await assertSucceeds(deleteDoc(doc(db, 'companies/orgA/notifications/n1')));
     await assertSucceeds(deleteDoc(doc(db, 'companies/orgA/productionOrders/po1/lines/l1')));
+  });
+
+  test('auditoría del pan: solo quien ve los faltantes del conteo, y no se borra', async () => {
+    await seed('companies/orgA/breadAudits/2026-11-26_b1', { date: '2026-11-26', branchId: 'b1', note: 'x' });
+    await seed('companies/orgA/breadAudits/2026-11-26_b1/entries/e1', { note: 'x' });
+    const enc = as('encargadaA');
+    await assertFails(getDoc(doc(enc, 'companies/orgA/breadAudits/2026-11-26_b1')));
+    await assertFails(getDoc(doc(enc, 'companies/orgA/breadAudits/2026-11-26_b1/entries/e1')));
+    await assertFails(setDoc(doc(enc, 'companies/orgA/breadAudits/2026-11-26_b2'), { date: '2026-11-26' }));
+    await assertFails(setDoc(doc(enc, 'companies/orgA/breadAudits/2026-11-26_b1/entries/e2'), { note: 'y' }));
+    for (const who of ['auditorA', 'ownerA']) {
+      const db = as(who);
+      await assertSucceeds(getDocs(query(collection(db, 'companies/orgA/breadAudits'), where('date', '==', '2026-11-26'))));
+      await assertSucceeds(getDocs(collection(db, 'companies/orgA/breadAudits/2026-11-26_b1/entries')));
+      await assertSucceeds(setDoc(doc(db, 'companies/orgA/breadAudits/2026-11-26_b1'), { date: '2026-11-26', branchId: 'b1', note: who }));
+      await assertSucceeds(setDoc(doc(db, `companies/orgA/breadAudits/2026-11-26_b1/entries/${who}`), { note: who }));
+      await assertFails(deleteDoc(doc(db, 'companies/orgA/breadAudits/2026-11-26_b1')));
+      await assertFails(deleteDoc(doc(db, 'companies/orgA/breadAudits/2026-11-26_b1/entries/e1')));
+    }
   });
 
   test('el historial se sigue escribiendo y corrigiendo', async () => {

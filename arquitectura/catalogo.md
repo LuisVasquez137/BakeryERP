@@ -45,6 +45,13 @@ ID compuesto `{branchId}_{ingredientId}`. `IngredientListScreen` tiene chips de 
 - `ProductionViewModel.calculateLineConsumption` resta los gramos que la esponja aporta por `ingredientId` (fracción = `quantityPerBatch_i / batchWeightGrams`). Si esponja aporta más de lo que pide la receta, se descuenta solo lo presente.
 - **Se descuenta de inmediato al confirmar, no al completar el lote.** Flujo con 3 diálogos: (1) elegir cuál lote de esponja — `SpongeBatchPickerDialog`; (2) toda la masa o cantidad parcial en libras — `SpongeAmountDialog` (el campo de libras es estado local del diálogo, sin sincronizarse con ningún valor derivado del propio tecleo — antes eso causaba que el punto decimal "saltara" mientras se escribía); (3) confirmación final — `SpongeConfirmDialog`. Al confirmar, `ProductionViewModel.confirmSpongeForGroup` llama `consumeFromBatch` YA (no espera a `completeLot`) y persiste las líneas con `saveLotLine` de inmediato — así dos masas no pueden reclamar el mismo lote de esponja, y aunque el panadero salga sin tocar "Iniciar"/"Completar" el descuento queda registrado. `ProductionLotLine.spongeConsumed` marca la línea como ya confirmada: bloquea la UI (pasa a solo-lectura con botón "Quitar") y evita que `completeLot` la descuente otra vez.
 - **"Quitar esponja"** (mientras el lote sigue OPEN/IN_PROGRESS): `removeSpongeFromGroup` devuelve los gramos al batch vía `returnToBatch` (inverso de `consumeFromBatch`, reactiva `DEPLETED`→`ACTIVE` si vuelve a tener saldo) y limpia la línea.
+- **Los lotes usados ya no se borran (25 nov 2026).** Bombero borraba a mano cada esponja usada
+  para limpiar la lista, y si lo hacía antes de cerrar el lote de producción el cierre descontaba
+  la harina de la esponja dos veces. Ahora la lista (`visibleBatches`) muestra lo activo y lo
+  agotado HOY; lo agotado de otros días se esconde solo y ni se lee (`getBatches(since)`, 7 días,
+  más `listActiveBatches` con `status == ACTIVE` en el servidor). Solo se puede borrar un lote
+  que nadie tocó (`canDeleteBatch`). El sobrante se queda ACTIVE a propósito (decisión del dueño,
+  25 nov): el turno anterior deja hechas las esponjas y el siguiente las usa.
 - `consumeFromBatch(batchId, grams)`: baja `remainingWeightGrams`, marca `DEPLETED` cuando ≤5g (±5g tolerancia). Falla si saldo < grams−5.
 - Adornos: `Product.decorations` snapshotteados en `ProductionLotLine.decorationsSnapshot` con batch pre-seleccionado FIFO; se descuenta `gramsPerUnit × producedQuantity` al cerrar.
 - `PreparationBatch`: producir N lotes en sucursal `CAN_PRODUCE` descuenta insumos del `BranchStock` + Kardex `PRODUCCION`. Doc plano.

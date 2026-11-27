@@ -178,7 +178,18 @@ data class BatchUsage(
     val productUnits: Map<String, Double>,
     /** Insumos que no se pudieron pasar a gramos (contados sin peso unitario). */
     val unconvertible: List<String>
-)
+) {
+    /**
+     * Lo que queda por sacar del inventario cuando la masa lleva esponja: la harina, el agua y
+     * la levadura que ya trae ([Preparation.contributionGrams]) se descontaron al hacer la
+     * esponja, así que no se vuelven a restar. Si trae más de lo que pide la receta, queda en 0.
+     */
+    fun minusSponge(spongeGramsById: Map<String, Double>): BatchUsage =
+        if (spongeGramsById.isEmpty()) this
+        else copy(ingredientGrams = ingredientGrams.mapValues { (id, g) ->
+            (g - (spongeGramsById[id] ?: 0.0)).coerceAtLeast(0.0)
+        })
+}
 
 /**
  * Consumo de [batches] tandas: cada componente × tandas. [unitWeightById] es el peso de una

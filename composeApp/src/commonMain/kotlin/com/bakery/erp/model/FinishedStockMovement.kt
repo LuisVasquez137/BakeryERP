@@ -52,6 +52,8 @@ object FinishedMovementType {
     const val CONSUMO_RESTAURANTE = "CONSUMO_RESTAURANTE"
     /** Se lo llevó un dueño, a costo, a cuenta de su sueldo (ver CounterRemovalKind.ADMIN_ACCOUNT). */
     const val CUENTA_ADMINISTRADOR = "CUENTA_ADMINISTRADOR"
+    /** Dado a probar para promocionar un producto, a costo (ver CounterRemovalKind.TASTING). */
+    const val DEGUSTACION = "DEGUSTACION"
 
     fun label(type: String) = when (type) {
         RECEPCION     -> "Recepción"
@@ -67,6 +69,7 @@ object FinishedMovementType {
         PAN_COLABORADOR -> "Pan de colaborador"
         CONSUMO_RESTAURANTE -> "Usado en restaurante"
         CUENTA_ADMINISTRADOR -> "A cuenta del administrador"
+        DEGUSTACION -> "Degustación / promoción"
         else         -> "Desconocido"
     }
 }

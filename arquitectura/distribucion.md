@@ -180,6 +180,17 @@ Modelo puro en `model/PlantCounterPull.kt` (`PlantCounterPullTest`).
   corregido después no la cambia. Las líneas sin foto (notas anteriores al cuadre) no entran: con
   el pan de más ya ingresado solo, darían faltantes que nadie aceptó.
 
+- **Mandar de más con lo que quedó en la planta (26 nov 2026)**: antes subir la cantidad de una
+  sucursal obligaba a escoger otra sucursal donante, y el pan de la planta (estante sin contar,
+  `packedQuantity` 0) nunca aparecía: no se podía subir, y lo del redondeo a bandejas se repartía
+  después con traslados. Ahora el diálogo "Ajustar cantidad" ofrece primero, ya elegido, "Lo que
+  quedó en la planta" (`plantRackSpareFor`, `PlantRackSpareTest`): sin conteo del panadero = pedido
+  de la tienda de la planta − sacado − lo ya dado de más a otras; con conteo = horneado − lo de las
+  demás − lo de ésta − sacado. No escribe nada en la nota de la planta: el cuadre lo resta al
+  contar (`sentToBranches`). Razón de la línea: "Se tomó de la planta". Con el estante ya contado,
+  la nota de la planta es un donante normal. Si la planta no tiene ese pan en su nota propia, sigue
+  pidiendo otra sucursal (ese pan de más ya entró al inventario al completar el lote).
+
 ### Reparto — el tablero del día (oct 2026)
 
 **Despacho es solo de la planta** (`DISPATCH_PACK`): la matriz de empaque de siempre y
@@ -240,7 +251,7 @@ su pan genera roces que no ayudan a encontrarlo.
   no se firme sin contar. Cada canasta va a una sola sucursal aunque lleve varios panes, así
   que `basketCheck` separa el tramo camino/recepción en **Camión** (faltó canasta) o
   **Dentro de la canasta** (empaque o conteo). Notas anteriores: sin dato, no se afirma nada.
-- Pendiente: reporte "Dónde se pierde el pan" por período (eslabón, sucursal, producto, persona).
+- "Dónde se pierde el pan": hecho como Auditoría del pan (26 nov 2026, abajo); falta la vista por período.
 
 ### Reparto (`DeliveryRun`)
 Agrupa N `DispatchNote` para repartidor + vehículo + día.
@@ -582,3 +593,140 @@ principal. Ahora:
 - el ViewModel ya no hidrata nada: usa lo que trae el flujo + `withPendingEdits()`.
 UI: sucursales como pastillas (elegida en azul/blanco), agrupado por masa precalculado para todas
 las notas (cambiar de sucursal es solo cambiar el índice), velo `LoadingOverlay` al cerrar turno.
+
+### "Te queda poco" en el pedido de pan (23 nov 2026)
+
+Lo que se hace para existencia (pan molde, miga, pirujo con ajo, rosca, espumillas, chiquiadores) se pide por solicitud y se les olvidaba. Lógica pura en `model/RestockReminder.kt` (`RestockReminderTest`).
+
+- **Por producto** (form del producto, "Recordatorio a las sucursales", visible en todo lo de existencia y lo transformado): `restockReminderBelow` (0 = 10, `DEFAULT_RESTOCK_REMINDER_BELOW`) y `restockSenderDecides` ("La planta decide cuánto manda"; la miga siempre, `restockBySender`).
+- **Paso 2 del pedido de pan** (`RestockReminderCard`, slot `restockPanel`): lo que la sucursal tiene bajo el mínimo, solo panadería, solo lo que tiene asignado o ya tuvo existencias, y nunca a la planta que lo guarda (ahí es su pedido de producción). Con cantidad = campo; la planta decide = interruptor "Pedir". Si ya hay una solicitud sin enviar con ese producto: "Ya lo pediste (folio)". La encargada elige el viaje (si la sucursal recibe en uno solo, ese).
+- **Al enviar el pedido** (`StockTransferViewModel.requestRestock`): una solicitud REQUESTED por planta (`restockRequestsFor`), para el día del pedido, con el mismo aviso push a la planta. No toca el pedido de producción, así que no aparece en la lista del panadero.
+- **"La planta decide"**: `StockTransferLine.senderDecides` (arreglo `lineSenderDecides` en 1/0), `requestedQuantity` 0; `request`/`send`/validación lo aceptan; en el detalle "Pidieron: lo que decidas mandar" y el campo arranca vacío.
+- **Nada se acepta solo**: sigue PEDIDA hasta enviar y recibir. Hoy, el tablero de Reparto y la hoja del repartidor también muestran las solicitudes de días anteriores sin enviar en su viaje (`ridesOnDay`, `isOverdueRequest`), con "Atrasado: era para …".
+- **"Te lo están pidiendo" en el pedido de la planta** (`PlantDemand`, `plantDemandFor`, `StockTransferViewModel.loadPlantDemand`): en el pedido que la planta se hace a sí misma, cada producto de existencia muestra "Te piden: Democracia 20 · Pacajá (lo que decidas)" con las solicitudes sin enviar que salen de esa planta (varias de una sucursal se suman). Solo insiste (tarjeta `PlantDemandCard` arriba y texto naranja en la fila) si después de mandar lo pedido le queda menos de su mínimo (`plantStockMinimum`, o el de recordatorio si no tiene); si le alcanza la fila dice "te alcanza". El saldo es el del producto mismo (pirujo con ajo), no el del original.
+
+### Pedir, mandar y recibir por bolsa / cajita (24 nov 2026)
+
+Decisión del dueño: lo que se hace en Calvario (espumillas, chiquiadores, galletas de mantequilla,
+rosca de panela) **se embolsa en Calvario** y las sucursales lo piden **por presentación** (bolsa,
+cajita, bolsa pequeña): pensar en unidades se les hacía difícil. **El inventario sigue en unidades
+del pan base** (una sola existencia; la venta de la cajita baja 13, la bolsa 5). Se descartó
+inventario por presentación: obligaba a "desarmar" una bolsa para hacer cajitas, el conteo tendría
+que llevar dos existencias del mismo pan y lo vendido suelto no tendría de dónde salir.
+
+- Modelo puro `model/PackCount.kt` (`PackCountTest`): `PackOption` (presentación activa del pan,
+  de la más grande a la más chica), `PackCount`, `packsLabel` ("2 cajita x13 + 4 bolsa x5"),
+  `encodePacks`/`decodePacks` (un texto por línea: GitLive no guarda listas de objetos).
+- `StockTransferLine.requestedPacks` / `packs` → `lineRequestedPacks` / `linePacks` en el doc.
+  `requestedQuantity` y `quantity` siguen siendo la suma en unidades: stock, costo, Kardex y
+  faltantes no cambian. `sendingRequest` arma `displayQuantity` con lo mandado en bolsas.
+- UI compartida `ui/PackQuantity.kt`: `PackStepperEditor` (− N + por presentación, sueltas
+  opcional) y `PackCountDialog`.
+- Dónde: solicitud (`StockTransferRequestFormScreen`, sin sueltas), "Te queda poco" del pedido de
+  pan (`RestockReminder.packs`, `requestRestock(…, packs)`), enviar una solicitud (arranca en lo
+  pedido, con sueltas), envío directo (`StockTransferFormScreen`), recibir ("Contar en bolsa"),
+  y "Te lo están pidiendo" (`PlantRequest.packs`). `StockTransferUiState.packOptions` se arma del
+  catálogo completo (la lista `products` no trae presentaciones); quien recibe usa
+  `ensurePackOptions`.
+- Conteo del lote: botón "Contar en bolsa" en la hoja de conteo (`RegisterProductionSheet`) y
+  "Bolsas" en Completar lote, para lo que se cuenta embolsado (espumillas 954 por receta).
+- Solicitudes viejas (sin bolsas) se siguen leyendo en unidades.
+
+### Un solo despacho para la sucursal de un solo viaje (26 nov 2026)
+
+Pacajá recibe solo en el 2º viaje, pero Bombero le hornea en los dos turnos (2-3 panes que
+el turno de día no hace salen de noche). Cada lote arma su nota, así que le llegaban **dos
+despachos** en el mismo camión: dos firmas, dos conteos, dos tarjetas.
+
+**Decisión: unir lo que la gente ve, no los documentos.** La nota sigue amarrada a su lote
+(`lotId`/`shiftId`): de eso dependen el empaque por turno, el cuadre de la planta, "Ajustar
+pedido", anular, sacar a tienda y el desglose del reparto por turnos. Fusionar documentos
+obligaba a tocar todos esos caminos y que el empacador de noche llenara una nota del otro
+turno. Lo que se perdió: no hay un número único de despacho; si algún día se necesita un
+folio único, es la fusión de verdad (cara y riesgosa).
+
+- **Regla pura** en `model/MergedShipment.kt` (tests `MergedShipmentTest`): `shipmentKey` =
+  planta + sucursal + día, solo si la sucursal tiene `receivesOnlyInTrip` 1 o 2. No se juntan
+  clientes, paches, la nota de la propia planta ni canceladas. `combineShipment` suma líneas,
+  unidades, canastas y valor; **manda la nota más atrasada** (estado y id de la tarjeta): si
+  lo de día sigue en empaque, el envío está en empaque y tocarlo lleva a ESE turno.
+- **Configuración = el mismo ajuste de la sucursal** ("¿En qué viaje recibe el pan?"). No hay
+  interruptor aparte: no existe el caso de recibir en un viaje y querer dos despachos.
+- **Recepción** (`DispatchNoteReceiveScreen` + `loadReceptionGroup`): siempre trabaja con un
+  envío (de una nota en el caso normal, un solo camino). Lista de llegada y conteo únicos,
+  llaves `noteId|lineId` (dos notas pueden repetir ids de línea); si el mismo pan viene en
+  dos notas, la línea lleva el turno. Por detrás `acknowledgeArrival`/`confirmReception`
+  llaman al repositorio **nota por nota**; las canastas que llegaron se reparten con
+  `splitBasketsArrived` (faltante a las últimas). Si una nota falla, las demás igual entran y
+  "Reintentar" solo completa las que faltan (el repositorio ignora las ya recibidas).
+- **Tablero**: una tarjeta por envío con "Un solo despacho: noche + día". La hoja "Despachar
+  viaje" ofrece el envío como una parada que **sube completa o no sube** ("Falta empacar lo
+  de día") y despacha todas sus notas listas.
+- **Hoja de reparto** (`DeliveryRunScreen`): `groupRunStops` = una parada por sucursal en ese
+  camión, con o sin restricción de viaje.
+- **Empaque**: el turno de día ve arriba "Pacajá: va en un solo despacho con lo de noche
+  (N productos, X u, canastas) · lista" (`earlierShipmentParts`, se lee junto con el faltante
+  de turnos anteriores; `receivesOnlyInTrip` se lee una vez por sesión).
+- El detalle (`DispatchNoteDetailScreen`) y la cadena de entrega siguen por nota: son la vista
+  del documento.
+
+### Auditoría del pan (26 nov 2026)
+
+El dueño quería ver por sucursal en qué paso se pierde el pan, **a cualquier hora del día**
+(a mediodía con el pan en camino, no solo de noche) y dejar constancia de que lo revisó.
+Primero se probó como stepper horizontal encima de "Pedido vs. recibido": en celular se veía
+apretado y el detalle quedaba lejos. Se quitó de ahí (el reporte quedó como estaba) y es un
+**módulo propio, "Auditoría del pan"** (Inventario), con `VIEW_COUNT_SHORTAGES`.
+
+- **Pantalla del día** (`BreadAuditDayScreen`): todas las sucursales que venden, una tarjeta
+  cada una con estado y en qué paso falló. Orden (`sortForAudit`): faltante sin revisar →
+  revisada con novedades → en curso → cuadra → revisada → "sin pedido" en una línea al final.
+  Siempre vuelve a leer al entrar y dice "Actualizado a las 12:34".
+- **Pantalla de la sucursal** (`BreadAuditBranchScreen`): recorrido vertical de arriba hacia
+  abajo; lo que cuadra en una línea, lo que no con su causa y quién estaba; tocar un paso abre
+  una hoja desde abajo con productos y motivos. Pestaña **Por producto**: cada pan con
+  Pedido · Lote · Empacó · Contó · Inventario y en rojo la celda donde empezó a faltar
+  (`buildProductTrails`); "…" = todavía no llega. Tarjeta del conteo de la noche aparte.
+  "Marcar revisado" fijo abajo.
+- **Seis pasos** (`model/DeliveryJourney.kt::buildDeliveryJourney`, tests `DeliveryJourneyTest`):
+  ① Pedido → ② En el lote → ③ Empacado → ④ Canastas → ⑤ Contado → ⑥ Entró al inventario.
+  Cada paso compara contra el anterior **solo lo que ya pasó por él**: lo que va en empaque,
+  en camino o sin contar es "en curso", nunca faltante — por eso sirve a mediodía.
+  Tono "ajustado" = decisión, no pérdida (bandejas completas, "No hacer", traspaso entre
+  sucursales, nota cancelada). ③ reusa `chainLineOf`/`firstBreak` (producción vs empaque);
+  ⑤ separa Camión / Dentro de la canasta con `basketCheck`; ⑥ compara los RECEPCION del Kardex
+  de cada nota contada (`getReceptionStockByProduct`) y marca `stockPending` (caso Calvario →
+  Bombero del 17 nov). Lectura fallida = "sin dato", no faltante.
+- **En qué va** (`auditProgressOf`): la nota MENOS avanzada manda; canceladas no cuentan.
+- **El conteo de la noche NO es paso ⑦**: mezcla lo que ya había, ventas y mermas. Es un
+  problema aparte en la lista ("Conteo de la noche −Q38.50") y tarjeta tocable al conteo.
+- **Revisado** (`breadAudits/{fecha}_{sucursal}` + historial en `entries/`, `BreadAuditReview`):
+  guarda nota, quién, a qué hora y una **firma** de cómo estaba (`auditSignature`: perdido +
+  en qué va + faltante de la noche). Si después cambia (llega, se cuenta, aparece faltante),
+  la tarjeta dice "Hay novedades desde tu revisión de las 12:30" y vuelve a subir. Revisar
+  otra vez agrega una entrada; el historial no se reescribe. Entrada antes que encabezado.
+- **Regla**: `breadAudits` solo con `VIEW_COUNT_SHORTAGES` (leer y escribir), no se borra
+  (encabezado ni entradas); prueba en `rules-tests`. Sin publicar la regla la app funciona
+  igual (la regla genérica deja a cualquier miembro), solo que sin el candado.
+- **Lecturas por apertura**: pedidos del día (rango), sus líneas y notas (por `sourceOrderId`),
+  líneas de cada lote, una consulta al Kardex por nota contada, conteos del día
+  (`getCountsForDate`, igualdad de `countDate`) y revisiones del día (igualdad de `date`).
+  Del orden de cientos a ~1,500 documentos en un día completo; refrescar repite la lectura.
+- **Quién hizo qué** (27 nov): cada paso lista personas con rol (`JourneyPerson`): Pidió
+  (pedido), Armó el lote / Inició / Cerró (encabezado del lote), Empacó, Llevó (piloto de la
+  hoja de reparto) y Firmó la llegada, Contó. Antes salía "María Angélica, Obed, Fernando" sin
+  decir quién hizo qué. Lecturas extra: un `getLot` por lote y un `getRun` por hoja.
+- **Por turno** (`ShiftSlice`): si las notas vienen de más de un turno (Bombero noche/día),
+  cada paso menos el Pedido trae un renglón por turno con su número, diferencia y gente; el
+  titular de la lista dice el turno ("Empacado · Producción · Día") y Por producto dice
+  "Faltó en el turno Noche" (`ProductTrail.breakShifts`). Se arma con el mismo
+  `buildDeliveryJourney` sobre las notas de cada turno (`splitByShift = false`).
+- **Enlaces** (`JourneyLink`): la hoja de cada paso abre su documento: pedido, lote, nota de
+  despacho (empaque y recepción viven en la misma nota) u hoja de reparto.
+- **Conteo de la noche en solo lectura** (`NightCountAuditScreen`, `buildNightCountView`): la
+  pantalla del conteo es la de la encargada, con casillas. La de auditoría pone arriba lo que
+  de verdad faltó (con razón, nota y valor) y aparte, plegado, el **pan de grupo que cubrió la
+  caja**: su diferencia es venta repartida al cerrar (`soldAsGroup` + pan de colaborador + de
+  platillos), no faltante. Solo lo que la caja no cubre (`wasteQuantity`) cuenta como faltante,
+  igual que `totalShortageValue`.
+- Pendiente: vista por semana/mes de sucursal × paso en quetzales.

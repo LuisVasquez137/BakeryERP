@@ -90,6 +90,19 @@ class CounterRemovalTest {
         assertEquals(FinishedMovementType.MERMA, CounterRemovalKind.movementType(CounterRemovalKind.DAMAGED))
         assertEquals(FinishedMovementType.ACCIDENTE, CounterRemovalKind.movementType(CounterRemovalKind.ACCIDENT))
         assertEquals(FinishedMovementType.CORTESIA, CounterRemovalKind.movementType(CounterRemovalKind.COURTESY))
+        assertEquals(FinishedMovementType.DEGUSTACION, CounterRemovalKind.movementType(CounterRemovalKind.TASTING))
+    }
+
+    @Test
+    fun degustacionSinCuotaPeroConNota() {
+        // 50 paches de Q11: muy por encima de cualquier cuota de regalos, y no la usa.
+        val sinNota = removal(CounterRemovalKind.TASTING, pirujo)
+        assertNotNull(counterRemovalError(sinNota, hasPhoto = false, courtesyQuota = 0.0, courtesyUsedToday = 0.0))
+        val conNota = sinNota.copy(note = "Degustación tamales navideños")
+        assertNull(counterRemovalError(conNota, hasPhoto = false, courtesyQuota = 0.0, courtesyUsedToday = 0.0))
+        val stats = counterRemovalByPerson(listOf(conNota.copy(createdByEmployeeId = "ana", createdByUserName = "Ana")))
+        assertEquals(conNota.totalCost, stats.single().tastingCost)
+        assertEquals(0.0, stats.single().courtesyValue)
     }
 
     @Test

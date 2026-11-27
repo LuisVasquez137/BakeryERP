@@ -22,8 +22,13 @@ class FirebasePreparationBatchRepository(
     private fun col(companyId: String) =
         firestore.collection("companies/$companyId/preparationBatches")
 
-    override suspend fun getBatches(companyId: String): List<PreparationBatch> =
-        col(companyId).get().documents.map { it.toBatch() }
+    // Filtrado en el servidor: sin borrar los agotados, la colección crece todos los días.
+    // producedAt es número en producción (verificado 25 nov 2026).
+    override suspend fun getBatches(companyId: String, sinceMillis: Long): List<PreparationBatch> {
+        val active = col(companyId).where { "status" equalTo PreparationBatchStatus.ACTIVE }.get().documents
+        val recent = col(companyId).where { "producedAt" greaterThanOrEqualTo sinceMillis.toDouble() }.get().documents
+        return (active + recent).map { it.toBatch() }.distinctBy { it.id }
+    }
 
     override suspend fun getBatch(companyId: String, batchId: String): PreparationBatch? =
         runCatching { col(companyId).document(batchId).get().toBatch() }.getOrNull()
@@ -47,7 +52,7 @@ class FirebasePreparationBatchRepository(
         branchId: String,
         preparationId: String?
     ): List<PreparationBatch> =
-        col(companyId).get().documents
+        col(companyId).where { "status" equalTo PreparationBatchStatus.ACTIVE }.get().documents
             .map { it.toBatch() }
             .filter {
                 it.branchId == branchId &&

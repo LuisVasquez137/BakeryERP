@@ -95,6 +95,7 @@ fun CreditAccountDetailScreen(
 
     val account = state.selected?.takeIf { it.id == accountId }
     val canManage = user?.hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS) == true
+    val canCharge = canManage || user?.hasPermission(Permission.CHARGE_EMPLOYEE_DEBTS) == true
 
     Scaffold(
         topBar = {
@@ -147,7 +148,8 @@ fun CreditAccountDetailScreen(
                     isSaving = state.isSaving,
                     companyId = companyId,
                     user = user,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    canChargeEmployee = canCharge
                 )
             }
         }
@@ -166,7 +168,9 @@ fun CreditAccountPanel(
     isSaving: Boolean,
     companyId: String,
     user: User?,
-    viewModel: CreditViewModel
+    viewModel: CreditViewModel,
+    /** Apuntar faltante, multa o vale (solo cuentas de colaborador). */
+    canChargeEmployee: Boolean = canManage
 ) {
     var dialog by remember { mutableStateOf<String?>(null) }
     val moneyAccounts by remember(viewModel) { viewModel.uiState }.collectAsState()
@@ -220,6 +224,12 @@ fun CreditAccountPanel(
             )
         }
 
+        if (canChargeEmployee && account.isEmployee) {
+            OutlinedButton(onClick = { dialog = "charge" }, enabled = !isSaving, modifier = Modifier.fillMaxWidth()) {
+                Text("Apuntar faltante, multa o vale")
+            }
+        }
+
         if (account.requiresPerson) {
             Text("Personas autorizadas", fontWeight = FontWeight.SemiBold)
             if (account.persons.isEmpty()) Text("Ninguna.", color = BrandColors.MutedSlate)
@@ -265,6 +275,13 @@ fun CreditAccountPanel(
             onDismiss = { dialog = null },
             onConfirm = { amount, _, note, _ ->
                 viewModel.registerAdvance(companyId, account, amount, note, u); dialog = null
+            }
+        )
+        "charge" -> EmployeeChargeDialog(
+            employeeName = account.name,
+            onDismiss = { dialog = null },
+            onConfirm = { type, amount, reason ->
+                viewModel.registerEmployeeCharge(companyId, account, type, amount, reason, u); dialog = null
             }
         )
         "adjust" -> AdjustDialog(
@@ -404,6 +421,61 @@ private fun AdjustDialog(onDismiss: () -> Unit, onConfirm: (signedAmount: Double
         confirmButton = {
             Button(onClick = { onConfirm(if (increase) amount else -amount, reason.trim()) },
                 enabled = amount > 0 && reason.isNotBlank()) { Text("Registrar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+/**
+ * Faltante, multa o vale a la cuenta del colaborador. El faltante de una caja se apunta mejor
+ * desde el cierre o el detalle de esa caja (queda ligado al turno); aquí es para lo que no
+ * pasó en una caja o se supo después.
+ */
+@Composable
+internal fun EmployeeChargeDialog(
+    employeeName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (type: String, amount: Double, reason: String) -> Unit
+) {
+    var type by remember { mutableStateOf(CreditMovementType.FINE) }
+    var amountText by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    val amount = amountText.toDecimalOrNull()
+    val problem = com.bakery.erp.model.employeeChargeProblem(amount, reason.trim())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Apuntar a $employeeName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CreditMovementType.employeeChargeTypes.forEach { t ->
+                        FilterChip(selected = type == t, onClick = { type = t },
+                            label = { Text(CreditMovementType.label(t)) })
+                    }
+                }
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                    label = { Text("Monto") }, prefix = { Text("Q ") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(value = reason, onValueChange = { reason = it },
+                    label = { Text("Motivo *") }, minLines = 2, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(when (type) {
+                        CreditMovementType.CASH_SHORTAGE -> "Ej.: faltante caja 1, turno de la tarde del 25 nov"
+                        CreditMovementType.VOUCHER -> "Ej.: vale por Q50 que sacó de la gaveta"
+                        else -> "Ej.: llegó tarde 3 veces esta semana"
+                    }) })
+                Text("Sube lo que debe y se le descuenta en la planilla. Lo ve en \"Mi cuenta\". " +
+                    "No se borra: si fue un error se corrige con un ajuste.",
+                    style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedSlate)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(type, amount ?: 0.0, reason.trim()) }, enabled = problem == null) {
+                Text("Apuntar")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )

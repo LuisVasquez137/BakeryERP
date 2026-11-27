@@ -46,16 +46,25 @@ data class RecipeBatchCheck(
      * Cantidades mínimas por producto para que la amasada sea viable: escala lo
      * pedido proporcionalmente y redondea hacia arriba. Se reparte proporcional
      * porque es lo que menos distorsiona la mezcla que la planta ya iba a hacer.
+     *
+     * Con [unitsPerTray] (nov 2026) cada pan sube además a la **bandeja completa** que le
+     * sigue: el consolidado ya cuadró bandejas, y escalar 240 → 247 volvía a dejar una
+     * bandeja a medias en el lote. Redondear hacia arriba nunca deja la masa bajo el mínimo.
+     * No aplica a las recetas por tanda ([batch]) ni a los especiales.
      */
-    fun minimumQuantitiesByProduct(): Map<String, Double> {
+    fun minimumQuantitiesByProduct(unitsPerTray: Map<String, Int> = emptyMap()): Map<String, Double> {
         if (!isUnderMinimum) return lines.associate { it.productId to it.plannedQuantity }
         val factor = scaleFactor
-        return lines.associate { it.productId to ceil(it.plannedQuantity * factor) }
+        return lines.associate { line ->
+            val scaled = ceil(line.plannedQuantity * factor)
+            val perTray = if (batch == null && !line.isSpecial) unitsPerTray[line.productId] ?: 0 else 0
+            line.productId to (if (perTray > 0) ceil(scaled / perTray) * perTray else scaled)
+        }
     }
 
     /** Unidades extra por producto respecto de lo que las sucursales pidieron. */
-    fun extraUnitsByProduct(): Map<String, Double> {
-        val minimums = minimumQuantitiesByProduct()
+    fun extraUnitsByProduct(unitsPerTray: Map<String, Int> = emptyMap()): Map<String, Double> {
+        val minimums = minimumQuantitiesByProduct(unitsPerTray)
         return lines.associate { line ->
             line.productId to
                 ((minimums[line.productId] ?: 0.0) - line.plannedQuantity).coerceAtLeast(0.0)

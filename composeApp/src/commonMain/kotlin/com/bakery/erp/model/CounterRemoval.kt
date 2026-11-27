@@ -40,6 +40,12 @@ import kotlin.time.Instant
  *   [FinishedMovementType.CONSUMO_RESTAURANTE] (el mismo del pan de los platillos). El huevo baja
  *   el insumo de la sucursal, como en la venta.
  *
+ * - [CounterRemovalKind.TASTING] — degustación o promoción que decide el dueño (nov 2026: paches
+ *   pequeños para promocionar los tamales navideños, en todas las sucursales). **A costo**, sin
+ *   cuota de regalos (no es la cajera regalando: la cuota existe para vigilar eso y esto la
+ *   ensuciaría), solo con [Permission.GIVE_TASTING_SAMPLES] y con nota obligatoria. Kardex
+ *   [FinishedMovementType.DEGUSTACION]; el reporte financiero lo muestra como gasto de promoción.
+ *
  * Lo que no se registra igual aparece: en el conteo de cierre falta pan, y en el pan por grupo
  * ese faltante se le cuenta a la caja como venta — le falta efectivo.
  *
@@ -143,6 +149,8 @@ object CounterRemovalKind {
      * lote baja solo: es pan que se volvió otro producto, no pérdida.
      */
     const val FOR_PACHES = "FOR_PACHES"
+    /** Degustación / promoción, a costo, sin cuota (nov 2026). Ver la cabecera de `CounterRemoval`. */
+    const val TASTING = "TASTING"
 
     fun label(kind: String) = when (kind) {
         DAMAGED -> "Venía mal"
@@ -153,6 +161,7 @@ object CounterRemovalKind {
         ADMIN_ACCOUNT -> "A cuenta del administrador"
         RESTAURANT -> "Para el restaurante"
         FOR_PACHES -> "Para paches"
+        TASTING -> "Degustación / promoción"
         else -> kind
     }
 
@@ -170,6 +179,7 @@ object CounterRemovalKind {
         ADMIN_ACCOUNT -> FinishedMovementType.CUENTA_ADMINISTRADOR
         RESTAURANT -> FinishedMovementType.CONSUMO_RESTAURANTE
         FOR_PACHES -> FinishedMovementType.TRANSFORMACION
+        TASTING -> FinishedMovementType.DEGUSTACION
         else -> FinishedMovementType.MERMA
     }
 }
@@ -255,6 +265,9 @@ fun counterRemovalError(
         }
         // Sin control propio: es consumo de la empresa y queda a nombre de quien lo registró.
         CounterRemovalKind.RESTAURANT, CounterRemovalKind.FOR_PACHES -> null
+        // Sin cuota (lo decide el dueño con el permiso), pero tiene que decir para qué fue.
+        CounterRemovalKind.TASTING ->
+            if (removal.note.trim().length < MIN_COURTESY_NOTE) "Anota para qué fue la degustación" else null
         CounterRemovalKind.COURTESY -> {
             val value = roundMoney(lines.sumOf { it.priceValue })
             val left = roundMoney(courtesyQuota - courtesyUsedToday)
@@ -300,7 +313,7 @@ fun accidentForgiveBlocker(removal: CounterRemoval, forgiverEmployeeId: String):
 
 /** Una línea por cada caso, para el cierre de turno: "3 venía mal · 1 accidente (Ana) · …". */
 fun counterRemovalSummary(removals: List<CounterRemoval>): List<String> =
-    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT, CounterRemovalKind.FOR_PACHES)
+    listOf(CounterRemovalKind.SPOILED, CounterRemovalKind.DAMAGED, CounterRemovalKind.ACCIDENT, CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD, CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT, CounterRemovalKind.FOR_PACHES, CounterRemovalKind.TASTING)
         .mapNotNull { kind ->
             val ofKind = removals.filter { it.kind == kind }
             if (ofKind.isEmpty()) return@mapNotNull null
@@ -342,7 +355,9 @@ data class CounterRemovalPersonStat(
     /** A cuenta del administrador, a costo (un solo renglón "Administrador", no la cajera). */
     val adminAccountCost: Double = 0.0,
     /** Para el restaurante, a costo (cuenta para quien lo registró). */
-    val restaurantCost: Double = 0.0
+    val restaurantCost: Double = 0.0,
+    /** Degustación / promoción, a costo (cuenta para quien lo registró). */
+    val tastingCost: Double = 0.0
 )
 
 fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalPersonStat> {
@@ -370,6 +385,7 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
                 upd(key, r.createdByUserName) {
                     if (r.kind == CounterRemovalKind.COURTESY) it.copy(courtesyValue = it.courtesyValue + r.totalPrice)
                     else if (r.kind == CounterRemovalKind.RESTAURANT) it.copy(restaurantCost = it.restaurantCost + r.totalCost)
+                    else if (r.kind == CounterRemovalKind.TASTING) it.copy(tastingCost = it.tastingCost + r.totalCost)
                     else if (r.kind == CounterRemovalKind.SPOILED)
                         it.copy(spoiledUnits = it.spoiledUnits + r.totalUnits, spoiledCost = it.spoiledCost + r.totalCost)
                     else it.copy(damagedUnits = it.damagedUnits + r.totalUnits, damagedCost = it.damagedCost + r.totalCost)
@@ -377,7 +393,7 @@ fun counterRemovalByPerson(removals: List<CounterRemoval>): List<CounterRemovalP
             }
         }
     }
-    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue + it.adminAccountCost + it.restaurantCost }
+    return acc.values.sortedByDescending { it.damagedCost + it.spoiledCost + it.accidentCharged + it.courtesyValue + it.staffBreadValue + it.adminAccountCost + it.restaurantCost + it.tastingCost }
 }
 
 // ── A cuenta del administrador ───────────────────────────────────────────────

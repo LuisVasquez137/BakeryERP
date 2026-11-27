@@ -97,7 +97,9 @@ fun CreditAccountListScreen(
     LaunchedEffect(companyId) { if (companyId.isNotEmpty()) viewModel.load(companyId) }
     LaunchedEffect(state.error) { state.error?.let { snackbar.showSnackbar(it); viewModel.clearError() } }
 
-    val employeesTab = tab == 1
+    // Lo que deben los colaboradores es solo para el dueño (ver seesEmployeeBalances).
+    val seesTeam = com.bakery.erp.model.seesEmployeeBalances(authState.user)
+    val employeesTab = tab == 1 && seesTeam
     val q = search.trim().lowercase()
     val visible = state.accounts
         .filter { it.isEmployee == employeesTab }
@@ -141,9 +143,9 @@ fun CreditAccountListScreen(
     ) { padding ->
         AdaptiveContainer(modifier = Modifier.padding(padding)) {
             Column(Modifier.fillMaxSize()) {
-                TabRow(selectedTabIndex = tab) {
+                TabRow(selectedTabIndex = if (seesTeam) tab else 0) {
                     Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Clientes") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Colaboradores") })
+                    if (seesTeam) Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Colaboradores") })
                 }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {

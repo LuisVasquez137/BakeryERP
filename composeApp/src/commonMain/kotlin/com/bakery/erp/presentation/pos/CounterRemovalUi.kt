@@ -77,6 +77,8 @@ fun CounterRemovalDialog(
     unitCostOf: (productId: String) -> Double,
     state: CounterRemovalUiState,
     selfEmployeeId: String,
+    /** Tiene [com.bakery.erp.model.Permission.GIVE_TASTING_SAMPLES]: ve "Degustación / promoción". */
+    canGiveTasting: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (draft: CounterRemoval, photo: ByteArray?, responsiblePin: String) -> Unit
 ) {
@@ -154,6 +156,7 @@ fun CounterRemovalDialog(
                         staffBreadLimit = state.staffBreadLimit,
                         hasGroups = groups.isNotEmpty(),
                         isPreparing = state.isPreparing,
+                        canGiveTasting = canGiveTasting,
                         onPick = { kind = it }
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -274,6 +277,14 @@ fun CounterRemovalDialog(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
+                    CounterRemovalKind.TASTING -> {
+                        Text(
+                            (if (draft.totalCost > 0.0) "Q ${draft.totalCost.fmtMoney(2)} a costo. " else "Sale a costo. ") +
+                                "No usa la cuota de regalos; en los reportes va aparte como gasto de promoción.",
+                            color = BrandColors.TextSlate,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     CounterRemovalKind.RESTAURANT -> {
                         Text(
                             (if (draft.totalCost > 0.0) "Q ${draft.totalCost.fmtMoney(2)} a costo. " else "Sale a costo. ") +
@@ -299,7 +310,11 @@ fun CounterRemovalDialog(
                     value = note,
                     onValueChange = { note = it.take(300) },
                     label = {
-                        Text(if (k == CounterRemovalKind.COURTESY) "A quién o por qué *" else "Nota (opcional)")
+                        Text(when (k) {
+                            CounterRemovalKind.COURTESY -> "A quién o por qué *"
+                            CounterRemovalKind.TASTING -> "Para qué fue *"
+                            else -> "Nota (opcional)"
+                        })
                     },
                     placeholder = {
                         Text(when (k) {
@@ -309,6 +324,7 @@ fun CounterRemovalDialog(
                             CounterRemovalKind.SPOILED -> "Ej: pan de ayer, ya estaba duro"
                             CounterRemovalKind.RESTAURANT -> "Ej: para los desayunos"
                             CounterRemovalKind.FOR_PACHES -> "Ej: paches del jueves"
+                            CounterRemovalKind.TASTING -> "Ej: degustación de tamales navideños"
                             else -> "Ej: venían aplastados en la canasta"
                         })
                     },
@@ -349,6 +365,7 @@ private fun kindTitle(kind: String) = when (kind) {
     CounterRemovalKind.ADMIN_ACCOUNT -> "A cuenta del administrador"
     CounterRemovalKind.RESTAURANT -> "Sacar para restaurante"
     CounterRemovalKind.FOR_PACHES -> "Para paches"
+    CounterRemovalKind.TASTING -> "Degustación / promoción"
     else -> "Lo regalé"
 }
 
@@ -360,6 +377,7 @@ private fun KindChoice(
     staffBreadLimit: Double,
     hasGroups: Boolean,
     isPreparing: Boolean,
+    canGiveTasting: Boolean,
     onPick: (String) -> Unit
 ) {
     Text("¿Qué pasó?", style = MaterialTheme.typography.bodyLarge)
@@ -411,6 +429,12 @@ private fun KindChoice(
         title = "Para restaurante",
         body = "Lo que la cocina se lleva del mostrador, como el cartón de huevos. Sale a costo.",
         onClick = { onPick(CounterRemovalKind.RESTAURANT) }
+    )
+    if (canGiveTasting) KindOption(
+        title = "Degustación / promoción",
+        body = "Producto que se da a probar para promocionar, como los paches pequeños de navidad. " +
+            "Sale a costo y no usa la cuota de regalos.",
+        onClick = { onPick(CounterRemovalKind.TASTING) }
     )
     if (isPacheriaPlant) KindOption(
         title = "Para paches",

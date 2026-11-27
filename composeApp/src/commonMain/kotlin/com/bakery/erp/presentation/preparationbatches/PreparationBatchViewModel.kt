@@ -23,6 +23,29 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toLocalDateTime
+
+/** Días de lotes agotados que se leen para la lista (los activos se leen siempre). */
+private const val RECENT_BATCH_DAYS = 7L
+
+/** Solo se borra lo que nadie ha tocado (hecho por error): ni una pizca usada. */
+fun canDeleteBatch(batch: PreparationBatch): Boolean =
+    batch.status == com.bakery.erp.model.PreparationBatchStatus.ACTIVE &&
+        if (batch.isCounted) batch.remainingUnits >= batch.producedUnits - 1e-6
+        else batch.remainingWeightGrams >= batch.producedWeightGrams - 5.0
+
+/**
+ * Lo que se muestra: lo que todavía se puede usar y lo que se acabó HOY (para ver que sí se usó).
+ * Los agotados de días anteriores se esconden solos; ya no hay que borrarlos para limpiar.
+ */
+fun visibleBatches(batches: List<PreparationBatch>, nowMillis: Long, tz: kotlinx.datetime.TimeZone): List<PreparationBatch> {
+    fun dayOf(ms: Long) = kotlin.time.Instant.fromEpochMilliseconds(ms).toLocalDateTime(tz).date
+    val today = dayOf(nowMillis)
+    return batches.filter {
+        it.status == com.bakery.erp.model.PreparationBatchStatus.ACTIVE ||
+            dayOf(maxOf(it.updatedAt, it.producedAt)) == today
+    }
+}
 
 /** Línea de requerimiento calculada para la vista previa antes de producir. */
 data class BatchRequirementLine(
@@ -68,7 +91,8 @@ class PreparationBatchViewModel(
     fun loadBatches(companyId: String, currentUser: User) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
-            runCatching { batchRepository.getBatches(companyId) }
+            val since = Clock.System.now().toEpochMilliseconds() - RECENT_BATCH_DAYS * 86_400_000L
+            runCatching { batchRepository.getBatches(companyId, since) }
                 .onSuccess { all ->
                     val filtered = all
                         .filter { currentUser.canAccessBranch(it.branchId) }
@@ -256,11 +280,20 @@ class PreparationBatchViewModel(
     }
 
     /**
-     * Borra un lote de preparación (típicamente uno de prueba). No revierte el
-     * insumo descontado al producirlo: son lotes de prueba hechos antes de cargar
-     * el stock inicial real, así que el stock ya estaba en 0 (clamp de `updateBranchStock`).
+     * Borra un lote de preparación hecho por error, que nadie ha usado. No revierte el
+     * insumo descontado al producirlo.
+     *
+     * Uno ya usado no se borra ([canDeleteBatch]): la línea del lote de producción lo apunta y,
+     * si el lote de producción no ha cerrado, el cierre necesita leerlo para no descontar la
+     * harina de la esponja dos veces (pasó en Bombero, oct–nov 2026). Los agotados ya no
+     * estorban: se esconden solos ([visibleBatches]).
      */
     fun deleteBatch(companyId: String, batchId: String) {
+        val batch = _uiState.value.batches.find { it.id == batchId }
+        if (batch != null && !canDeleteBatch(batch)) {
+            _uiState.update { it.copy(error = "Ese lote ya se usó en producción: no se borra. Cuando se acaba se esconde solo.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching { batchRepository.deleteBatch(companyId, batchId) }

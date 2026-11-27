@@ -25,6 +25,9 @@ interface CreditRepository {
 
     suspend fun getMovements(companyId: String, accountId: String): List<CreditMovement>
 
+    /** Un movimiento por id (p. ej. el faltante de una caja, de id fijo). Null si no existe. */
+    suspend fun getMovement(companyId: String, movementId: String): CreditMovement?
+
     /** Agrega un movimiento (id nuevo) y recalcula el saldo. */
     suspend fun addMovement(companyId: String, movement: CreditMovement): CreditMovement
 

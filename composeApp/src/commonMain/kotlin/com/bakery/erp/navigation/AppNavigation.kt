@@ -59,7 +59,6 @@ import com.bakery.erp.presentation.auth.ResellerSetupScreen
 import com.bakery.erp.presentation.reports.financial.FinancialReportScreen
 import com.bakery.erp.presentation.reports.production.ProductionReportScreen
 import com.bakery.erp.presentation.reports.sales.SalesReportScreen
-import com.bakery.erp.presentation.reports.branchsupply.BranchSupplyReportScreen
 import com.bakery.erp.presentation.customerOrders.CustomerOrderDetailScreen
 import com.bakery.erp.presentation.customerOrders.CustomerOrderFormScreen
 import com.bakery.erp.presentation.customerOrders.CustomerOrderListScreen
@@ -445,6 +444,7 @@ sealed class Screen(val route: String) {
     object CreditAgingReport : Screen("credit/aging")
     object CreditTeamAccounts : Screen("credit/team")
     object MyCreditAccount : Screen("credit/mine")
+    object EmployeeCharge : Screen("credit/charge")
     object CreditAccountForm : Screen("credit/accounts/form?id={id}") {
         fun route(id: String? = null) =
             if (id != null) "credit/accounts/form?id=$id" else "credit/accounts/form"
@@ -502,7 +502,6 @@ sealed class Screen(val route: String) {
     object SalesReport      : Screen("reports/sales")
     object ProductionReport : Screen("reports/production")
     object FinancialReport  : Screen("reports/financial")
-    object BranchSupplyReport : Screen("reports/branch-supply")
     object ProductCostReport : Screen("reports/product-cost")
     object StandardCostReport : Screen("reports/standard-cost")
     object CostSplitSettings : Screen("reports/cost-split")
@@ -510,6 +509,13 @@ sealed class Screen(val route: String) {
     object BranchResultReport : Screen("reports/branch-result")
     object IncomeStatementReport : Screen("reports/income-statement")
     object CountShortageReport : Screen("reports/count-shortages")
+    object BreadAudit : Screen("breadAudit")
+    object BreadAuditBranch : Screen("breadAudit/branch/{branchId}") {
+        fun route(branchId: String) = "breadAudit/branch/$branchId"
+    }
+    object BreadAuditCount : Screen("breadAudit/count/{countId}") {
+        fun route(countId: String) = "breadAudit/count/$countId"
+    }
 
     // Pedidos de clientes
     object CustomerOrderList : Screen("customerOrders")
@@ -617,7 +623,7 @@ fun AppNavigation(
     val salesReportViewModel = vms.salesReport
     val productionReportViewModel = vms.productionReport
     val financialReportViewModel = vms.financialReport
-    val branchSupplyReportViewModel = vms.branchSupplyReport
+    val breadAuditViewModel = vms.breadAudit
     val productCostViewModel = vms.productCost
     val standardCostViewModel = vms.standardCost
     val deliveryCostViewModel = vms.deliveryCost
@@ -921,11 +927,13 @@ fun AppNavigation(
                 onNavigateToCardRules = { navController.navigate(Screen.CardRules.route) },
                 onNavigateToCredit = { navController.navigate(Screen.CreditAccountList.route) },
                 onNavigateToTeamCredit = { navController.navigate(Screen.CreditTeamAccounts.route) },
+                onNavigateToEmployeeCharge = { navController.navigate(Screen.EmployeeCharge.route) },
                 onNavigateToMyCredit = { navController.navigate(Screen.MyCreditAccount.route) },
                 onNavigateToBreadCount = { navController.navigate(Screen.BreadCountList.route) },
                 onNavigateToSpotCashCheck = { navController.navigate(Screen.SpotCashCheckList.route) },
                 onNavigateToSalesReport = { navController.navigate(Screen.SalesReport.route) },
                 onNavigateToReports = { navController.navigate(Screen.ReportsHub.route) },
+                onNavigateToBreadAudit = { navController.navigate(Screen.BreadAudit.route) },
                 onNavigateToBirthdays = { navController.navigate(Screen.Birthdays.route) },
                 onOperatorRenamed = viewModel::renameOperator,
                 onNavigateToCustomerOrders = { navController.navigate(Screen.CustomerOrderList.route) },
@@ -1661,6 +1669,16 @@ fun AppNavigation(
                 )
             }
         }
+        composable(Screen.EmployeeCharge.route) {
+            RequirePermission(state.user, Permission.CHARGE_EMPLOYEE_DEBTS, Permission.MANAGE_CREDIT_ACCOUNTS,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.credit.EmployeeChargeQuickScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    authViewModel = viewModel,
+                    viewModel = creditViewModel
+                )
+            }
+        }
         // Sin permiso: cada quien ve solo la suya (el ViewModel la busca por quien entró).
         composable(Screen.MyCreditAccount.route) {
             com.bakery.erp.presentation.credit.MyCreditAccountScreen(
@@ -2122,7 +2140,8 @@ fun AppNavigation(
                     },
                     authViewModel = viewModel,
                     viewModel = productionViewModel,
-                    productViewModel = productViewModel
+                    productViewModel = productViewModel,
+                    stockTransferViewModel = vms.stockTransfer
                 )
             }
         }
@@ -2573,7 +2592,7 @@ fun AppNavigation(
             RequirePermission(
                 state.user,
                 Permission.VIEW_SALES_REPORT, Permission.VIEW_PRODUCTION_REPORT,
-                Permission.VIEW_FINANCIAL_REPORT, Permission.VIEW_BRANCH_SUPPLY_REPORT,
+                Permission.VIEW_FINANCIAL_REPORT,
                 Permission.MANAGE_DAILY_CASH_CLOSE, Permission.VIEW_COUNT_SHORTAGES,
                 onBack = { navController.popBackStack() }
             ) {
@@ -2584,7 +2603,6 @@ fun AppNavigation(
                         val route = when (key) {
                             com.bakery.erp.presentation.reports.ReportKey.SALES -> Screen.SalesReport.route
                             com.bakery.erp.presentation.reports.ReportKey.PRODUCTION -> Screen.ProductionReport.route
-                            com.bakery.erp.presentation.reports.ReportKey.BRANCH_SUPPLY -> Screen.BranchSupplyReport.route
                             com.bakery.erp.presentation.reports.ReportKey.FINANCIAL -> Screen.FinancialReport.route
                             com.bakery.erp.presentation.reports.ReportKey.BRANCH_RESULT -> Screen.BranchResultReport.route
                             com.bakery.erp.presentation.reports.ReportKey.INCOME_STATEMENT -> Screen.IncomeStatementReport.route
@@ -2596,6 +2614,60 @@ fun AppNavigation(
                         }
                         navController.navigate(route)
                     }
+                )
+            }
+        }
+        // ── Auditoría del pan ───────────────────────────────────────────────
+        composable(Screen.BreadAudit.route) {
+            RequirePermission(state.user, Permission.VIEW_COUNT_SHORTAGES,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.audit.BreadAuditDayScreen(
+                    user = state.user,
+                    viewModel = breadAuditViewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenBranch = { id -> navController.navigate(Screen.BreadAuditBranch.route(id)) }
+                )
+            }
+        }
+        composable(
+            route = Screen.BreadAuditBranch.route,
+            arguments = listOf(navArgument("branchId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val branchId = backStackEntry.stringArg("branchId") ?: return@composable
+            RequirePermission(state.user, Permission.VIEW_COUNT_SHORTAGES,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.audit.BreadAuditBranchScreen(
+                    user = state.user,
+                    branchId = branchId,
+                    viewModel = breadAuditViewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    // Solo lectura: la pantalla del conteo es la de la encargada, con sus casillas.
+                    onOpenCount = { id -> navController.navigate(Screen.BreadAuditCount.route(id)) },
+                    onOpenLink = { link ->
+                        navController.navigate(
+                            when (link.kind) {
+                                com.bakery.erp.model.JourneyLinkKind.ORDER -> Screen.ProductionOrderDetail.route(link.id)
+                                com.bakery.erp.model.JourneyLinkKind.LOT -> Screen.ProductionLotDetail.route(link.id)
+                                com.bakery.erp.model.JourneyLinkKind.NOTE -> Screen.DispatchDetail.route(link.id)
+                                com.bakery.erp.model.JourneyLinkKind.RUN -> Screen.DeliveryRunDetail.route(link.id)
+                            }
+                        )
+                    }
+                )
+            }
+        }
+        composable(
+            route = Screen.BreadAuditCount.route,
+            arguments = listOf(navArgument("countId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val countId = backStackEntry.stringArg("countId") ?: return@composable
+            RequirePermission(state.user, Permission.VIEW_COUNT_SHORTAGES,
+                onBack = { navController.popBackStack() }) {
+                com.bakery.erp.presentation.audit.NightCountAuditScreen(
+                    user = state.user,
+                    countId = countId,
+                    viewModel = breadAuditViewModel,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
         }
@@ -2640,18 +2712,6 @@ fun AppNavigation(
                 )
             }
         }
-        composable(Screen.BranchSupplyReport.route) {
-            RequirePermission(state.user, Permission.VIEW_BRANCH_SUPPLY_REPORT,
-                onBack = { navController.popBackStack() }) {
-                BranchSupplyReportScreen(
-                    user = state.user,
-                    onNavigateBack = { navController.popBackStack() },
-                    viewModel = branchSupplyReportViewModel,
-                    productionViewModel = productionViewModel
-                )
-            }
-        }
-
         composable(Screen.ProductCostReport.route) {
             // Costo = dato financiero: mismo permiso que el reporte financiero.
             RequirePermission(state.user, Permission.VIEW_FINANCIAL_REPORT,

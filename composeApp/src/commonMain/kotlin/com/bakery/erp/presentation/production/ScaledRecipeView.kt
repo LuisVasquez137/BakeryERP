@@ -48,7 +48,9 @@ data class ScaledRecipeRow(
     /** Receta por tanda: la cantidad tal como se escribió en la receta ("12 unidad", "2 lt"). */
     val displayQuantity: String? = null,
     /** Receta por tanda en partes: "Masa", "Recado". Vacío = una sola parte. */
-    val section: String = ""
+    val section: String = "",
+    /** Receta por tanda con esponja: "receta 47 lb − esp. 30 lb", en la unidad de la receta. */
+    val spongeNote: String = ""
 )
 
 data class ScaledSpongeContribution(

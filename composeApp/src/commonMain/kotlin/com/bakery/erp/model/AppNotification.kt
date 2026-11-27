@@ -46,6 +46,8 @@ object NotificationType {
     const val ORDER_IN_PRODUCTION = "ORDER_IN_PRODUCTION"
     /** Un producto se anuló por no llegar al mínimo de la amasadora. */
     const val PRODUCT_CANCELLED_MIN_BATCH = "PRODUCT_CANCELLED_MIN_BATCH"
+    /** La planta sumó o quitó pan del pedido de su tienda para hornear bandejas completas. */
+    const val ORDER_TRAY_ADJUSTED = "ORDER_TRAY_ADJUSTED"
 
     /**
      * El empaque de un turno cerró con cantidades distintas a las pedidas. Se manda

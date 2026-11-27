@@ -168,7 +168,8 @@ fun CounterRemovalListScreen(
                                     CounterRemovalKind.STAFF_BREAD to "Pan de colaborador",
                                     CounterRemovalKind.ADMIN_ACCOUNT to "Administrador",
                                     CounterRemovalKind.RESTAURANT to "Restaurante",
-                                    CounterRemovalKind.FOR_PACHES to "Paches"
+                                    CounterRemovalKind.FOR_PACHES to "Paches",
+                                    CounterRemovalKind.TASTING to "Degustación"
                                 ).forEach { (k, label) ->
                                     FilterChip(selected = kindFilter == k, onClick = { kindFilter = k }, label = { Text(label) })
                                 }
@@ -267,6 +268,7 @@ private fun PersonSummary(stats: List<com.bakery.erp.model.CounterRemovalPersonS
                     if (s.staffBreadUnits > 0) add("pan de colaborador ${s.staffBreadUnits.fmtTrim()} (Q ${s.staffBreadValue.fmtMoney(2)})")
                     if (s.adminAccountCost > 0) add("a cuenta del administrador Q ${s.adminAccountCost.fmtMoney(2)}")
                     if (s.restaurantCost > 0) add("para restaurante Q ${s.restaurantCost.fmtMoney(2)}")
+                    if (s.tastingCost > 0) add("degustación Q ${s.tastingCost.fmtMoney(2)}")
                 }
                 Column {
                     Text(s.name.ifEmpty { "—" }, fontWeight = FontWeight.Medium, color = BrandColors.TextSlate)
@@ -311,7 +313,7 @@ private fun RemovalCard(
                             CounterRemovalKind.ACCIDENT -> if (r.forgiven) ChipTone.NEUTRAL else ChipTone.DANGER
                             CounterRemovalKind.COURTESY, CounterRemovalKind.STAFF_BREAD -> ChipTone.BRAND
                             CounterRemovalKind.ADMIN_ACCOUNT, CounterRemovalKind.RESTAURANT,
-                            CounterRemovalKind.FOR_PACHES -> ChipTone.NEUTRAL
+                            CounterRemovalKind.FOR_PACHES, CounterRemovalKind.TASTING -> ChipTone.NEUTRAL
                             else -> ChipTone.ATTENTION
                         }
                     )

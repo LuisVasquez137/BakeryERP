@@ -708,6 +708,18 @@ manda hacer antes de que se acaben y las sucursales piden de lo que ya hay. Lóg
   - Completar lote: esas líneas **no se rellenan** con lo planeado; campo abierto y vacío con
     "Se hizo 2 quintales · esperado 292. Cuéntalos." y el botón no se habilita hasta contarlas.
     El 146 no es el teórico (176.5 % × 100 lb / 524 g = 153): es lo que de verdad sale.
+  - **Esponja en recetas por tanda (25 nov 2026).** El panadero podía declararla (pan molde 64 lb
+    el 24 nov, rosquitas 19 nov) y se consumía del lote de esponja, pero `completeLot` iba por
+    `batchUsage` sin restarla: la harina/agua de la esponja se descontaba dos veces, y el panel
+    mostraba la receta completa. Ahora las dos rutas usan `Preparation.contributionGrams` (también
+    la masa por %): cierre con `BatchUsage.minusSponge`, panel con "receta 47 lb − esp. 18 lb" en
+    la unidad de la receta (si el insumo va en dos partes, se le quita primero a la primera).
+  - **Lote de esponja borrado antes de cerrar (25 nov 2026).** Bombero borra los lotes de esponja
+    desde "Lotes de preparación"; si eso pasaba antes de cerrar el lote, `completeLot` no podía
+    leer la esponja y descontaba la receta entera (8 lotes 20 oct–24 nov, incluido el francés).
+    Ahora, sin lote, busca la preparación DOUGH por `spongeBatchName`. Devolución con
+    `functions/tools/fix-sponge-double-deduction-2026-11-25.js` (rehace el cierre, compara con el
+    Kardex, tope = lo que traía la esponja, se salta lo que un conteo físico posterior ya absorbió).
   La fila muestra "Hay 12 · mínimo 20" (`StockOrderInfo`, `loadStockOrderInfo`).
 - **Aviso en el Home** (`AlertTarget.STOCK_REPLENISHMENT`, permiso `MANAGE_PRODUCTION_LOTS`):
   "Toca hacer Pan molde — quedan 12 de 20 (Bombero)". Sin mínimo no avisa nunca.
@@ -826,3 +838,45 @@ Lotes armados antes de esto: `functions/tools/fix-pacheria-shift.js` los pasa (l
 
 #### Insumos que solo se cuentan, sin peso (hojas de maxan, 12 nov 2026)
 El manojo de hojas de maxan no pesa lo mismo cada vez, así que no tiene `unitWeightGrams`. `Ingredient.countingWeightGrams` da 1 g "nominal" por unidad, pero solo cuando TODAS sus unidades son de conteo, para no mezclarlo con gramos reales. Lo usan la receta por tanda (validación y `batchUsage`), la conversión de vuelta en `completeLot` y el costo (`fromPurchases`, `defaultFormatGramPrice`, costo por tanda). Como entra y sale con el mismo número, "2 unidad" descuenta 2 manojos y cuesta 2 × lo pagado por manojo. Las recetas de pan (% del panadero) siguen exigiendo el peso real. La diferencia con lo que de verdad se usó se corrige con el conteo y "Ajustar stock".
+
+## Bandejas completas en el consolidado + conteo que no mueve la receta (23 nov 2026)
+
+- **Bandejas a medias** (`model/TrayRounding.kt`, `IncompleteTraysCard` en el tab Consolidado): para cada pan con `Product.unitsPerTray > 0` (no especiales) cuyo total no llena bandejas, una tarjeta naranja ofrece "−sueltos" o "+lo que falta". La diferencia la absorbe el **pedido de la tienda de la misma planta** (`sellingBranchId == planta`: Bombero→Bombero, Calvario→Calvario), vía `ProductionViewModel.adjustPlantStoreOrderForTrays`: lee el pedido fresco, solo PENDING y sin lote, agrega la línea si la tienda no pidió ese pan, no deja quitar más de lo que la tienda pidió. Lo ajustado queda en `ProductionOrderLine.trayRoundingUnits` y se resta al guardar la muestra del patrón (como `rainBumpUnits`). **Obligatorio**: con alguna bandeja a medias "Crear lote" / "Repartir turnos" quedan deshabilitados ("Completa las bandejas para continuar"). Para que eso nunca trabe el día: si la tienda de la planta no tiene pedido, al sumar se le **abre uno** con solo esa línea (nota "Lo abrió la planta para completar bandejas"); sumar siempre está disponible, quitar solo hasta lo que la tienda pidió para sí (lo de revendedores no se toca).
+- **Aviso a la tienda** (`ORDER_TRAY_ADJUSTED`, tono naranja): uno por pedido al **mandar a producción**, no por cada toque (mismo criterio que `DISPATCH_QUANTITY_CHANGED`). Id fijo `bandejas_{orderId}` (repetir no duplica; el push sale solo al crearse el doc). Destino: sucursal de la tienda + `SEND_PRODUCTION_ORDER`. Texto con `trayAdjustmentSummary` ("Francés +55, Pirujo −5").
+- **Integridad**: el ajuste se escribe en el pedido mismo (única fuente; `lineCount` y patrón se actualizan en `updateOrder`), así lo ven igual el consolidado, el lote que se arme, el despacho y la tienda. El detalle del pedido marca cada línea ajustada ("+55 por la planta para completar bandeja"). Si la tienda vuelve a editar la cantidad de ese pan, el número nuevo es suyo y el consolidado vuelve a avisar si descuadra.
+- **"No hacer" (25 nov 2026)**: obligar bandejas completas dejó sin salida a los panes que no llegan ni a una bandeja (8 de 40) o cuyos sueltos la tienda de la planta no puede absorber — antes el mínimo de amasada dejaba anularlos y ahora ni se llegaba al form del lote. Cada fila de la tarjeta trae "No hacer" (con confirmación que lista sucursal y cantidad): `ProductionViewModel.cancelProductFromConsolidated` quita el pan de **todos** los pedidos PENDING del consolidado (leídos frescos) y avisa a cada sucursal con `PRODUCT_CANCELLED_MIN_BATCH` ("no se llegó a una bandeja completa"). Mismo criterio que `resolveMinimumBatchByCancelling`: si quedara en un pedido, el despacho prometería pan que no se horneó. Igual que ese camino, quitar la línea deja ese día sin muestra del pan en el patrón.
+- **Tiras (25 nov 2026)**: `Product.unitsPerStrip` (francés y francés grande = 6; configurable en el form del producto, "Unidades por tira"; 0 = no aplica). Solo cambia lo que se teclea y lo que se lee: **la cantidad siempre se guarda en unidades**. El form de pedido ofrece "Unidades / Tiras de N" (en tiras guarda `n × N`); el detalle del pedido y el consolidado muestran "52 tiras + 3" (`stripCountLabel`); el lote del panadero y la hoja impresa muestran "5 band. + 2 tiras + 3 sueltos" (`packBreakdownLabel`, tests en `TrayRoundingTest`).
+- **Mínimo de amasada en el consolidado (25 nov 2026)**: el orden es bandejas primero y mínimo después, porque completar bandejas suma masa y muchas veces resuelve el mínimo solo, y porque escalar al mínimo deshacía las bandejas. Para que la encargada no cuadre bandejas de una masa que después se anula, `loadConsolidatedView` calcula `consolidatedMinimumChecks` (mismo `checkRecipeBatchMinimums`, con líneas livianas: receta desde `recipeRefByProductId` y solo `getRecipe` de las que no estén en caché, nunca `getRecipesWithYields`). `UnderMinimumDoughCard` (roja, arriba de la de bandejas) lo muestra y ofrece "No hacer" por masa; la fila de bandejas marca "su masa no llega al mínimo". **No bloquea**: el diálogo del form del lote / reparto sigue como red. En plantas de 2 turnos el consolidado evalúa el día completo (si el día no llega, ningún turno llega); el chequeo por turno sigue en el reparto.
+- **"Hornear el mínimo" redondea a bandejas**: `minimumQuantitiesByProduct(unitsPerTray)` sube cada pan a la bandeja completa siguiente (no especiales ni recetas por tanda). Tests en `MinimumTrayRoundingTest`.
+- `cancelProductFromConsolidated` recibe un conjunto de productos y el motivo del aviso (bandeja o mínimo). Si un pedido queda sin líneas se **cancela** (todavía no tiene lote; vacío armaría una nota sin nada); el que abrió la planta (`PLANT_TRAY_ORDER_NOTE`) se cancela sin aviso.
+- **El conteo no cambia la receta escalada**: `quantityToKnead()` sale de `plannedQuantity` (+ extra), no de `producedQuantity`. Anotar "salieron 92" es el reporte, no una orden; antes la receta se encogía a mitad del turno.
+- Encabezado de cada masa en la lista del panadero: los botones de merma (triángulo) y conteo (lápiz) son `LotHeaderActionButton` (36dp, fondo, borde, sombra) separados 12dp.
+
+## Trabajos de planta en el pedido: pirujo con ajo y miga (23 nov 2026)
+
+Lógica pura en `model/PlantTask.kt` (`PlantTaskTest`). Los dos los encarga la encargada de la planta en **su propio pedido** (`isOrderableIn`: para existencia, incluido lo transformado, solo si `sellingBranchId == producingBranchId`). La línea guarda `ProductionOrderLine.plantTask` porque el despacho la lee sin catálogo: **estas líneas no viajan en nota** (`createDispatchNotesForLot` las filtra, `adjustNoteLineForOrder` las ignora).
+
+- **`TRANSFORM`** (producto con "Se hace de otro producto" + para existencia; pirujo con ajo ← pirujo con mantequilla, rendimiento 0.33). Se pide en **piezas del original**, de `transformSourcePerOutput` en N (3 por bolsa; `null` si rinde ≥1, p. ej. tostado 1.5); el form no deja pasar a revisión si no es múltiplo (`transformOrderError`) y la fila muestra cuántos hay del original en la tienda y cuántas bolsas salen. Línea con `productUnit` = nombre del original. En el lote la tarjeta dice "De la tienda: 30 Pirujo con mantequilla → 10 bolsas"; al cerrar (`completeLot` paso 3f) lo **contado** se transforma con `domain/runTransformation` —el mismo camino que el diálogo Transformar del inventario— en la tienda de la planta; lo que no completa bolsa (`plantTransformPlan.leftover`) se queda como original y avisa. Si el inventario no tiene suficientes originales, `applyTransformation` lo rechaza: aviso para hacerlo a mano tras ajustar.
+- **`FROM_WASTE`** (`Product.madeFromWaste`, interruptor "Sale de la merma" dentro de "Se hace para existencia"): miga. En el pedido es un interruptor "Sacar miga" (cantidad 1 = tarea). En el lote la placa dice "Sacar" + "Tostar y moler todo el pan desabrido"; no descuenta insumos ni pan (el pan desabrido ya salió como MERMA en el conteo; descontarlo otra vez duplica la pérdida) ni ingresa nada. Entra al inventario cuando servicio al cliente la embolsa: **caja → menú → "Embolsar miga"** (`POSViewModel.bagFromWaste`, pide internet), `TRANSFORMACION` a costo 0. No va en Inventario de tienda: las encargadas dejarán de tener ese módulo y no deberían ajustar nada a mano ahí.
+- Las tareas quedan fuera de `activeLines`, del ingreso a planta y de las notas.
+- **Paches fuera del pedido de pan** (23 nov 2026): `isOrderableIn` deja pasar lo "para existencia" en el pedido de la planta a sí misma solo si es de panadería. Pache De Arroz Con Pollo y Pache De Espinazo (Bombero, para existencia) salían en el pedido de pan; van solo en el pedido de paches.
+
+## Pan tostado: el panadero tuesta, servicio al cliente embolsa (24 nov 2026)
+
+Un molde trae 22 rodajas y la bolsa de tostado 14: de cada molde no salen ni 2 y las rodajas que
+sobran se guardan para el siguiente. Pan tostado quedó "se hace de Pan de molde", rendimiento
+22/14, para existencia en Calvario (`functions/tools/stock-products-setup-2026-11-24.js`; antes era
+pan de pedido normal sin descontar molde: Calvario tenía 211 moldes en el sistema).
+
+- **El panadero no empaca** (corrección del dueño el mismo día): se le pide en moldes enteros
+  ("tuesta 5 moldes") y cuenta los moldes que tostó. `Product.bagsAtCounter` (trabajo TRANSFORM
+  con rendimiento ≥ 1): cerrar el lote **no mueve inventario** de ese producto (3f lo salta).
+- **Servicio al cliente embolsa**: caja → menú → "Embolsar pan tostado" (`BagTransformedDialog`,
+  `POSViewModel.bagTransformed`, pide internet; solo en la tienda que lo tiene asignado). Anota
+  moldes usados y bolsas llenas → `domain/runTransformation` (−moldes a su costo, +bolsas), el
+  mismo camino que Transformar. Las rodajas de más no se anotan: van en el costo de los moldes.
+- El pirujo con ajo (3 por bolsa) sigue transformándose al cerrar el lote.
+- Chiquiadores: la receta vieja "Ciiquiadores" (por peso) quedó desactivada y sin rendimiento;
+  queda solo la de receta entera (230). Espumillas (954) y chiquiadores se piden siempre por receta
+  entera (horneado completo por el gas): ya era `orderByBatch`.
+- Pendiente: Galletas de mantequilla sin receta (se piden por pieza, no descuentan insumos).

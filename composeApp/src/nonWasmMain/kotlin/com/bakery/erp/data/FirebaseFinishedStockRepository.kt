@@ -267,6 +267,8 @@ class FirebaseFinishedStockRepository(
                 .sumOf { -it.quantity * it.unitPriceAtMovement },
             staffBreadValue = moves.filter { it.type == FinishedMovementType.PAN_COLABORADOR }
                 .sumOf { -it.quantity * it.unitPriceAtMovement },
+            tastingValue = moves.filter { it.type == FinishedMovementType.DEGUSTACION }
+                .sumOf { -it.quantity * it.unitPriceAtMovement },
             byProduct = byProduct,
             byMermaReason = byReason
         )

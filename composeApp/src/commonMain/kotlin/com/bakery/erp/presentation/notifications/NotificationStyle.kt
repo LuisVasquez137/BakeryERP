@@ -73,7 +73,8 @@ fun AppNotification.tone(): NotificationTone {
         NotificationType.SALE_PAYMENT_CHANGED,
         NotificationType.ADMIN_ACCOUNT_CHARGE,
         NotificationType.PROMOTION_CREATED,
-        NotificationType.RESTAURANT_DISH_NEW -> NotificationTone.WARNING
+        NotificationType.RESTAURANT_DISH_NEW,
+        NotificationType.ORDER_TRAY_ADJUSTED -> NotificationTone.WARNING
 
         NotificationType.ORDER_IN_PRODUCTION -> NotificationTone.PROGRESS
         else -> NotificationTone.INFO

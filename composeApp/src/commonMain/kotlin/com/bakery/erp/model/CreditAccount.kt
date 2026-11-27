@@ -1,5 +1,7 @@
 package com.bakery.erp.model
 
+import com.bakery.erp.util.fmtMoney
+
 /**
  * Cuenta de crédito: QUIÉN debe. Una persona, una institución (el colegio) o un colaborador.
  *
@@ -89,6 +91,13 @@ fun creditAccountsForBranch(
     else accounts.filter { !it.isEmployee || employeeBranchByAccountId[it.id] == branchId }
 
 /**
+ * ¿Ve lo que deben los colaboradores? Solo el dueño (decisión del dueño, 26 nov 2026): las
+ * encargadas apuntan multas, fían y dan adelantos, pero no ven cuánto debe cada compañero, aunque
+ * administren créditos. Cada colaborador sigue viendo lo suyo en "Mi cuenta".
+ */
+fun seesEmployeeBalances(user: User?): Boolean = user?.role == UserRole.OWNER
+
+/**
  * ¿Se le muestra a quien está en la caja lo que debe esta cuenta? Lo de un colaborador es suyo:
  * lo ve él mismo ([selfEmployeeId]) y quien administra créditos ([seesBalances]); la compañera
  * que le fía no tiene por qué saber cuánto debe. Clientes e instituciones, sí: hay que cobrarles.
@@ -151,6 +160,18 @@ object CreditMovementType {
     const val ADJUSTMENT        = "ADJUSTMENT"
     /** Producto que se le cayó o arruinó en el mostrador, a costo. Perdonarlo = ADJUSTMENT negativo. */
     const val ACCIDENT          = "ACCIDENT"
+    /** Faltante de una caja que se le apunta a un colaborador (al cerrar o después, desde la caja). */
+    const val CASH_SHORTAGE     = "CASH_SHORTAGE"
+    /** Multa o penalización con su motivo. */
+    const val FINE              = "FINE"
+    /** Vale firmado: dinero o algo que se llevó y se le descuenta. */
+    const val VOUCHER           = "VOUCHER"
+
+    /**
+     * Lo que el colaborador debe sin haber comprado ni recibido un adelanto (nov 2026, pedido
+     * del dueño). Son cargos como cualquier otro: la planilla los descuenta con el saldo.
+     */
+    val employeeChargeTypes = listOf(CASH_SHORTAGE, FINE, VOUCHER)
 
     fun label(type: String) = when (type) {
         SALE              -> "Compra a crédito"
@@ -159,8 +180,25 @@ object CreditMovementType {
         PAYROLL_DEDUCTION -> "Descuento en planilla"
         ADJUSTMENT        -> "Ajuste"
         ACCIDENT          -> "Accidente en mostrador"
+        CASH_SHORTAGE     -> "Faltante de caja"
+        FINE              -> "Multa / penalización"
+        VOUCHER           -> "Vale"
         else              -> type
     }
+}
+
+/**
+ * Id fijo del faltante de una caja: un turno tiene un solo faltante, así que apuntarlo dos
+ * veces (doble toque, reintento, la cajera al cerrar y el dueño después) no lo duplica.
+ */
+fun cashShortageMovementId(sessionId: String): String = "shortage_$sessionId"
+
+/** Qué falta para poder apuntar un faltante, multa o vale, o null si está completo. */
+fun employeeChargeProblem(amount: Double?, reason: String, maxAmount: Double? = null): String? = when {
+    amount == null || amount <= 0.004 -> "Escribe el monto."
+    maxAmount != null && amount > maxAmount + 0.004 -> "No puede ser más que el faltante (Q ${maxAmount.fmtMoney(2)})."
+    reason.isBlank() -> "Escribe el motivo: es lo que verá en su estado de cuenta."
+    else -> null
 }
 
 /** Id fijo del descuento de una planilla: reescribirla actualiza el mismo renglón. */

@@ -82,8 +82,12 @@ class MadeForStockTest {
         assertFalse(molde.isOrderableIn("", ""))
         assertTrue(pirujo.isOrderableIn("t", "bom"))
         assertFalse(porcion.isOrderableIn("bom", "bom"))
-        // El pan tostado se hace con "Transformar", no se hornea.
+        // Lo transformado lo encarga la planta en su propio pedido (nov 2026), nadie más.
         val tostado = Product(id = "tos", isMadeForStock = true, transformFromProductId = "molde", transformYield = 1.5)
-        assertFalse(tostado.isOrderableIn("cal", "cal"))
+        assertTrue(tostado.isOrderableIn("cal", "cal"))
+        assertFalse(tostado.isOrderableIn("dem", "cal"))
+        // Un pache para existencia no sale en el pedido de pan de su propia planta.
+        val pache = Product(id = "pa", isMadeForStock = true, productionArea = ProductionArea.PACHERIA)
+        assertFalse(pache.isOrderableIn("bom", "bom"))
     }
 }

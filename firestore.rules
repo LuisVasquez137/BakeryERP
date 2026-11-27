@@ -218,7 +218,14 @@ service cloud.firestore {
         && (!(collection in ['bankAccounts', 'posTerminals']) || hasPermission('MANAGE_TREASURY'))
         && (collection != 'promotions' || promotionWriteOk(companyId))
         // Salario mínimo y aguinaldo/Bono 14 acordados: el mismo corte que el salario de la ficha.
-        && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'));
+        && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'))
+        && (collection != 'breadAudits' || hasPermission('VIEW_COUNT_SHORTAGES'));
+    }
+
+    // Auditoría del pan (nov 2026, model/BreadAudit.kt): dice quién estaba en cada paso y qué
+    // concluyó el dueño. Mismo corte que los faltantes del conteo.
+    function canReadBreadAudit(collection) {
+      return collection != 'breadAudits' || hasPermission('VIEW_COUNT_SHORTAGES');
     }
 
     // Ofertas (nov 2026, model/Promotion.kt). La caja solo suma lo vendido (`soldUnits`, en el
@@ -274,7 +281,7 @@ service cloud.firestore {
                             'cashAuditEvents', 'dailyCashCloses', 'spotCashChecks',
                             'customerDeposits', 'dtes', 'finishedMovements',
                             'creditAccounts', 'counters', 'bankDeposits', 'counterRemovals',
-                            'stockTransfers'];
+                            'stockTransfers', 'breadAudits'];
     }
 
     // Subcolecciones que también son historial (el resto, p. ej. los billetes contados de
@@ -282,7 +289,8 @@ service cloud.firestore {
     function isHistorySub(collection, sub) {
       return (collection == 'sales' && sub == 'lines')
         || (collection == 'cashSessions' && sub == 'movements')
-        || (collection == 'ingredients' && sub == 'movements');
+        || (collection == 'ingredients' && sub == 'movements')
+        || (collection == 'breadAudits' && sub == 'entries');
     }
 
     function canAccessBranch(branchId) {
@@ -301,7 +309,8 @@ service cloud.firestore {
       // Colaboradores: lectura con su propia regla (solo personal, no revendedores).
       allow read: if isApprovedMemberOf(companyId) && collection != 'employees'
                   && (!isTreasury(collection) || hasPermission('MANAGE_TREASURY'))
-                  && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'));
+                  && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'))
+                  && canReadBreadAudit(collection);
       allow create: if canWriteCollection(companyId, collection) && branchOkOnCreate(collection);
       allow update: if canWriteCollection(companyId, collection);
       allow delete: if canWriteCollection(companyId, collection) && !isHistory(collection);
@@ -310,7 +319,8 @@ service cloud.firestore {
     match /companies/{companyId}/{collection}/{docId}/{sub}/{rest=**} {
       // Las subcolecciones del colaborador (nómina, documentos, historial, parte privada)
       // tienen sus propias reglas más abajo: aquí no se abren.
-      allow read: if isApprovedMemberOf(companyId) && collection != 'employees';
+      allow read: if isApprovedMemberOf(companyId) && collection != 'employees'
+                  && canReadBreadAudit(collection);
       allow create, update: if canWriteCollection(companyId, collection);
       allow delete: if canWriteCollection(companyId, collection) && !isHistorySub(collection, sub);
     }

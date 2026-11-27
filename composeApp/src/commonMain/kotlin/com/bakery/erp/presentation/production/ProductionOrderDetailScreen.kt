@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+import com.bakery.erp.model.trayRoundingLabel
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.presentation.reports.branchsupply.BranchSupplyTable
@@ -376,7 +377,23 @@ fun ProductionOrderDetailContent(
                                 fontWeight = FontWeight.Medium
                             )
                         }
-                        Text(line.productUnit, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        Text(
+                            state.productsById[line.productId]?.unitsPerStrip
+                                ?.let { com.bakery.erp.model.stripCountLabel(line.requestedQuantity.toInt(), it) }
+                                ?.let { "${line.productUnit} · $it" }
+                                ?: line.productUnit,
+                            style = MaterialTheme.typography.bodySmall, color = Color.Gray
+                        )
+                        // La planta cambió esta cantidad para hornear bandejas completas: la
+                        // tienda lo tiene que ver en su propio pedido, no solo en un aviso.
+                        if (line.trayRoundingUnits != 0) {
+                            Text(
+                                trayRoundingLabel(line.trayRoundingUnits),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandColors.AccentDeep,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                     Text(
                         "${line.requestedQuantity.toInt()} uds.",

@@ -167,6 +167,14 @@ junto con el pan, BakeOS.
   con "Monto facturado" menor que el TOTAL). Arreglado en `OrderApp/functions/sabreopanBridge.js`
   y, como red, `lineasFacturables` completa una venta `COMANDAYA` con el renglón "Consumo
   restaurante" por lo que falte contra `sale.total`. Revisión: `tools/check-comandaya-line-mismatch.js`.
+- **Cobro mixto partido en dos facturas (fix 26 nov 2026)**: desde que el cobro no espera al
+  servidor (`CONFIRM_WAIT_MS = 0`), la caja pedía la factura antes de que subiera la venta de
+  pan → `not-found` y lo terminaba el barrido. El barrido medía la edad con `createdAt`, que en
+  la cuenta del restaurante es cuando ComandaYa la mandó: la facturaba sola y el pan salía 5 min
+  después en otra factura (el ticket solo traía la del restaurante). Ahora `certifyInvoice`
+  espera `ConnectionStatus.pendingSales == 0` (dentro de los 15 s), y el barrido arma el grupo
+  por `checkoutId` completo y usa la venta más nueva (`createdAt`/`collectedAt`). Caso real:
+  checkout `co_mwwy5j0ofqy` (Democracia), único de 77 cobros mixtos en 25 días.
 - La cuenta del restaurante queda SOLICITADA al recibirse en el cobro
   (`CheckoutPayment.invoiceReceptorId/Name` → `collectPendingSale`), igual que el pan.
 - **Operación decidida (2026-09-27)**: en Sabreopan todo se marca "Pagado" en ComandaYa y **se

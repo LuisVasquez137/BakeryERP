@@ -106,8 +106,14 @@ fun ProductionLotLine.effectiveProducedQuantity(fallbackToPlanned: Boolean = tru
  * tiene que aparecer en la lista del panadero; lo que se quemó ya se amasó una vez, y
  * sumarlo mostraría "140" — una amasada que nunca se hace de un solo golpe. La
  * reposición de lo perdido se calcula aparte, en el momento de declararla.
+ *
+ * Sale de lo **planeado**, no de lo contado (nov 2026): el conteo es el reporte de cuánto
+ * salió, no una orden de cuánto hacer. Antes, al anotar "salieron 92" la receta escalada
+ * se encogía y el panadero veía otros pesos a mitad del turno. Lo contado solo se usa si
+ * la línea no tiene plan (no debería pasar, pero no se muestra una receta en cero).
  */
-fun ProductionLotLine.quantityToKnead(): Double = effectiveProducedQuantity() + extraQuantity
+fun ProductionLotLine.quantityToKnead(): Double =
+    (if (plannedQuantity > 0.0) plannedQuantity else producedQuantity) + extraQuantity
 
 /**
  * Unidades que esta línea aporta al stock terminado de la planta al cerrar el lote:

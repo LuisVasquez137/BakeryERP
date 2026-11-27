@@ -298,4 +298,36 @@ class BatchRecipeTest {
         val pieces = rosca.recipePiecesFor("grande", 150.0) + rosca.recipePiecesFor("peq", 300.0)
         assertEquals(1.0, assertNotNull(rosca.batchSpec).factorFor(pieces))
     }
+
+    @Test
+    fun laEsponjaSeLeRestaALaTanda() {
+        // Pan molde: 1 quintal = 100 lb harina + 47 lb agua. Esponja de 30 lb harina + 18 lb agua.
+        val molde = Recipe(
+            id = "molde", name = "Pan Molde", inputMode = RECIPE_MODE_BATCH, batchYield = 146.0,
+            components = listOf(
+                RecipeComponent(id = "1", ingredientId = "harina", ingredientName = "Harina",
+                    ingredientUnit = "lb", inputQuantity = 100.0),
+                RecipeComponent(id = "2", ingredientId = "agua", ingredientName = "Agua",
+                    ingredientUnit = "lb", inputQuantity = 47.0),
+                RecipeComponent(id = "3", ingredientId = "sal", ingredientName = "Sal",
+                    ingredientUnit = "oz", inputQuantity = 32.0)
+            )
+        )
+        val esponja = Preparation(
+            id = "esp", name = "Esponja pan molde",
+            ingredients = listOf(
+                PreparationIngredient(ingredientId = "harina", quantityPerBatch = 30.0, unit = "lb"),
+                PreparationIngredient(ingredientId = "agua", quantityPerBatch = 18.0, unit = "lb")
+            )
+        )
+        val lb = assertNotNull(toGramsOrNull(1.0, "lb", 0.0))
+        // Se usó la esponja entera (48 lb).
+        val usage = molde.batchUsage(1.0, emptyMap()).minusSponge(esponja.contributionGrams(48.0 * lb))
+        assertEquals(70.0, usage.ingredientGrams.getValue("harina") / lb, 1e-6)
+        assertEquals(29.0, usage.ingredientGrams.getValue("agua") / lb, 1e-6)
+        // Lo que la esponja no trae no cambia.
+        assertEquals(2.0, usage.ingredientGrams.getValue("sal") / lb, 1e-6)
+        // Sin esponja, igual que antes.
+        assertEquals(100.0, molde.batchUsage(1.0, emptyMap()).minusSponge(emptyMap()).ingredientGrams.getValue("harina") / lb, 1e-6)
+    }
 }

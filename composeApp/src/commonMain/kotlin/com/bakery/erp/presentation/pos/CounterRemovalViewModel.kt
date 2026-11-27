@@ -22,6 +22,7 @@ import com.bakery.erp.model.ResponsibleConfirmation
 import com.bakery.erp.model.User
 import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.counterRemovalError
+import com.bakery.erp.model.hasPermission
 import com.bakery.erp.model.courtesyUsedOn
 import com.bakery.erp.model.staffBreadUsedOn
 import com.bakery.erp.util.fmtMoney
@@ -160,6 +161,8 @@ class CounterRemovalViewModel(
                     day?.courtesyQuota ?: 0.0, day?.courtesyUsed ?: 0.0,
                     day?.staffBreadLimit ?: 0.0, day?.staffBreadToday?.get(draft.responsibleEmployeeId) ?: 0.0
                 )?.let { throw IllegalStateException(it) }
+                if (draft.kind == CounterRemovalKind.TASTING && !currentUser.hasPermission(Permission.GIVE_TASTING_SAMPLES))
+                    throw IllegalStateException("Para sacar degustación hace falta el permiso que da el dueño")
 
 
                 var responsible: Employee? = null
@@ -241,6 +244,7 @@ class CounterRemovalViewModel(
                 "A cuenta del administrador: $units, Q ${r.chargeAmount.fmtMoney(2)} a costo"
             CounterRemovalKind.RESTAURANT -> "Para el restaurante: $units (Q ${r.totalCost.fmtMoney(2)} a costo)"
             CounterRemovalKind.FOR_PACHES -> "Para paches: $units (Q ${r.totalCost.fmtMoney(2)} a costo)"
+            CounterRemovalKind.TASTING -> "Degustación registrada: $units (Q ${r.totalCost.fmtMoney(2)} a costo)"
             else -> "Merma registrada: $units"
         }
     }

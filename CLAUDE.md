@@ -87,6 +87,7 @@ companies/{c}/
   bankAccounts/{id}                        ← banco y número (sin saldo, lo leen todos); mismo id que su moneyAccount
   posTerminals/{id}                        ← terminal POS por sucursal, tarifas con fecha en arreglos paralelos
   promotions/{id}                          ← oferta por producto+sucursal; soldUnits lo suma el cobro (ver pos-ventas.md)
+  breadAudits/{fecha}_{sucursal}/entries/{id} ← revisión del dueño en la Auditoría del pan (ver distribucion.md)
 ```
 
 **Por qué `branchStocks` es plana**: 1 query filtrando en memoria por `branchId`, vs N queries por ingrediente.
@@ -137,7 +138,7 @@ nonWasmMain/  data/ (impls compartidas), di/AppModule.kt
 | `arquitectura/catalogo.md` | Productos, adornos/rellenos, insumos (`usage`, `tracksStock`, `unitWeightGrams`), `BranchStock`, preparaciones + esponja, recetas planas |
 | `arquitectura/compras.md` | Factura con `lineKind`, suministros, conceptos de compra, historial por proveedor, reventa con presentaciones, compra rápida, proveedor ocasional, editar/borrar/abonos, formulario, lotes FEFO |
 | `arquitectura/caja-gastos.md` | "Anotar gasto" (`CaptureKindStep`, `QuickPurchaseFormScreen`), compra pagada de caja, movimientos/correcciones de caja, autocierre, permisos y categorías de gasto |
-| `arquitectura/distribucion.md` | Listas de precios, despacho (`DispatchNote`), tablero de Reparto, cadena de entrega/canastas, `DeliveryRun`, inventario de tienda |
+| `arquitectura/distribucion.md` | Listas de precios, despacho (`DispatchNote`), tablero de Reparto, cadena de entrega/canastas, `DeliveryRun`, inventario de tienda, Auditoría del pan |
 | `arquitectura/pos-ventas.md` | Venta por grupo de precio, control de cajas (horarios, bitácora, cadena de turnos), cobro, último cobro, créditos, anticipos |
 | `arquitectura/fel.md` | FEL Guatemala / Digifact: servidor, configuración, facturar al cobrar, ticket con QR, anular/reemitir, restaurante (ComandaYa) |
 | `arquitectura/propuesta-tesoreria-y-ganancia-real.md` | Tesorería: caja general y bancos (`moneyAccounts`, `treasuryMovements`), retiros en camino, sueldo/retiro del dueño, arqueo; plan de ganancia real |

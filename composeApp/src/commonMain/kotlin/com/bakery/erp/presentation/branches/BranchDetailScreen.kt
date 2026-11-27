@@ -258,8 +258,8 @@ private fun BranchDetailContent(
             }
 
             when (branch.receivesOnlyInTrip) {
-                DISPATCH_TRIP_FIRST -> "Solo el primer viaje"
-                DISPATCH_TRIP_SECOND -> "Solo el segundo viaje"
+                DISPATCH_TRIP_FIRST -> "Solo el primer viaje (un solo despacho)"
+                DISPATCH_TRIP_SECOND -> "Solo el segundo viaje (un solo despacho)"
                 else -> null
             }?.let { DetailRow("Recibe despacho en", it) }
         }

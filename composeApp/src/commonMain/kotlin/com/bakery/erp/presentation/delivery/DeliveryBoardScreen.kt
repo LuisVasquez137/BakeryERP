@@ -85,6 +85,8 @@ import com.bakery.erp.model.orderStopsByRoute
 import com.bakery.erp.model.packedFraction
 import com.bakery.erp.model.sortForBoard
 import com.bakery.erp.model.tripTitle
+import com.bakery.erp.model.groupShipments
+import com.bakery.erp.model.DISPATCH_TRIP_BOTH
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.dispatch.DayNavigator
 import com.bakery.erp.presentation.dispatch.DispatchViewModel
@@ -144,6 +146,14 @@ fun DeliveryBoardScreen(
                 state.runs.any { r -> r.driverUserId == user.id && n.id in r.dispatchNoteIds }
         }
     }
+    // Un envío por tarjeta (ver model/MergedShipment.kt): la sucursal que recibe en un solo
+    // viaje ve lo de los dos turnos como un solo despacho. La tarjeta lleva el id de la nota
+    // más atrasada del envío; las demás viajan en [membersOf].
+    val shipments = remember(visible, state.boardBranches) {
+        groupShipments(visible, { id -> state.boardBranches[id]?.receivesOnlyInTrip ?: DISPATCH_TRIP_BOTH })
+    }
+    val cards = remember(shipments) { shipments.map { it.display } }
+    val membersOf = remember(shipments) { shipments.filter { it.isMerged }.associate { it.display.id to it.members } }
     var stageFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var deliveringNote by remember { mutableStateOf<DispatchNote?>(null) }
     deliveringNote?.let { n ->
@@ -188,7 +198,7 @@ fun DeliveryBoardScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = BrandColors.Ivory
     ) { padding ->
-        val filtered = visible.filter { stageFilter == null || it.boardStage().name == stageFilter }
+        val filtered = cards.filter { stageFilter == null || it.boardStage().name == stageFilter }
         // Pedidos entre sucursales (pan molde, tostado) que van en el camión: se muestran en su
         // viaje, aunque ese viaje no lleve ninguna nota. Con un filtro de etapa no aplican.
         val dayTransfers = remember(state.boardTransfers, state.boardBranches, user, stageFilter) {
@@ -236,7 +246,7 @@ fun DeliveryBoardScreen(
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SummaryRow(visible, stageFilter) { stageFilter = if (stageFilter == it) null else it }
+                SummaryRow(cards, stageFilter) { stageFilter = if (stageFilter == it) null else it }
             }
             if (state.isBoardLoading && visible.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -295,7 +305,8 @@ fun DeliveryBoardScreen(
                         note = note,
                         mine = viewer.isMyTurn(note),
                         viewer = viewer,
-                        held = isHeld(note, state, viewModel),
+                        held = note.id !in membersOf && isHeld(note, state, viewModel),
+                        merged = note.id in membersOf,
                         progress = viewModel.stopProgressOf(note, now),
                         nowMillis = now,
                         onClick = {
@@ -331,7 +342,7 @@ fun DeliveryBoardScreen(
                         items(closed, key = { it.id }) { note ->
                             BoardCard(
                                 note = note, mine = false, viewer = viewer, held = false,
-                                progress = null, nowMillis = now,
+                                progress = null, nowMillis = now, merged = note.id in membersOf,
                                 onClick = {
                                     if (canSeeChain(user, note)) viewModel.openNoteChain(companyId, note.id)
                                     else onOpenDetail(note.id)
@@ -348,7 +359,7 @@ fun DeliveryBoardScreen(
         val candidates = remember(sheet, state.boardNotes, state.boardBranches) {
             val plant = state.boardBranches[sheet.plantId]
             orderStopsByRoute(
-                visible.filter {
+                cards.filter {
                     it.originBranchId == sheet.plantId && viewModel.tripOf(it) == sheet.trip &&
                         it.originBranchId != it.destinationBranchId && !it.isForCustomer &&
                         it.boardStage() in setOf(BoardStage.READY, BoardStage.PACKING)
@@ -359,11 +370,16 @@ fun DeliveryBoardScreen(
         DispatchTripSheet(
             sheet = sheet,
             candidates = candidates,
-            isHeld = { isHeld(it, state, viewModel) },
+            isHeld = { it.id !in membersOf && isHeld(it, state, viewModel) },
+            isMerged = { it.id in membersOf },
             isSaving = state.isDispatching,
             onDismiss = { viewModel.closeDispatchSheet() },
             onConfirm = { ids, driver, vehicle ->
-                user?.let { viewModel.dispatchTrip(companyId, it, sheet.trip, ids, driver, vehicle) }
+                // Un envío sube completo: sus notas listas salen juntas en el camión.
+                val noteIds = ids.flatMap { id ->
+                    membersOf[id]?.filter { m -> m.boardStage() == BoardStage.READY }?.map { m -> m.id } ?: listOf(id)
+                }
+                user?.let { viewModel.dispatchTrip(companyId, it, sheet.trip, noteIds, driver, vehicle) }
             }
         )
     }
@@ -610,6 +626,8 @@ private fun BoardCard(
     held: Boolean,
     progress: StopProgress?,
     nowMillis: Long,
+    /** Envío con notas de los dos turnos (ver model/MergedShipment.kt). */
+    merged: Boolean = false,
     onClick: () -> Unit
 ) {
     val stage = note.boardStage()
@@ -685,6 +703,15 @@ private fun BoardCard(
                             Text(
                                 "Pan de ${note.shiftName.lowercase()} guardado: sale con este viaje",
                                 style = MaterialTheme.typography.labelMedium, color = BrandColors.AccentDeep,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    if (merged) {
+                        Surface(color = BrandColors.PrimarySoft, shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                "Un solo despacho: ${note.shiftName.lowercase()}",
+                                style = MaterialTheme.typography.labelMedium, color = BrandColors.Primary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                         }
@@ -943,6 +970,8 @@ private fun DispatchTripSheet(
     sheet: DispatchSheetState,
     candidates: List<DispatchNote>,
     isHeld: (DispatchNote) -> Boolean,
+    /** Parada que junta las notas de los dos turnos: sube completa o no sube. */
+    isMerged: (DispatchNote) -> Boolean = { false },
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (noteIds: List<String>, driver: User, vehicle: com.bakery.erp.model.FixedAsset?) -> Unit
@@ -1010,8 +1039,14 @@ private fun DispatchTripSheet(
                             }
                             Text(
                                 when {
+                                    !isReady && isMerged(n) -> "Falta empacar lo de ${n.shiftName.lowercase()}: sube todo junto"
                                     !isReady -> "Todavía en empaque: no puede subir"
-                                    isHeld(n) -> "Pan de ${n.shiftName.lowercase()} guardado para este viaje"
+                                    isMerged(n) -> listOfNotNull(
+                                        "Un solo despacho (${n.shiftName.lowercase()})",
+                                        "${n.lineCount} productos",
+                                        n.basketsSent.takeIf { it > 0 }?.let { b -> "$b canasta${if (b == 1) "" else "s"}" }
+                                    ).joinToString(" · ")
+                                    isHeld(n) ->"Pan de ${n.shiftName.lowercase()} guardado para este viaje"
                                     else -> listOfNotNull(
                                         "${n.lineCount} productos",
                                         n.basketsSent.takeIf { it > 0 }?.let { b -> "$b canasta${if (b == 1) "" else "s"}" }

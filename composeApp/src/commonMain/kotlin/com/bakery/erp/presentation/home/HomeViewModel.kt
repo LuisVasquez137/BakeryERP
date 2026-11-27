@@ -236,7 +236,8 @@ class HomeViewModel(
                 hour = now.hour,
                 minute = now.minute,
                 todayAttendance = attendanceAsync.await(),
-                canOpenAttendance = user.hasPermission(Permission.MANAGE_EMPLOYEES),
+                // Las tablets son el kiosko: ahí sí se marca. Ya no cuelga de MANAGE_EMPLOYEES (fichas solo del dueño).
+                canOpenAttendance = user.isDeviceAccount || user.hasPermission(Permission.MANAGE_EMPLOYEES),
                 staleCash = cashAsync.await(),
                 notes = notesAsync.await(),
                 ordersToday = ordersAsync.await()

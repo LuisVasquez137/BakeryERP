@@ -72,7 +72,6 @@ import com.bakery.erp.presentation.pos.CashSessionViewModel
 import com.bakery.erp.presentation.reports.financial.FinancialReportViewModel
 import com.bakery.erp.presentation.reports.production.ProductionReportViewModel
 import com.bakery.erp.presentation.reports.sales.SalesReportViewModel
-import com.bakery.erp.presentation.reports.branchsupply.BranchSupplyReportViewModel
 import com.bakery.erp.presentation.pos.DailyCashCloseViewModel
 import com.bakery.erp.presentation.pos.POSViewModel
 import com.bakery.erp.presentation.pos.SaleHistoryViewModel
@@ -216,7 +215,8 @@ actual fun createAppViewModels(): AppViewModels {
             cashAuditRepo, notificationRepo, employeeRepo, saleRepo, employeeAccessRepo, heldCartRepo,
             bankDepositRepo,
             com.bakery.erp.data.JsBankSlipImageUploader(storage),
-            bankAccountRepo
+            bankAccountRepo,
+            creditRepo
         ),
         saleHistory = SaleHistoryViewModel(saleRepo, cashSessionRepo, branchRepo, felRepo, JsReceiptPrinter(), authRepo, notificationRepo, cashAuditRepo),
         promotion = com.bakery.erp.presentation.pos.PromotionViewModel(
@@ -264,7 +264,11 @@ actual fun createAppViewModels(): AppViewModels {
             saleRepo, expenseRepo, payrollRepo, purchaseRepo,
             finishedStockRepo, breadCountRepo, branchRepo
         ),
-        branchSupplyReport = BranchSupplyReportViewModel(productionRepo, dispatchRepo, saleRepo, branchRepo),
+        breadAudit = com.bakery.erp.presentation.audit.BreadAuditViewModel(
+            productionRepo, dispatchRepo, branchRepo, breadCountRepo,
+            com.bakery.erp.data.FirebaseBreadAuditRepository(firestore),
+            deliveryRepo
+        ),
         productCost = com.bakery.erp.presentation.reports.productcost.ProductCostViewModel(materialCostLoader),
         standardCost = com.bakery.erp.presentation.reports.productcost.StandardCostViewModel(
             materialCostLoader, branchRepo, expenseRepo, employeeRepo, payrollRepo, productionRepo,

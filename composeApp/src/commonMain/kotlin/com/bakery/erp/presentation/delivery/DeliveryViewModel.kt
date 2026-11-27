@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.delivery
 
+import com.bakery.erp.model.ridesOnDay
 import androidx.lifecycle.ViewModel
 import com.bakery.erp.domain.chargeCustomerDelivery
 import com.bakery.erp.util.fmtMoney
@@ -211,7 +212,10 @@ class DeliveryViewModel(
                 // Un pedido para hoy se pudo enviar anoche: se buscan unos días atrás y se filtra por el día pedido.
                 stockTransferRepository.observeForBranches(companyId, emptyList(), from - TRANSFER_LOOKBACK_MS)
             ) { notes, runs, transfers ->
-                Triple(notes, runs, transfers.filter { it.ridesDelivery && it.forDate in from until until })
+                // Hoy también salen las solicitudes atrasadas sin enviar: siguen pendientes.
+                val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+                val isToday = now in from until until
+                Triple(notes, runs, transfers.filter { it.ridesOnDay(from, until, isToday) })
             }
                 .catch { e -> _uiState.update { it.copy(isBoardLoading = false, error = e.message) } }
                 .collect { (notes, runs, transfers) ->
@@ -589,7 +593,8 @@ class DeliveryViewModel(
         val all = runCatching {
             stockTransferRepository.getForBranches(companyId, emptyList(), from - TRANSFER_LOOKBACK_MS, until)
         }.getOrElse { emptyList() }
-        return transfersForTrip(all, branches, run.originBranchId, run.trip, from, until)
+        val isToday = kotlin.time.Clock.System.now().toEpochMilliseconds() in from until until
+        return transfersForTrip(all, branches, run.originBranchId, run.trip, from, until, isToday)
     }
 
     fun saveRun(

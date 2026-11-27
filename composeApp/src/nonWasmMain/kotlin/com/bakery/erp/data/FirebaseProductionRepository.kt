@@ -775,12 +775,13 @@ class FirebaseProductionRepository(
                     // Se resta rainBumpUnits para que la muestra histórica quede
                     // "limpia" de lluvia — si no, el ajuste automático se vuelve
                     // la nueva normalidad y se acumula semana tras semana (ver
-                    // com.bakery.erp.model.withRainBump).
+                    // com.bakery.erp.model.withRainBump). Lo mismo con trayRoundingUnits:
+                    // el redondeo a bandejas lo puso la planta, no la tienda.
                     // Sin los especiales, por la misma razón que en
                     // `rebuildOrderPatternFromHistory`: su productId es sintético
                     // y no se repite nunca.
                     lines.filter { !it.isSpecial }.associate {
-                        it.productId to (it.requestedQuantity - it.rainBumpUnits).coerceAtLeast(0.0)
+                        it.productId to (it.requestedQuantity - it.rainBumpUnits - it.trayRoundingUnits).coerceAtLeast(0.0)
                     }
                 )
             )
@@ -1164,6 +1165,8 @@ class FirebaseProductionRepository(
         "requestedQuantity" to requestedQuantity,
         "productUnit" to productUnit,
         "rainBumpUnits" to rainBumpUnits,
+        "trayRoundingUnits" to trayRoundingUnits,
+        "plantTask" to plantTask,
         "earlyShiftQuantity" to earlyShiftQuantity,
         "earlyShiftNote" to earlyShiftNote,
         "isSpecial" to isSpecial,
@@ -1220,6 +1223,8 @@ class FirebaseProductionRepository(
         requestedQuantity = runCatching { get<Double?>("requestedQuantity") }.getOrNull() ?: 0.0,
         productUnit = get<String?>("productUnit") ?: "",
         rainBumpUnits = runCatching { get<Long?>("rainBumpUnits")?.toInt() }.getOrNull() ?: 0,
+        trayRoundingUnits = runCatching { get<Long?>("trayRoundingUnits")?.toInt() }.getOrNull() ?: 0,
+        plantTask = runCatching { get<String?>("plantTask") }.getOrNull() ?: "",
         earlyShiftQuantity = runCatching { get<Double?>("earlyShiftQuantity") }.getOrNull(),
         earlyShiftNote = get<String?>("earlyShiftNote") ?: "",
         isSpecial = runCatching { get<Boolean?>("isSpecial") }.getOrNull() ?: false,

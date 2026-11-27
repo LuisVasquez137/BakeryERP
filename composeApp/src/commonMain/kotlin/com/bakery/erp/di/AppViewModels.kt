@@ -24,7 +24,6 @@ import com.bakery.erp.presentation.pos.CashSessionViewModel
 import com.bakery.erp.presentation.reports.financial.FinancialReportViewModel
 import com.bakery.erp.presentation.reports.production.ProductionReportViewModel
 import com.bakery.erp.presentation.reports.sales.SalesReportViewModel
-import com.bakery.erp.presentation.reports.branchsupply.BranchSupplyReportViewModel
 import com.bakery.erp.presentation.pos.DailyCashCloseViewModel
 import com.bakery.erp.presentation.pos.POSViewModel
 import com.bakery.erp.presentation.pos.SaleHistoryViewModel
@@ -104,7 +103,8 @@ data class AppViewModels(
     val salesReport: SalesReportViewModel,
     val productionReport: ProductionReportViewModel,
     val financialReport: FinancialReportViewModel,
-    val branchSupplyReport: BranchSupplyReportViewModel,
+    /** Auditoría del pan: el recorrido de cada sucursal en el día, con "Revisado". */
+    val breadAudit: com.bakery.erp.presentation.audit.BreadAuditViewModel,
     /** Costo de materia prima por producto (paso 3 de la rentabilidad por sucursal). */
     val productCost: com.bakery.erp.presentation.reports.productcost.ProductCostViewModel,
     /** Costo estándar de planta (paso 4): calcula y congela el costo del mes. */

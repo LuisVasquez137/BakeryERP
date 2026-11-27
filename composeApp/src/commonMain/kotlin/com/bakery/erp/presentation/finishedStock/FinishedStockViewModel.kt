@@ -286,61 +286,10 @@ class FinishedStockViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isTransforming = true, error = null) }
             runCatching {
-                val ingredientsById = if (product.transformExtras.isEmpty()) emptyMap()
-                else ingredientRepository.getIngredients(companyId).associateBy { it.id }
-                val extras = product.transformExtrasFor(produced)
-                val extrasCost = transformExtrasCost(extras, ingredientsById)
-                val userName = currentUser.displayName.ifBlank { currentUser.email }
-                val referenceId = repository.applyTransformation(
-                    companyId,
-                    TransformationRequest(
-                        branchId = branch.id,
-                        branchName = branch.name,
-                        product = product,
-                        sourceUnits = sourceUnits,
-                        producedUnits = produced,
-                        userId = currentUser.id,
-                        userName = userName,
-                        note = note
-                    ),
-                    extrasCost.cost
+                val warnings = com.bakery.erp.domain.runTransformation(
+                    repository, ingredientRepository, companyId, product,
+                    branch.id, branch.name, sourceUnits, produced, note, currentUser
                 )
-                val warnings = mutableListOf<String>()
-                val now = Clock.System.now().toEpochMilliseconds()
-                for ((extra, qty) in extras) {
-                    val ing = ingredientsById[extra.ingredientId] ?: continue
-                    if (!ing.tracksStock) continue
-                    val inBase = toGramsOrNull(qty, extra.unit, ing.unitWeightGrams)
-                        ?.let { gramsToUnitOrNull(it, ing.effectiveBaseUnit, ing.unitWeightGrams) }
-                        ?: if (extra.unit == ing.effectiveBaseUnit) qty else null
-                    if (inBase == null) {
-                        warnings += "${ing.name}: no se pudo pasar a ${ing.effectiveBaseUnit}"
-                        continue
-                    }
-                    runCatching {
-                        val before = ingredientRepository.updateBranchStock(
-                            companyId, ing.id, ing.name, branch.id, branch.name, -inBase
-                        )
-                        ingredientRepository.addStockMovement(
-                            companyId, ing.id, StockMovement(
-                                type = "PRODUCCION",
-                                quantity = -inBase,
-                                balanceBefore = before,
-                                balanceAfter = (before - inBase).coerceAtLeast(0.0),
-                                branchId = branch.id,
-                                branchName = branch.name,
-                                reference = referenceId,
-                                date = now,
-                                createdByUserId = currentUser.id,
-                                createdByUserName = userName,
-                                createdByEmployeeId = currentUser.operatorEmployeeId
-                            )
-                        )
-                    }.onFailure { warnings += "${ing.name}: ${it.message}" }
-                }
-                if (extrasCost.missingPrices.isNotEmpty()) {
-                    warnings += "sin precio (no suman al costo): ${extrasCost.missingPrices.joinToString(", ")}"
-                }
                 "${produced.fmtTrim()} × ${product.name} al inventario" +
                     if (warnings.isEmpty()) "" else ". ${warnings.joinToString("; ")}"
             }.onSuccess { msg ->

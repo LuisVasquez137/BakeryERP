@@ -178,7 +178,12 @@ fun CreditCollectDialog(
     onSelectAccount: (CreditAccount) -> Unit,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (account: CreditAccount, amount: Double, method: String, tendered: Double, bills: Map<Int, Int>) -> Unit
+    onConfirm: (account: CreditAccount, amount: Double, method: String, tendered: Double, bills: Map<Int, Int>) -> Unit,
+    /**
+     * En la lista no se ve lo que debe cada compañero; al escoger a la persona sí (hay que saber
+     * cuánto cobrarle). Ver [com.bakery.erp.model.seesEmployeeBalances].
+     */
+    showBalance: (CreditAccount) -> Boolean = { true }
 ) {
     var account by remember { mutableStateOf<CreditAccount?>(null) }
     var amountText by remember { mutableStateOf("") }
@@ -199,8 +204,9 @@ fun CreditCollectDialog(
                 val acc = account
                 if (acc == null) {
                     CreditAccountPicker(
-                        accounts = accounts.sortedByDescending { it.balance },
+                        accounts = accounts,
                         selected = null,
+                        showBalance = showBalance,
                         onSelect = {
                             account = it
                             amountText = it.balance.coerceAtLeast(0.0).fmt(2)
@@ -342,7 +348,7 @@ fun EmployeeAdvanceDialog(
                 )
                 OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Nota (opcional)") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
-                account?.let {
+                account?.takeIf { showBalance(it) }?.let {
                     Spacer(Modifier.size(2.dp))
                     Text("Ya debe Q ${it.balance.fmtMoney(2)} · quedará en Q ${(it.balance + amount).fmtMoney(2)}",
                         style = MaterialTheme.typography.bodySmall)

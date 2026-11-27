@@ -30,8 +30,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
+import com.bakery.erp.model.progressText
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -52,6 +54,8 @@ import com.bakery.erp.model.hasPermission
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.products.ProductViewModel
 import com.bakery.erp.ui.LoadingOverlay
+import com.bakery.erp.model.TrayRounding
+import com.bakery.erp.model.trayRoundingOf
 import kotlin.time.Clock
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
@@ -301,7 +305,21 @@ fun ProductionOrderListScreen(
                             },
                             onNavigateToLotForm = onNavigateToLotForm,
                             onNavigateToLotDetail = onNavigateToLotDetail,
-                            onNavigateToShiftSplit = onNavigateToShiftSplit
+                            onNavigateToShiftSplit = onNavigateToShiftSplit,
+                            onAdjustTrays = { branchId, branchName, date, shiftId, productId, delta ->
+                                viewModel.adjustPlantStoreOrderForTrays(
+                                    companyId, branchId, branchName, date, shiftId, productId, delta, user
+                                )
+                            },
+                            onNotifyTrayAdjustments = { branchId ->
+                                viewModel.notifyTrayAdjustments(companyId, branchId, user)
+                            },
+                            onCancelProducts = { branchId, date, shiftId, productIds, names, reason ->
+                                viewModel.cancelProductFromConsolidated(
+                                    companyId, branchId, date, shiftId, productIds, names, user,
+                                    reason ?: "Entre todas las sucursales no se llegó a una bandeja completa"
+                                )
+                            }
                         )
                     }
                 }
@@ -328,6 +346,7 @@ fun ProductionOrderListScreen(
     }
     // Primera carga = esqueleto en la lista; con pedidos en pantalla el velo bloquea como antes.
     LoadingOverlay(visible = state.isLoading && state.orders.isNotEmpty())
+    LoadingOverlay(visible = state.isAdjustingTrays, message = "Ajustando los pedidos…")
     }
 }
 
@@ -777,7 +796,16 @@ private fun ConsolidatedTab(
     onLoadConsolidated: (branchId: String, date: Long, shiftId: String) -> Unit,
     onNavigateToLotForm: (branchId: String?, shiftId: String?, date: Long?) -> Unit,
     onNavigateToLotDetail: (lotId: String) -> Unit,
-    onNavigateToShiftSplit: (branchId: String, date: Long) -> Unit
+    onNavigateToShiftSplit: (branchId: String, date: Long) -> Unit,
+    /** Suma (+) o quita (−) unidades de un pan en el pedido de la tienda de la planta. */
+    onAdjustTrays: (branchId: String, branchName: String, date: Long, shiftId: String, productId: String, delta: Int) -> Unit,
+    /** Al mandar a producción: avisa a la tienda de la planta lo que se le cambió. */
+    onNotifyTrayAdjustments: (branchId: String) -> Unit,
+    /** "No hacer este pan": lo quita de todos los pedidos del día y avisa a cada sucursal. */
+    onCancelProducts: (
+        branchId: String, date: Long, shiftId: String,
+        productIds: Set<String>, productNames: String, reason: String?
+    ) -> Unit
 ) {
     val producingBranches = remember(state.producingBranches, user) {
         state.producingBranches.filter {
@@ -1149,7 +1177,11 @@ private fun ConsolidatedTab(
                                     units = group.items.sumOf { it.total }
                                 )
                                 group.items.forEachIndexed { index, row ->
-                                    ConsolidatedProductRow(row = row, branches = branches)
+                                    ConsolidatedProductRow(
+                                        row = row,
+                                        branches = branches,
+                                        unitsPerStrip = products.firstOrNull { it.id == row.productId }?.unitsPerStrip ?: 0
+                                    )
                                     if (index < group.items.lastIndex) {
                                         HorizontalDivider(
                                             modifier = Modifier.padding(vertical = 10.dp),
@@ -1161,6 +1193,73 @@ private fun ConsolidatedTab(
                             }
                         }
                     }
+                }
+            }
+
+            // ── Bandejas a medias ─────────────────────────────────────────
+            // Solo antes de armar el lote: después el consolidado ya no manda.
+            val plantId = selectedBranch?.id.orEmpty()
+            val plantName = selectedBranch?.name.orEmpty()
+            val unitsPerTrayById = remember(products) { products.associate { it.id to it.unitsPerTray } }
+            val incompleteTrays = remember(groups, unitsPerTrayById) {
+                groups.flatMap { it.items }
+                    .filter { !it.isSpecial }
+                    .mapNotNull { row ->
+                        trayRoundingOf(row.total, unitsPerTrayById[row.productId] ?: 0)?.let { row to it }
+                    }
+            }
+            val plantStoreOrdered = branches.any { it.first == plantId }
+            // Sin pedido de la tienda igual se puede completar: se le abre uno (ver el ViewModel).
+            val canAdjustTrays = canManageLots && state.lotForConsolidatedView == null
+            // Masas bajo el mínimo de la amasadora: se ven aquí, junto a las bandejas, para
+            // decidir las dos cosas a la vez (completar bandejas suma masa). No bloquea: si
+            // sigue corta, el form del lote ofrece "Hornear el mínimo" como siempre.
+            val minimumChecks = state.consolidatedMinimumChecks
+            val underMinimumRecipeByProduct = remember(minimumChecks) {
+                minimumChecks.flatMap { c -> c.lines.map { it.productId to c.recipeName } }.toMap()
+            }
+            if (state.lotForConsolidatedView == null && minimumChecks.isNotEmpty()) {
+                UnderMinimumDoughCard(
+                    checks = minimumChecks,
+                    canAdjust = canAdjustTrays,
+                    isSaving = state.isAdjustingTrays,
+                    orders = state.consolidatedOrders,
+                    linesByOrder = state.consolidatedLinesMap,
+                    onCancel = { check ->
+                        onCancelProducts(
+                            plantId, selectedDate, selectedShiftId,
+                            check.lines.map { it.productId }.toSet(),
+                            check.lines.joinToString(", ") { it.productName },
+                            "La masa «${check.recipeName}» no llegó al mínimo que la amasadora puede trabajar"
+                        )
+                    }
+                )
+            }
+            if (state.lotForConsolidatedView == null && incompleteTrays.isNotEmpty()) {
+                IncompleteTraysCard(
+                    items = incompleteTrays,
+                    plantStoreName = plantName,
+                    plantStoreQty = { row -> row.quantitiesByBranch[plantId] ?: 0.0 },
+                    canAdjust = canAdjustTrays,
+                    plantStoreOrdered = plantStoreOrdered,
+                    branches = branches,
+                    underMinimumRecipeByProduct = underMinimumRecipeByProduct,
+                    isSaving = state.isAdjustingTrays,
+                    onAdjust = { productId, delta ->
+                        onAdjustTrays(plantId, plantName, selectedDate, selectedShiftId, productId, delta)
+                    },
+                    onCancel = { row ->
+                        onCancelProducts(plantId, selectedDate, selectedShiftId, setOf(row.productId), row.productName, null)
+                    }
+                )
+            }
+            // Completar bandejas es obligatorio: con alguna a medias no se puede mandar a
+            // producción. Al mandar, la tienda de la planta recibe el aviso de lo que cambió.
+            val traysBlocked = incompleteTrays.isNotEmpty()
+            val sendToProduction: (() -> Unit) -> Unit = { action ->
+                if (!traysBlocked) {
+                    onNotifyTrayAdjustments(plantId)
+                    action()
                 }
             }
 
@@ -1241,26 +1340,36 @@ private fun ConsolidatedTab(
                 Button(
                     onClick = {
                         val branchId = selectedBranch?.id ?: return@Button
-                        onNavigateToShiftSplit(branchId, selectedDate)
+                        sendToProduction { onNavigateToShiftSplit(branchId, selectedDate) }
                     },
+                    enabled = !traysBlocked,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Primary)
                 ) {
-                    Text("Repartir turnos y crear lotes →", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (traysBlocked) "Completa las bandejas para continuar" else "Repartir turnos y crear lotes →",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             } else if (canManageLots) {
                 Button(
                     onClick = {
-                        onNavigateToLotForm(
-                            selectedBranch?.id,
-                            selectedShiftId.takeIf { it.isNotBlank() },
-                            selectedDate
-                        )
+                        sendToProduction {
+                            onNavigateToLotForm(
+                                selectedBranch?.id,
+                                selectedShiftId.takeIf { it.isNotBlank() },
+                                selectedDate
+                            )
+                        }
                     },
+                    enabled = !traysBlocked,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Primary)
                 ) {
-                    Text("Crear lote de producción →", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (traysBlocked) "Completa las bandejas para continuar" else "Crear lote de producción →",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -1269,11 +1378,272 @@ private fun ConsolidatedTab(
     }
 }
 
+/**
+ * Panes cuyo total no llena bandejas enteras, con los dos ajustes posibles (quitar los
+ * sueltos o completar la bandeja) aplicados al pedido de la tienda de la planta.
+ * El más cercano va relleno; el otro, con contorno.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IncompleteTraysCard(
+    items: List<Pair<ConsolidatedRow, TrayRounding>>,
+    plantStoreName: String,
+    plantStoreQty: (ConsolidatedRow) -> Double,
+    canAdjust: Boolean,
+    plantStoreOrdered: Boolean,
+    branches: List<Pair<String, String>>,
+    /** `productId` → masa bajo el mínimo de la que sale (para marcar la fila). */
+    underMinimumRecipeByProduct: Map<String, String> = emptyMap(),
+    isSaving: Boolean,
+    onAdjust: (productId: String, delta: Int) -> Unit,
+    onCancel: (ConsolidatedRow) -> Unit
+) {
+    var confirmCancel by remember { mutableStateOf<ConsolidatedRow?>(null) }
+    confirmCancel?.let { row ->
+        val who = branches.mapNotNull { (id, name) ->
+            row.quantitiesByBranch[id]?.takeIf { it > 0.0 }?.let { "$name: ${formatQty(it)}" }
+        }
+        AlertDialog(
+            onDismissRequest = { confirmCancel = null },
+            title = { Text("¿No hacer ${row.productName}?") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Se quita de los pedidos de este día y cada sucursal recibe un aviso de que no le va a llegar:")
+                    who.forEach { Text("• $it", fontWeight = FontWeight.SemiBold) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onCancel(row); confirmCancel = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Danger)
+                ) { Text("No hacerlo", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { confirmCancel = null }) { Text("Volver") } }
+        )
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft),
+        border = BorderStroke(1.dp, BrandColors.Accent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = BrandColors.AccentDeep)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Completa bandejas antes de mandar a producción",
+                        fontWeight = FontWeight.Bold,
+                        color = BrandColors.Primary,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        if (plantStoreOrdered) "La diferencia se suma o se quita del pedido de $plantStoreName."
+                        else "$plantStoreName no tiene pedido para este día: al sumar se le abre uno con lo que completa la bandeja.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandColors.MutedSlate
+                    )
+                    Text(
+                        "Si no vale la pena hornearlo, usa \"No hacer\": se quita de todos los pedidos y se avisa a cada sucursal.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandColors.MutedSlate
+                    )
+                }
+            }
+            items.forEachIndexed { i, (row, r) ->
+                if (i > 0) HorizontalDivider(color = BrandColors.AccentSoftStrong)
+                val storeQty = plantStoreQty(row)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.widthIn(min = 180.dp).weight(1f)) {
+                        Text(row.productName, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                        Text(
+                            buildString {
+                                append("${formatQty(row.total)} = ")
+                                if (r.fullTrays > 0) append("${r.fullTrays} band. + ")
+                                append("${r.loose} sueltos · ${r.unitsPerTray} por bandeja")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandColors.AccentDeep,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        underMinimumRecipeByProduct[row.productId]?.let { recipeName ->
+                            Text(
+                                "Su masa «$recipeName» no llega al mínimo: completar le suma masa",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandColors.Danger,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (plantStoreOrdered) {
+                            Text(
+                                "$plantStoreName pidió ${formatQty(storeQty)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandColors.MutedSlate
+                            )
+                        }
+                    }
+                    if (canAdjust) {
+                        val removeEnabled = !isSaving && storeQty >= r.toRemove
+                        val removeLabel = "−${r.toRemove} → ${r.fullTrays} band."
+                        val addLabel = "+${r.toAdd} → ${r.fullTrays + 1} band."
+                        if (r.fullTrays > 0) {
+                            if (r.removeIsCloser) {
+                                Button(
+                                    onClick = { onAdjust(row.productId, -r.toRemove) },
+                                    enabled = removeEnabled,
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Primary)
+                                ) { Text(removeLabel, fontWeight = FontWeight.Bold) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onAdjust(row.productId, -r.toRemove) },
+                                    enabled = removeEnabled
+                                ) { Text(removeLabel, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        if (!r.removeIsCloser || r.fullTrays == 0) {
+                            Button(
+                                onClick = { onAdjust(row.productId, r.toAdd) },
+                                enabled = !isSaving,
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Primary)
+                            ) { Text(addLabel, fontWeight = FontWeight.Bold) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onAdjust(row.productId, r.toAdd) },
+                                enabled = !isSaving
+                            ) { Text(addLabel, fontWeight = FontWeight.Bold) }
+                        }
+                        TextButton(
+                            onClick = { confirmCancel = row },
+                            enabled = !isSaving
+                        ) { Text("No hacer", color = BrandColors.Danger, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                if (canAdjust && r.fullTrays > 0 && storeQty < r.toRemove) {
+                    Text(
+                        "$plantStoreName pidió menos de ${r.toRemove}: solo se puede completar la bandeja.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandColors.MutedSlate
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Masas que con lo pedido no llegan al mínimo de la amasadora, vistas desde el consolidado.
+ * Solo informa y ofrece "No hacer"; subir al mínimo se decide en el form del lote (ahí se
+ * reparte el excedente, ya redondeado a bandejas completas).
+ */
+@Composable
+private fun UnderMinimumDoughCard(
+    checks: List<com.bakery.erp.model.RecipeBatchCheck>,
+    canAdjust: Boolean,
+    isSaving: Boolean,
+    orders: List<ProductionOrder>,
+    linesByOrder: Map<String, List<ProductionOrderLine>>,
+    onCancel: (com.bakery.erp.model.RecipeBatchCheck) -> Unit
+) {
+    var confirm by remember { mutableStateOf<com.bakery.erp.model.RecipeBatchCheck?>(null) }
+    confirm?.let { check ->
+        val ids = check.lines.map { it.productId }.toSet()
+        val who = orders.mapNotNull { o ->
+            val q = linesByOrder[o.id].orEmpty().filter { it.productId in ids }.sumOf { it.requestedQuantity }
+            if (q > 0.0) "${o.sellingBranchName}: ${formatQty(q)}" else null
+        }
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("¿No hacer la masa «${check.recipeName}»?") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "Se quitan ${check.lines.joinToString(", ") { it.productName }} de los pedidos de este día " +
+                            "y cada sucursal recibe un aviso de que no le va a llegar:"
+                    )
+                    who.forEach { Text("• $it", fontWeight = FontWeight.SemiBold) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onCancel(check); confirm = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Danger)
+                ) { Text("No hacerla", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Volver") } }
+        )
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BrandColors.DangerSoft),
+        border = BorderStroke(1.dp, BrandColors.Danger),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = BrandColors.Danger)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Masas que no llegan al mínimo",
+                        fontWeight = FontWeight.Bold,
+                        color = BrandColors.Primary,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        "Decide antes de cuadrar bandejas: si la vas a hacer, completar bandejas le suma masa " +
+                            "y al crear el lote se ofrece hornear el mínimo. Si no vale la pena, no la hagas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandColors.MutedSlate
+                    )
+                }
+            }
+            checks.forEachIndexed { i, check ->
+                if (i > 0) HorizontalDivider(color = BrandColors.DividerGray)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("«${check.recipeName}»", fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                        Text(
+                            check.progressText(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandColors.Danger,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (check.lines.isEmpty()) "Solo se usa de relleno de otra masa"
+                            else check.lines.joinToString(" · ") { "${it.productName} ${formatQty(it.plannedQuantity)}" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrandColors.MutedSlate
+                        )
+                    }
+                    if (canAdjust && check.lines.isNotEmpty()) {
+                        TextButton(onClick = { confirm = check }, enabled = !isSaving) {
+                            Text("No hacer", color = BrandColors.Danger, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ConsolidatedProductRow(
     row: ConsolidatedRow,
-    branches: List<Pair<String, String>>
+    branches: List<Pair<String, String>>,
+    /** Francés de 6: el total y cada sucursal también se leen en tiras. 0 = no aplica. */
+    unitsPerStrip: Int = 0
 ) {
+    fun qtyLabel(q: Double): String =
+        formatQty(q) + " unidades" +
+            (com.bakery.erp.model.stripCountLabel(q.toInt(), unitsPerStrip)?.let { " · $it" } ?: "")
     Column(modifier = Modifier.fillMaxWidth()) {
         // Nombre del producto + total en la misma línea
         Row(
@@ -1293,7 +1663,7 @@ private fun ConsolidatedProductRow(
                 color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
-                    "${formatQty(row.total)} unidades",
+                    qtyLabel(row.total),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1320,7 +1690,7 @@ private fun ConsolidatedProductRow(
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        formatQty(qty) + " unidades",
+                        qtyLabel(qty),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface

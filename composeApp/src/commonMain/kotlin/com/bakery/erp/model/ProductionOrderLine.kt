@@ -25,6 +25,19 @@ data class ProductionOrderLine(
      */
     val rainBumpUnits: Int = 0,
     /**
+     * Unidades (con signo) que la encargada de la planta sumó o quitó a esta línea para
+     * cerrar bandejas completas en el consolidado (ver `model/TrayRounding.kt`). Igual que
+     * [rainBumpUnits], se resta al guardar la muestra del patrón: no es lo que la tienda
+     * quiso pedir, y sin restarlo la sugerencia de la semana siguiente vendría redondeada.
+     */
+    val trayRoundingUnits: Int = 0,
+    /**
+     * Trabajo de planta (ver `model/PlantTask.kt`): pirujo con ajo de la tienda, sacar miga.
+     * Vacío = pan normal. Se guarda en la línea porque el despacho lo lee sin el catálogo: estas
+     * líneas no viajan en nota, se quedan en la planta.
+     */
+    val plantTask: String = "",
+    /**
      * Cuántas de [requestedQuantity] necesita la sucursal en el **primer viaje**
      * (el pan que sale temprano). `null` = "repartilo como quieras", que es el
      * caso normal y no le agrega ninguna fricción al pedido de todos los días.

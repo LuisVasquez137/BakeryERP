@@ -114,6 +114,7 @@ class FirebaseProductRepositoryJs(
             "shelfLife" to shelfLife,
             "storageType" to storageType,
             "unitsPerTray" to unitsPerTray,
+            "unitsPerStrip" to unitsPerStrip,
             "crustColor" to characteristics.crustColor,
             "crumbColor" to characteristics.crumbColor,
             "texture" to characteristics.texture,
@@ -167,6 +168,9 @@ class FirebaseProductRepositoryJs(
             "portionOfProductName" to portionOfProductName,
             "portionsPerWhole" to portionsPerWhole,
             "isMadeForStock" to isMadeForStock,
+            "madeFromWaste" to madeFromWaste,
+            "restockReminderBelow" to restockReminderBelow,
+            "restockSenderDecides" to restockSenderDecides,
             "plantStockMinimum" to plantStockMinimum,
             "productionArea" to productionArea,
             "pitaColor" to pitaColor,
@@ -192,6 +196,7 @@ class FirebaseProductRepositoryJs(
         shelfLife = get<Long?>("shelfLife")?.toInt(),
         storageType = get<String?>("storageType"),
         unitsPerTray = runCatching { get<Long?>("unitsPerTray")?.toInt() }.getOrNull() ?: 0,
+        unitsPerStrip = runCatching { get<Long?>("unitsPerStrip")?.toInt() }.getOrNull() ?: 0,
         characteristics = ProductCharacteristics(
             crustColor = get<String?>("crustColor"),
             crumbColor = get<String?>("crumbColor"),
@@ -280,6 +285,10 @@ class FirebaseProductRepositoryJs(
         portionOfProductName = runCatching { get<String?>("portionOfProductName") }.getOrNull() ?: "",
         portionsPerWhole = runCatching { get<Long?>("portionsPerWhole")?.toInt() }.getOrNull() ?: 0,
         isMadeForStock = runCatching { get<Boolean?>("isMadeForStock") }.getOrNull() ?: false,
+        madeFromWaste = runCatching { get<Boolean?>("madeFromWaste") }.getOrNull() ?: false,
+        restockReminderBelow = runCatching { get<Double?>("restockReminderBelow") }.getOrNull()
+            ?: runCatching { get<Long?>("restockReminderBelow")?.toDouble() }.getOrNull() ?: 0.0,
+        restockSenderDecides = runCatching { get<Boolean?>("restockSenderDecides") }.getOrNull() ?: false,
         productionArea = ProductionArea.normalize(runCatching { get<String?>("productionArea") }.getOrNull()),
         pitaColor = com.bakery.erp.model.PitaColor.normalize(runCatching { get<String?>("pitaColor") }.getOrNull()),
         // La web guarda 20.0 como entero; se lee de las dos formas.

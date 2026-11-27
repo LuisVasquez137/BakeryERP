@@ -66,6 +66,7 @@ import com.bakery.erp.model.recipeUnitsFor
 import com.bakery.erp.model.presentationsLabel
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.util.fmtTrim
+import com.bakery.erp.util.formatBakerWeight
 import com.bakery.erp.model.RecipeStep
 import com.bakery.erp.model.RecipeYield
 import com.bakery.erp.presentation.auth.AuthViewModel
@@ -314,6 +315,29 @@ fun RecipeDetailScreen(
                             }
                             Spacer(Modifier.height(6.dp))
                         }
+                    }
+
+                    // ── Otros productos que llevan parte de esta masa ────────
+                    // (`Product.doughFillings`: marmoleado mitad vainilla/mitad
+                    // chocolate, bolita de Suave del Pan de Capa). No van en
+                    // "Produce" a propósito: ahí contarían su peso dos veces.
+                    val fillingUsers = productState.productList.mapNotNull { p ->
+                        p.doughFillings.firstOrNull { it.recipeId == recipe.id }?.let { p to it.rawWeightGrams }
+                    }
+                    if (fillingUsers.isNotEmpty()) {
+                        Spacer(Modifier.height(if (isLarge) 16.dp else 8.dp))
+                        DetailSection("También usan esta masa", isLarge)
+                        Text(
+                            fillingUsers.joinToString { (p, grams) -> "${p.name} (${formatBakerWeight(grams)})" },
+                            style = if (isLarge) MaterialTheme.typography.bodyLarge
+                                    else MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Su masa principal es otra receta; de esta llevan esa porción.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     // ── Notas ────────────────────────────────────────────────

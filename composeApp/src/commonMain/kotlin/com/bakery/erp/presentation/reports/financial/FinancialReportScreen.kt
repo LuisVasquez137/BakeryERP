@@ -153,6 +153,8 @@ fun FinancialReportScreen(
                                 PnLLine("Regalos desde la caja (a costo)", -state.stock.courtesyValue)
                             if (state.stock.staffBreadValue > 0.004)
                                 PnLLine("Pan de colaboradores (a costo)", -state.stock.staffBreadValue)
+                            if (state.stock.tastingValue > 0.004)
+                                PnLLine("Degustación / promoción (a costo)", -state.stock.tastingValue)
                             PnLLine("Gastos operativos",  -state.expenses.total)
                             PnLLine("Planilla (costo patronal)", -state.payroll.totalEmployerCost)
                             Spacer(Modifier.height(8.dp))

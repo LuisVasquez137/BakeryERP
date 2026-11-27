@@ -62,4 +62,32 @@ class CreditAccountTest {
         assertEquals(2.75, employeeCashDiscount(lines, percents))
         assertEquals(0.0, employeeCashDiscount(listOf("pan" to 5.0), percents))
     }
+
+    @Test
+    fun faltanteMultaYValeSonCargosQueLaPlanillaDescuenta() {
+        val movements = listOf(
+            CreditMovement(id = "f", accountId = "a", type = CreditMovementType.CASH_SHORTAGE, amount = 35.0, createdAt = 1),
+            CreditMovement(id = "m", accountId = "a", type = CreditMovementType.FINE, amount = 25.0, createdAt = 2),
+            CreditMovement(id = "v", accountId = "a", type = CreditMovementType.VOUCHER, amount = 50.0, createdAt = 3),
+            CreditMovement(id = "p", accountId = "a", type = CreditMovementType.PAYROLL_DEDUCTION, amount = -110.0, createdAt = 4)
+        )
+        assertEquals(true, movements.take(3).all { it.isCharge })
+        assertEquals(0.0, creditBalanceOf(movements))
+        assertEquals(emptyList(), openCharges(movements))
+    }
+
+    @Test
+    fun faltanteDeUnaCajaTieneIdFijoPorTurno() {
+        assertEquals("shortage_s1", cashShortageMovementId("s1"))
+    }
+
+    @Test
+    fun cargoAColaboradorPideMontoMotivoYNoPasaDelFaltante() {
+        assertEquals(null, employeeChargeProblem(20.0, "llegó tarde"))
+        assertEquals(true, employeeChargeProblem(null, "x") != null)
+        assertEquals(true, employeeChargeProblem(0.0, "x") != null)
+        assertEquals(true, employeeChargeProblem(20.0, "  ".trim()) != null)
+        assertEquals(null, employeeChargeProblem(35.0, "faltante", maxAmount = 35.0))
+        assertEquals(true, employeeChargeProblem(40.0, "faltante", maxAmount = 35.0) != null)
+    }
 }

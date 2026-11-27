@@ -578,7 +578,8 @@ fun BranchFormScreen(
                     Text(
                         text = "Solo aplica cuando la planta reparte el día en dos turnos. Si esta " +
                             "sucursal abre tarde o cierra temprano, elige un solo viaje: su pedido " +
-                            "no se reparte y va completo en ese viaje.",
+                            "no se reparte y va completo en ese viaje. Lo que la planta hornee en " +
+                            "el otro turno se le junta: recibe un solo despacho con el pan de los dos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

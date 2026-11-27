@@ -152,6 +152,8 @@ data class POSUiState(
     val isHoldBusy: Boolean = false,
     /** Cortando un pastel en porciones ("Porcionar pastel"). */
     val isPortioning: Boolean = false,
+    /** Guardando "Embolsar miga". */
+    val isBagging: Boolean = false,
     /**
      * Porción recién metida al carrito sin existencias suficientes pero con enteros en la
      * tienda: el POS pregunta si se corta uno. Ver `shouldOfferPortioning`.
@@ -2048,6 +2050,80 @@ class POSViewModel(
     }
 
     /**
+     * "Embolsar miga" (nov 2026): servicio al cliente anota cuántas bolsas llenó con la miga que
+     * sacó la planta (`model/PlantTask.kt`). Es el único momento en que la miga entra al
+     * inventario: el panadero la tuesta y la muele pero no la embolsa. A costo 0 porque el pan
+     * desabrido ya se perdió como merma; cargarle costo lo contaría dos veces. TRANSFORMACION
+     * porque eso es: merma convertida en producto.
+     */
+    fun bagFromWaste(companyId: String, product: Product, bags: Double, currentUser: User) {
+        if (!requireOnline("embolsar miga")) return
+        val st = _uiState.value
+        val branch = st.branch ?: return
+        if (st.isBagging || bags <= 0.0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBagging = true) }
+            runCatching {
+                finishedStockRepository.applyMovement(
+                    companyId,
+                    com.bakery.erp.model.FinishedStockMovement(
+                        productId = product.id,
+                        productName = product.name,
+                        branchId = branch.id,
+                        branchName = branch.name,
+                        type = com.bakery.erp.model.FinishedMovementType.TRANSFORMACION,
+                        quantity = bags,
+                        referenceType = com.bakery.erp.model.FinishedMovementReference.TRANSFORMATION,
+                        reason = "Miga embolsada (de la merma)",
+                        unitPriceAtMovement = 0.0,
+                        createdByUserId = currentUser.id,
+                        createdByUserName = currentUser.displayName.ifBlank { currentUser.email },
+                        createdAt = kotlin.time.Clock.System.now().toEpochMilliseconds()
+                    )
+                )
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(isBagging = false, notice = "${bags.toInt()} × ${product.name} al inventario")
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(isBagging = false, error = e.message ?: "No se pudo guardar la miga") }
+            }
+        }
+    }
+
+    /**
+     * "Embolsar pan tostado" (24 nov 2026): servicio al cliente anota cuántos moldes tostó la
+     * planta y cuántas bolsas llenó. Es el momento en que se transforma (−moldes al costo, +bolsas):
+     * el panadero tuesta pero no empaca (`Product.bagsAtCounter`). Mismo camino que el diálogo
+     * Transformar del inventario; no deja usar más moldes de los que hay.
+     */
+    fun bagTransformed(companyId: String, product: Product, sourceUnits: Double, bags: Double, currentUser: User) {
+        if (!requireOnline("embolsar")) return
+        val st = _uiState.value
+        val branch = st.branch ?: return
+        if (st.isBagging || sourceUnits <= 0.0 || bags <= 0.0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBagging = true) }
+            runCatching {
+                com.bakery.erp.domain.runTransformation(
+                    finishedStockRepository, ingredientRepository, companyId, product,
+                    branch.id, branch.name, sourceUnits, bags, "Embolsado en caja", currentUser
+                )
+            }.onSuccess { warnings ->
+                _uiState.update {
+                    it.copy(
+                        isBagging = false,
+                        notice = "${bags.toInt()} × ${product.name} al inventario (${sourceUnits.toInt()} ${product.transformFromProductName} usados)" +
+                            if (warnings.isEmpty()) "" else ". " + warnings.joinToString(" ")
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update { it.copy(isBagging = false, error = e.message ?: "No se pudo embolsar") }
+            }
+        }
+    }
+
+    /**
      * Lo del POS que necesita internet (ver confirmSale). Sin conexión avisa y devuelve false;
      * así no se queda girando esperando una respuesta que no va a llegar.
      */
@@ -2143,7 +2219,14 @@ class POSViewModel(
         val saleId = saleIds.first()
         viewModelScope.launch {
             val progress = runCatching {
-                withTimeoutOrNull(INVOICE_WAIT_MS) { felRepository.certifySales(companyId, saleIds, request) }
+                withTimeoutOrNull(INVOICE_WAIT_MS) {
+                    // La venta de pan sube en segundo plano (el cobro no espera al servidor). Si
+                    // se pide la factura antes de que llegue, el servidor no la encuentra y la
+                    // llamada falla: el barrido terminaba facturando solo la cuenta del
+                    // restaurante (26 nov 2026). Se espera a que no quede ninguna por subir.
+                    ConnectionStatus.pendingSales.first { it == 0 }
+                    felRepository.certifySales(companyId, saleIds, request)
+                }
             }.fold(
                 onSuccess = { r ->
                     if (r == null) InvoiceProgress(saleId, FelInvoiceStatus.PENDIENTE,

@@ -259,7 +259,15 @@ dispositivo):
   la ficha: `CreditViewModel` arma `employeeBranchByAccountId` al cargar.
 - El dueño, o quien tenga `VIEW_ALL_BRANCHES`, ve a todos. Clientes e instituciones salen
   siempre.
-- **Lo que debe un colaborador lo ve él y quien tenga `MANAGE_CREDIT_ACCOUNTS`**
+- **26 nov 2026: lo que debe un colaborador lo ve SOLO el dueño (OWNER) y él mismo**
+  (`seesEmployeeBalances`), aunque la encargada tenga `MANAGE_CREDIT_ACCOUNTS`: caja (fiar, adelanto
+  —ya no dice "Ya debe"—, descuento, y la lista de "Cobrar crédito"; al escoger a la persona sí se ve
+  lo que debe, para cobrarle), acceso directo "Apuntar a colaborador", pestaña Colaboradores de
+  Créditos (escondida), antigüedad y "Cuentas del equipo" (solo dueño). Mismo día: se quitaron
+  `MANAGE_EMPLOYEES` y `VIEW_EMPLOYEE_*` a todos los que no son dueño
+  (`functions/tools/revoke-employee-profile-access.js`); el "Marcar" del Inicio ahora sale en las
+  tablets (`isDeviceAccount`) en vez de colgar de `MANAGE_EMPLOYEES`.
+- (Antes) **Lo que debe un colaborador lo ve él y quien tenga `MANAGE_CREDIT_ACCOUNTS`**
   (`showsCreditBalance`). En los buscadores de fiar, adelanto y descuento no aparece el "Debe Q"
   de una compañera. En "Cobrar crédito" sí se ve, porque hay que saber cuánto cobrar.
 - **"Mi cuenta"** está en el Inicio para todos menos el dueño (`MyCreditAccountScreen`, ruta
@@ -297,6 +305,30 @@ dispositivo):
   saldo de la cuenta en planillas nuevas. Al quedar **PAID** escribe un PAYROLL_DEDUCTION con id
   fijo `payroll_<payrollId>` (`syncPayrollCreditDeduction`): corregirla reescribe el mismo
   renglón, volverla a borrador o borrarla lo quita. `savePayroll` ahora devuelve el registro.
+- **Faltantes, multas y vales (26 nov 2026, pedido del dueño, sin probar en dispositivo)**: tres
+  cargos nuevos de colaborador (`CASH_SHORTAGE`, `FINE`, `VOUCHER`, en
+  `CreditMovementType.employeeChargeTypes`). Son cargos como cualquier otro: suben el saldo y la
+  planilla los descuenta con "Créditos, vales y multas" (`PayrollRecord.advances`). Permiso nuevo
+  `CHARGE_EMPLOYEE_DEBTS` (grupo Créditos); `MANAGE_CREDIT_ACCOUNTS` también puede.
+  - **Al cerrar caja con faltante** (`CloseShortageDialog`, después de "Sí, cerrar"; decisión del
+    dueño 26 nov): tres salidas y nada más. (1) "Lo va a pagar": vuelve al conteo, sin cerrar, para
+    que meta el dinero y vuelva a contar. (2) "Apuntárselo a <quien abrió la caja> y cerrar": todo
+    el faltante a `openedByEmployeeId`; no se escoge a otra persona al cerrar. (3) "Dejarlo
+    pendiente y cerrar". El cargo se escribe DESPUÉS del cierre: si falla no se deshace el cierre.
+  - **Después, desde el detalle de la caja cerrada** (`ShortageChargeStatus`): dice a quién se
+    apuntó o, con permiso, "Apuntar a un colaborador" (a quien sea de la sucursal y por el monto
+    que sea hasta el faltante: p. ej. otra persona cobró en esa caja). O se deja como faltante.
+  - **Un solo camino**: `CashSessionViewModel.writeShortageCharge`, id fijo
+    `shortage_<sessionId>` (`cashShortageMovementId`). Si ya existe se respeta: cambiar persona o
+    monto = ajuste en la cuenta (no se reescribe el estado de cuenta). La caja sigue registrando
+    su diferencia igual; el cargo no la toca.
+  - **Acceso directo "Apuntar a colaborador"** (Inicio → Ventas, `EmployeeChargeQuickScreen`,
+    ruta `credit/charge`, `CHARGE_EMPLOYEE_DEBTS` o `MANAGE_CREDIT_ACCOUNTS`): lista de colaboradores
+    con buscador, toque → mismo diálogo. Es para la encargada, que no entra a la ficha. Solo los de
+    sus sucursales (`user.branchIds`; dueño / `VIEW_ALL_BRANCHES` ven a todos); el "Debe Q" solo con
+    `MANAGE_CREDIT_ACCOUNTS`.
+  - **Multa / vale / faltante a mano**: botón "Apuntar faltante, multa o vale" en la cuenta del
+    colaborador (Créditos y pestaña Créditos de su ficha), motivo obligatorio (lo ve en "Mi cuenta").
 - Administración (`MANAGE_CREDIT_ACCOUNTS`, módulo "Créditos" en Ventas): cuentas, pagos por
   transferencia, ajustes y adelantos de caja general. La ficha del colaborador tiene la pestaña
   "Créditos" con el mismo `CreditAccountPanel`.
@@ -871,6 +903,15 @@ lleva cada platillo. La cocina no anota nada.
   colaborador no es dinero). Movimiento `CONSUMO_RESTAURANTE` a costo con id fijo del conteo,
   `BreadCountLine.restaurantBread`, y en el cuadre del grupo una fila "Platillos del restaurante".
   Tests: `RestaurantGroupBreadTest`, `restaurantBread.test.js`.
+- **Degustación / promoción (nov 2026)**: `CounterRemovalKind.TASTING`. Caso: paches pequeños
+  (3 de 1 grande) para dar a probar los tamales navideños en todas las sucursales. Se pide como
+  pache grande normal (50 grandes = 150 pequeños; masa y relleno escalan igual) y en la tienda se
+  saca por aquí. **A costo, sin cuota de regalos**: la cuota vigila a la cajera regalando, y una
+  promoción del dueño la ensuciaba (y la bloqueaba: 50 × Q11). Solo con el permiso sensible
+  `GIVE_TASTING_SAMPLES` (la opción ni aparece sin él; el VM lo vuelve a revisar) y con nota
+  obligatoria. Kardex `FinishedMovementType.DEGUSTACION`; `StockMovementSummary.tastingValue` lo
+  resta en el P&L como renglón propio "Degustación / promoción (a costo)". Las reglas no validan
+  `kind`, así que no hubo que publicarlas.
 
 
 ---

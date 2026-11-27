@@ -152,14 +152,19 @@ fun DeliveryRunScreen(
                         }
                         val showShiftChip = distinctShifts.size > 1
 
+                        // Una parada por sucursal: las notas de los dos turnos que van a la
+                        // misma tienda en este camión se entregan juntas (model/MergedShipment.kt).
+                        val stops = remember(state.notesForSelectedRun) {
+                            com.bakery.erp.model.groupRunStops(state.notesForSelectedRun).map { it.display }
+                        }
                         Text(
-                            "Paradas (${state.notesForSelectedRun.size})",
+                            "Paradas (${stops.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = DeepSeaBlue
                         )
                         Spacer(Modifier.height(6.dp))
-                        state.notesForSelectedRun.forEach { note ->
+                        stops.forEach { note ->
                             StopCard(
                                 note = note,
                                 canSeeValue = canSeeValue,

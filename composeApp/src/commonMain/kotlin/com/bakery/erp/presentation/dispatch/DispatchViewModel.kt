@@ -33,6 +33,8 @@ import com.bakery.erp.model.isSelfDispatch
 import com.bakery.erp.model.plantRemainderFor
 import com.bakery.erp.model.plantRemainderReason
 import com.bakery.erp.model.canAccessBranch
+import com.bakery.erp.model.shipmentKey
+import com.bakery.erp.model.splitBasketsArrived
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -81,7 +83,12 @@ data class DispatchUiState(
      * Se acusa con un diálogo fijo con "Reintentar" en la misma pantalla —antes era un
      * snackbar que se iba solo y la nota quedaba "recibida" sin pan (Bombero, 17 nov).
      */
-    val receptionFailure: ReceptionFailure? = null
+    val receptionFailure: ReceptionFailure? = null,
+    /**
+     * Las notas del envío que se está recibiendo, con sus líneas (ver model/MergedShipment.kt).
+     * Una sola nota en el caso normal; las de los dos turnos si la sucursal recibe en un viaje.
+     */
+    val receptionGroup: List<DispatchNote> = emptyList()
 )
 
 /**
@@ -142,6 +149,11 @@ data class PackingMatrixUiState(
      */
     val shortfallFromEarlierShifts: Map<String, ShiftShortfall> = emptyMap(),
     /**
+     * Lo que un turno anterior ya empacó para una sucursal que recibe todo en un solo
+     * despacho (Pacajá): sale en el mismo camión que lo de este turno.
+     */
+    val earlierShipmentParts: List<EarlierShipmentPart> = emptyList(),
+    /**
      * Orden en que la planta quiere ver las sucursales al empacar
      * ([Branch.dispatchBranchOrder]). Vacío = alfabético. Se guarda en la planta y
      * no en el dispositivo: es el orden físico en que se arman las canastas.
@@ -157,6 +169,17 @@ data class PackingMatrixUiState(
     val isPulling: Boolean = false,
     /** Acuse de lo que se acaba de pasar a la tienda. */
     val lastPullSummary: String? = null
+)
+
+/** La parte de un envío que empacó un turno anterior (ver [PackingMatrixUiState.earlierShipmentParts]). */
+data class EarlierShipmentPart(
+    val destinationBranchId: String,
+    val destinationBranchName: String,
+    val shiftName: String,
+    val status: String,
+    /** (producto, empacado). */
+    val lines: List<Pair<String, Double>>,
+    val basketsSent: Int
 )
 
 /** Unidades que un viaje anterior del día dejó debiendo, con el motivo que se anotó. */
@@ -275,22 +298,74 @@ class DispatchViewModel(
         }
     }
 
+    // ── Recepción por envío (ver model/MergedShipment.kt) ─────────────────────
+    //
+    // La pantalla de recepción trabaja siempre con un ENVÍO: las notas de la misma planta y
+    // el mismo día para una sucursal que recibe en un solo viaje (Pacajá), o la nota sola en
+    // cualquier otro caso. Un solo camino para los dos: cada nota se sigue firmando y
+    // confirmando con su propia llamada al repositorio.
+
+    /** Carga la nota y las demás de su envío. [DispatchUiState.receptionGroup] queda con todas. */
+    fun loadReceptionGroup(companyId: String, noteId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDetailLoading = true, error = null) }
+            runCatching { fetchReceptionGroup(companyId, noteId) }
+                .onSuccess { (note, group) ->
+                    _uiState.update { it.copy(isDetailLoading = false, selectedNote = note, receptionGroup = group) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isDetailLoading = false, error = err.message) }
+                }
+        }
+    }
+
+    private suspend fun fetchReceptionGroup(companyId: String, noteId: String): Pair<DispatchNote?, List<DispatchNote>> {
+        val note = repository.getNote(companyId, noteId) ?: return null to emptyList()
+        val onlyTrip = runCatching {
+            branchRepository.getBranch(companyId, note.destinationBranchId)?.receivesOnlyInTrip
+        }.getOrNull() ?: com.bakery.erp.model.DISPATCH_TRIP_BOTH
+        val key = note.shipmentKey(onlyTrip) ?: return note to listOf(note)
+        val (from, until) = dayBounds(note.productionDate)
+        // Si no se pueden leer las demás, se recibe la nota sola: es lo de siempre, no se pierde nada.
+        val siblings = runCatching {
+            repository.getNotesForDestination(companyId, note.destinationBranchId, from, until + 1)
+        }.getOrNull() ?: return note to listOf(note)
+        val members = siblings.filter { it.shipmentKey(onlyTrip) == key }.sortedBy { it.createdAt }
+        return note to members.ifEmpty { listOf(note) }
+    }
+
+    private suspend fun autoCompleteRunsOf(companyId: String, noteIds: List<String>) {
+        noteIds.mapNotNull { id -> runCatching { repository.getNote(companyId, id) }.getOrNull()?.deliveryRunId }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { runId -> runCatching { deliveryRepository.tryAutoCompleteRun(companyId, runId) } }
+    }
+
+    /**
+     * Paso 1 del envío: firma la llegada de cada nota en camino.
+     *
+     * @param linesByNote líneas con `lineArrivedConfirmedAt` puesto, por nota.
+     * @param basketsReceived canastas que llegaron en TOTAL; se reparten con [splitBasketsArrived].
+     */
     fun acknowledgeArrival(
         companyId: String,
-        noteId: String,
-        lines: List<DispatchNoteLine>,
+        anchorNoteId: String,
+        linesByNote: Map<String, List<DispatchNoteLine>>,
         currentUser: User,
         basketsReceived: Int? = null
     ) {
+        val members = _uiState.value.receptionGroup.filter { it.status == DispatchStatus.IN_TRANSIT && it.id in linesByNote }
+        if (members.isEmpty()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {
-                repository.acknowledgeArrival(companyId, noteId, lines, currentUser, basketsReceived)
+                val baskets = basketsReceived?.let { splitBasketsArrived(members.map { m -> m.basketsSent }, it) }
+                members.forEachIndexed { i, m ->
+                    val b = baskets?.get(i)?.takeIf { v -> m.basketsSent > 0 || v > 0 }
+                    repository.acknowledgeArrival(companyId, m.id, linesByNote.getValue(m.id), currentUser, b)
+                }
                 // Auto-cierre del run: el repartidor cumplió su parte al reportar llegada.
-                val noteFresh = repository.getNote(companyId, noteId)
-                noteFresh?.deliveryRunId
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { runCatching { deliveryRepository.tryAutoCompleteRun(companyId, it) } }
+                autoCompleteRunsOf(companyId, members.map { it.id })
             }.onSuccess {
                 // No marcamos isSaved para que la pantalla siga abierta y muestre el
                 // paso 2 (conteo) en lugar de navegar atrás.
@@ -300,9 +375,11 @@ class DispatchViewModel(
                         lastReceptionSummary = "Llegada reportada. Cuenta el pan con calma y cierra el conteo después."
                     )
                 }
-                loadNoteDetail(companyId, noteId)
+                loadReceptionGroup(companyId, anchorNoteId)
             }.onFailure { err ->
+                // Si a medias se firmó una y la otra no, recargar muestra lo que falta.
                 _uiState.update { it.copy(isLoading = false, error = err.message) }
+                loadReceptionGroup(companyId, anchorNoteId)
             }
         }
     }
@@ -339,31 +416,42 @@ class DispatchViewModel(
         }
     }
 
+    /**
+     * Paso 2 del envío: cierra el conteo de cada nota con sus líneas. Cada nota va por
+     * `repository.confirmReception` (encabezado antes que stock, ids fijos), así un reintento
+     * sobre el envío completo solo termina lo que falte: la que ya quedó recibida no se vuelve
+     * a contar.
+     *
+     * @param anchorNoteId la nota con la que se abrió la pantalla; los acuses van a su nombre.
+     */
     fun confirmReception(
         companyId: String,
-        noteId: String,
-        lines: List<DispatchNoteLine>,
+        anchorNoteId: String,
+        linesByNote: Map<String, List<DispatchNoteLine>>,
         currentUser: User
     ) {
+        if (linesByNote.isEmpty()) return
         viewModelScope.launch {
-            lastReceptionLines[noteId] = lines
-            inFlightReceptions += noteId
+            linesByNote.forEach { (id, lines) -> lastReceptionLines[id] = lines }
+            inFlightReceptions += linesByNote.keys
             _uiState.update { it.copy(isLoading = true, error = null, receptionFailure = null) }
             runCatching {
                 // El overlay se queda puesto hasta que el repositorio VERIFICÓ que todo el pan
                 // está en el Kardex. Un tropiezo de red se reintenta solo una vez; si la nota
                 // ya quedó "recibida", el reintento solo completa lo que falte (ids fijos).
-                runCatching { repository.confirmReception(companyId, noteId, lines, currentUser) }
-                    .recoverCatching { repository.confirmReception(companyId, noteId, lines, currentUser) }
-                    .getOrThrow()
+                // Se sigue con las demás aunque una falle: lo que sí entró, entró.
+                val failures = linesByNote.mapNotNull { (id, lines) ->
+                    runCatching { repository.confirmReception(companyId, id, lines, currentUser) }
+                        .recoverCatching { repository.confirmReception(companyId, id, lines, currentUser) }
+                        .exceptionOrNull()?.let { id to it }
+                }
                 // Auto-cierre del run si todas sus notas ya están terminales.
-                val noteFresh = repository.getNote(companyId, noteId)
-                noteFresh?.deliveryRunId
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { runCatching { deliveryRepository.tryAutoCompleteRun(companyId, it) } }
-                noteFresh
-            }.also { inFlightReceptions -= noteId }.onSuccess { noteFresh ->
-                lastReceptionLines.remove(noteId)
+                autoCompleteRunsOf(companyId, linesByNote.keys.toList())
+                failures.firstOrNull()?.let { throw it.second }
+                fetchReceptionGroup(companyId, anchorNoteId)
+            }.also { inFlightReceptions -= linesByNote.keys }.onSuccess { (noteFresh, group) ->
+                linesByNote.keys.forEach { lastReceptionLines.remove(it) }
+                val lines = linesByNote.values.flatten()
                 val short = lines.count { it.discrepancyType != null }
                 val counted = lines.filter { it.receivedQuantity > 0 }
                 // La nota recargada se devuelve DESDE el bloque protegido y se aplica en
@@ -372,37 +460,40 @@ class DispatchViewModel(
                 // de poner `isLoading = false`: el overlay se iba, la pantalla volvía a
                 // dibujar el formulario de conteo un par de segundos y recién entonces
                 // aparecía el acuse. Quien acababa de contar veía su lista otra vez y
-                // leía que no había pasado nada. El viaje además ya estaba hecho —
-                // `noteFresh` se lee arriba para decidir el auto-cierre de la hoja.
+                // leía que no había pasado nada.
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isSaved = true,
                         selectedNote = noteFresh ?: it.selectedNote,
+                        receptionGroup = group.ifEmpty { it.receptionGroup },
                         lastReceptionSummary = if (short == 0) "Recepción confirmada sin discrepancias"
                                                 else "Recepción confirmada con $short discrepancia(s)",
                         receptionResult = ReceptionResult(
-                            noteId = noteId,
+                            noteId = anchorNoteId,
                             destinationBranchName = (noteFresh ?: it.selectedNote)
                                 ?.destinationBranchName.orEmpty(),
                             unitsReceived = counted.sumOf { l -> l.receivedQuantity },
-                            productCount = counted.size,
+                            productCount = counted.map { l -> l.productId }.distinct().size,
                             discrepancyCount = short
                         )
                     )
                 }
             }.onFailure { err ->
-                // La nota recargada dice si el encabezado alcanzó a guardarse: eso cambia
+                // El envío recargado dice qué encabezados alcanzaron a guardarse: eso cambia
                 // el mensaje (contar otra vez vs. solo reintentar el ingreso).
-                val fresh = runCatching { repository.getNote(companyId, noteId) }.getOrNull()
-                val saved = fresh != null && DispatchStatus.isTerminal(fresh.status)
-                if (saved) failedHereReceptions += noteId
+                val (fresh, group) = runCatching { fetchReceptionGroup(companyId, anchorNoteId) }
+                    .getOrDefault(null to emptyList())
+                val counted = group.filter { it.id in linesByNote.keys }
+                val saved = counted.isNotEmpty() && counted.all { DispatchStatus.isTerminal(it.status) }
+                if (saved) failedHereReceptions += linesByNote.keys
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         selectedNote = fresh ?: it.selectedNote,
+                        receptionGroup = group.ifEmpty { it.receptionGroup },
                         receptionFailure = ReceptionFailure(
-                            noteId = noteId,
+                            noteId = anchorNoteId,
                             message = (if (saved)
                                 "El conteo quedó guardado, pero el pan no terminó de entrar al " +
                                     "inventario. No lo vuelvas a contar: revisa el internet y toca " +
@@ -494,11 +585,14 @@ class DispatchViewModel(
      * pendiente. Sobre una nota ya recibida el repositorio ignora las líneas y solo
      * completa los ingresos que falten.
      */
-    fun retryReception(companyId: String, noteId: String, currentUser: User) {
-        val lines = lastReceptionLines[noteId]
-            ?: _uiState.value.selectedNote?.takeIf { it.id == noteId }?.lines
-            ?: emptyList()
-        confirmReception(companyId, noteId, lines, currentUser)
+    fun retryReception(companyId: String, anchorNoteId: String, currentUser: User) {
+        // Las del envío que siguen sin cerrar o con el pan a medio entrar. Las que ya
+        // quedaron bien no se tocan.
+        val pending = _uiState.value.receptionGroup.filter {
+            it.stockPending || it.status == DispatchStatus.IN_TRANSIT || it.status == DispatchStatus.ARRIVED
+        }.ifEmpty { listOfNotNull(_uiState.value.selectedNote?.takeIf { it.id == anchorNoteId }) }
+        val linesByNote = pending.associate { n -> n.id to (lastReceptionLines[n.id] ?: n.lines) }
+        confirmReception(companyId, anchorNoteId, linesByNote, currentUser)
     }
 
     fun clearReceptionFailure() { _uiState.update { it.copy(receptionFailure = null) } }
@@ -1282,7 +1376,7 @@ class DispatchViewModel(
         val s = _packingState.value
         val currentIndex = s.shifts.indexOfFirst { it.id == s.shiftId }
         if (currentIndex <= 0) {
-            _packingState.update { it.copy(shortfallFromEarlierShifts = emptyMap()) }
+            _packingState.update { it.copy(shortfallFromEarlierShifts = emptyMap(), earlierShipmentParts = emptyList()) }
             return
         }
         val earlierShiftIds = s.shifts.take(currentIndex).map { it.id }.toSet()
@@ -1315,8 +1409,34 @@ class DispatchViewModel(
                 )
             }
         }
-        _packingState.update { it.copy(shortfallFromEarlierShifts = result) }
+        // Sucursales que reciben en un solo viaje: lo de un turno anterior viaja en el mismo
+        // despacho que lo que se empaca ahora (model/MergedShipment.kt). Se muestra para que
+        // quien arma las canastas vea el envío completo antes de cerrar.
+        val onlyTrip = restrictedTripByBranch(companyId)
+        val parts = notes.filter { header ->
+            header.destinationBranchId != header.originBranchId &&
+                header.shipmentKey(onlyTrip[header.destinationBranchId] ?: com.bakery.erp.model.DISPATCH_TRIP_BOTH) != null
+        }.mapNotNull { header ->
+            val full = runCatching { repository.getNote(companyId, header.id) }.getOrNull() ?: return@mapNotNull null
+            EarlierShipmentPart(
+                destinationBranchId = full.destinationBranchId,
+                destinationBranchName = full.destinationBranchName,
+                shiftName = shiftNameById[full.shiftId] ?: full.shiftName,
+                status = full.status,
+                lines = full.lines.filter { it.packedQuantity > 0 }.map { it.productName to it.packedQuantity },
+                basketsSent = full.basketsSent
+            )
+        }
+        _packingState.update { it.copy(shortfallFromEarlierShifts = result, earlierShipmentParts = parts) }
     }
+
+    /** `branchId → receivesOnlyInTrip`, leído una vez por sesión (las sucursales casi no cambian). */
+    private var onlyTripCache: Map<String, Int>? = null
+    private suspend fun restrictedTripByBranch(companyId: String): Map<String, Int> =
+        onlyTripCache ?: runCatching { branchRepository.getBranches(companyId) }
+            .getOrNull()?.associate { it.id to it.receivesOnlyInTrip }
+            ?.also { onlyTripCache = it }
+            ?: emptyMap()
 
     private fun dayBounds(anchorMillis: Long): Pair<Long, Long> {
         val tz = TimeZone.currentSystemDefault()

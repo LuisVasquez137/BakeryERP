@@ -14,6 +14,8 @@ import com.bakery.erp.model.StockTransferItemKind
 import com.bakery.erp.model.StockTransferLine
 import com.bakery.erp.model.StockTransferStatus
 import com.bakery.erp.model.TransferLot
+import com.bakery.erp.model.decodePacks
+import com.bakery.erp.model.encodePacks
 import com.bakery.erp.model.lotsForReceived
 import com.bakery.erp.model.stockTransferReceiveError
 import com.bakery.erp.model.stockTransferRequestError
@@ -37,7 +39,7 @@ class FirebaseStockTransferRepository(
     private fun col(companyId: String) = firestore.collection("companies/$companyId/stockTransfers")
 
     override suspend fun request(companyId: String, transfer: StockTransfer): StockTransfer {
-        val lines = transfer.lines.filter { it.requestedQuantity > 0.0 }.map { it.copy(quantity = 0.0) }
+        val lines = transfer.lines.filter { it.requestedQuantity > 0.0 || it.senderDecides }.map { it.copy(quantity = 0.0) }
         val draft = transfer.copy(lines = lines)
         stockTransferRequestError(draft)?.let { throw IllegalStateException(it) }
         val saved = draft.copy(
@@ -58,7 +60,7 @@ class FirebaseStockTransferRepository(
             check(current.isRequested) { "Este pedido ya está ${StockTransferStatus.label(current.status).lowercase()}" }
         }
         // Las líneas pedidas se quedan aunque vayan en 0: la sucursal ve qué no le llegó.
-        val lines = transfer.lines.filter { it.quantity > 0.0 || it.requestedQuantity > 0.0 }
+        val lines = transfer.lines.filter { it.quantity > 0.0 || it.requestedQuantity > 0.0 || it.senderDecides }
         stockTransferSendError(transfer.copy(lines = lines))?.let { throw IllegalStateException(it) }
         val now = Clock.System.now().toEpochMilliseconds()
 
@@ -326,7 +328,12 @@ class FirebaseStockTransferRepository(
             "requestedByUserId" to requestedByUserId,
             "requestedByName" to requestedByName,
             "requestedAt" to requestedAt,
-            "lineRequestedQuantities" to lines.map { it.requestedQuantity }
+            "lineRequestedQuantities" to lines.map { it.requestedQuantity },
+            // 1/0 y no booleanos: la lista vuelve igual en Android y en la web.
+            "lineSenderDecides" to lines.map { if (it.senderDecides) 1.0 else 0.0 },
+            // Bolsas / cajitas como texto por línea (`encodePacks`); "" = en unidades.
+            "lineRequestedPacks" to lines.map { encodePacks(it.requestedPacks) },
+            "linePacks" to lines.map { encodePacks(it.packs) }
         )
     }
 
@@ -357,6 +364,9 @@ class FirebaseStockTransferRepository(
         val costs = numbers("lineUnitCosts")
         val received = numbers("lineReceivedQuantities")
         val requested = numbers("lineRequestedQuantities")
+        val senderDecides = numbers("lineSenderDecides")
+        val requestedPacks = strings("lineRequestedPacks")
+        val sentPacks = strings("linePacks")
         val lotLine = numbers("lotLineIndexes").map { it.toInt() }
         val lotExpiry = numbers("lotExpiries")
         val lotCode = strings("lotCodes")
@@ -388,7 +398,10 @@ class FirebaseStockTransferRepository(
                     unitCost = costs.getOrElse(i) { 0.0 },
                     receivedQuantity = received.getOrNull(i),
                     lots = lotsByLine[i].orEmpty(),
-                    requestedQuantity = requested.getOrElse(i) { 0.0 }
+                    requestedQuantity = requested.getOrElse(i) { 0.0 },
+                    senderDecides = senderDecides.getOrElse(i) { 0.0 } > 0.5,
+                    requestedPacks = decodePacks(requestedPacks.getOrElse(i) { "" }),
+                    packs = decodePacks(sentPacks.getOrElse(i) { "" })
                 )
             },
             note = str("note"),

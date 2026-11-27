@@ -84,7 +84,10 @@ private data class DraftLine(
     val text: String = "",
     /** Presentación elegida (solo insumos); "" = cantidad suelta en [looseUnit]. */
     val formatId: String = "",
-    val looseUnit: String = ""
+    val looseUnit: String = "",
+    /** Pan que va en bolsa / cajita: cuántas de cada presentación y sueltas (`model/PackCount.kt`). */
+    val packs: Map<String, Int> = emptyMap(),
+    val loose: Int = 0
 )
 
 /**
@@ -126,7 +129,14 @@ fun StockTransferFormScreen(
     val destination = state.branches.firstOrNull { it.id == destinationId }
 
     /** Cantidad en la unidad del stock, o null si no se puede convertir (no se manda un número inventado). */
+    fun packOptionsOf(d: DraftLine) =
+        if (d.kind == StockTransferItemKind.PRODUCT) state.packOptions[d.itemId].orEmpty() else emptyList()
     fun baseQuantity(d: DraftLine): Double? {
+        val options = packOptionsOf(d)
+        if (options.isNotEmpty()) {
+            return com.bakery.erp.model.packTotalUnits(com.bakery.erp.model.packCountsOf(options, d.packs), d.loose.toDouble())
+                .takeIf { it > 0.0 }
+        }
         val q = d.text.toDecimalOrNull()?.takeIf { it > 0.0 } ?: return null
         if (d.kind == StockTransferItemKind.PRODUCT) return q
         val ing = ingredientsById[d.itemId] ?: return null
@@ -151,8 +161,11 @@ fun StockTransferFormScreen(
             val unit = stockUnit(d)
             if (d.kind == StockTransferItemKind.PRODUCT) {
                 val p = productsById[d.itemId]
+                val packs = com.bakery.erp.model.packCountsOf(packOptionsOf(d), d.packs)
                 StockTransferLine(
                     kind = d.kind, itemId = d.itemId, itemName = d.name, unit = unit, quantity = qty,
+                    packs = packs,
+                    displayQuantity = if (packs.isEmpty()) "" else com.bakery.erp.model.packsLabel(packs, d.loose.toDouble()),
                     // El repositorio usa el costo promedio del origen; éste solo cuenta si no hay.
                     unitCost = p?.purchaseCost ?: 0.0
                 )
@@ -267,6 +280,7 @@ fun StockTransferFormScreen(
                         val qty = baseQuantity(d)
                         LineCard(
                             draft = d,
+                            packOptions = packOptionsOf(d),
                             ingredient = ingredientsById[d.itemId],
                             available = available(d),
                             stockUnit = stockUnit(d),
@@ -332,6 +346,7 @@ fun StockTransferFormScreen(
 @Composable
 private fun LineCard(
     draft: DraftLine,
+    packOptions: List<com.bakery.erp.model.PackOption> = emptyList(),
     ingredient: Ingredient?,
     available: Double,
     stockUnit: String,
@@ -370,7 +385,17 @@ private fun LineCard(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (packOptions.isNotEmpty()) {
+                // Embolsado en la planta: se manda por bolsa / cajita; entra en unidades.
+                com.bakery.erp.ui.PackStepperEditor(
+                    options = packOptions,
+                    counts = draft.packs,
+                    loose = draft.loose,
+                    onChange = { c, l -> onChange(draft.copy(packs = c, loose = l ?: 0)) },
+                    unitsName = draft.name.lowercase()
+                )
+                valueText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate) }
+            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = draft.text,
                     onValueChange = { v -> onChange(draft.copy(text = v.filter { it.isDigit() || it == '.' || it == ',' }.take(9))) },

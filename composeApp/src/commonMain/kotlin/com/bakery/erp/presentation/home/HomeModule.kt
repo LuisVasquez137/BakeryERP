@@ -30,6 +30,7 @@ enum class HomeModule(val title: String, val legacyTitles: Set<String> = emptySe
     INVENTARIO_TIENDA("Inventario tienda"),
     TRASLADOS("Traslados y solicitudes"),
     CONTEO_PAN("Conteo de pan"),
+    AUDITORIA_PAN("Auditoría del pan"),
 
     // Ventas
     PRODUCTOS("Productos"),
@@ -43,6 +44,7 @@ enum class HomeModule(val title: String, val legacyTitles: Set<String> = emptySe
     OFERTAS("Ofertas"),
     CREDITOS("Créditos"),
     CUENTAS_EQUIPO("Cuentas del equipo"),
+    APUNTAR_COLABORADOR("Apuntar a colaborador"),
     MI_CUENTA("Mi cuenta"),
 
     // Administración

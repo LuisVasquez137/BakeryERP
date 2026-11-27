@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
 import com.bakery.erp.util.fmt
 import com.bakery.erp.util.fmtTrim
 import com.bakery.erp.util.formatBakerWeight
@@ -116,35 +118,38 @@ fun ScaledRecipePanel(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp).padding(end = if (onClose != null) 32.dp else 0.dp)
+                    Row(
+                        modifier = Modifier.padding(16.dp).padding(end = if (onClose != null) 32.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            view.productName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            view.batchLabel
-                                ?: "${formatWeight(view.totalDoughGrams)} de masa total  ·  ${view.totalDoughGrams.fmt(0)} g",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.82f),
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                        // Paso a paso en un modal encima: va en la tarjeta de la masa porque es
-                        // lo primero que se ve, y no hay que bajar hasta el final de la tabla.
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                view.productName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                view.batchLabel
+                                    ?: "${formatWeight(view.totalDoughGrams)} de masa total  ·  ${view.totalDoughGrams.fmt(0)} g",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        // Instrucciones a la DERECHA del nombre, no debajo: debajo empujaba la
+                        // tabla de ingredientes hacia abajo y le quitaba alto a la receta.
                         if (view.steps.isNotEmpty()) {
                             Surface(
                                 onClick = { showSteps = true },
                                 shape = RoundedCornerShape(50),
-                                color = Color.White,
-                                modifier = Modifier.padding(top = 12.dp)
+                                color = Color.White
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.MenuBook,
@@ -153,10 +158,11 @@ fun ScaledRecipePanel(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        "Ver paso a paso (${view.steps.size})",
+                                        "Instrucciones (${view.steps.size})",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = PrimaryBlue
+                                        color = PrimaryBlue,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -398,7 +404,7 @@ private fun IngredientHeader(quantityTitle: String) {
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = PrimaryBlue,
-            modifier = Modifier.width(118.dp)
+            modifier = Modifier.width(QUANTITY_COLUMN_WIDTH)
         )
         Text(
             "Ingrediente",
@@ -416,12 +422,12 @@ private fun IngredientRow(row: ScaledRecipeRow, zebra: Boolean) {
         modifier = Modifier
             .fillMaxWidth()
             .background(if (zebra) Color(0xFFF6F6F4) else Color.Transparent)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Cantidad primero y más grande: es el dato que el panadero necesita
         // leer de un vistazo. Antes iba al final de la fila y en letra chica.
-        Column(modifier = Modifier.width(118.dp)) {
+        Column(modifier = Modifier.width(QUANTITY_COLUMN_WIDTH)) {
             val (weightNumber, weightUnit) = splitWeightParts(row.displayQuantity ?: formatWeight(row.finalGrams))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
@@ -432,19 +438,13 @@ private fun IngredientRow(row: ScaledRecipeRow, zebra: Boolean) {
                     modifier = Modifier.alignByBaseline()
                 )
                 if (weightUnit.isNotEmpty()) {
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        weightUnit,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BrandColors.MutedSlate,
-                        modifier = Modifier.alignByBaseline()
-                    )
+                    Spacer(Modifier.width(5.dp))
+                    WeightUnitLabel(number = weightNumber, unit = weightUnit, modifier = Modifier.alignByBaseline())
                 }
             }
             if (row.gramsFromSponge > 0.0) {
                 Text(
-                    "receta ${row.totalGrams.fmt(0)}g − esp. ${row.gramsFromSponge.fmt(0)}g",
+                    row.spongeNote.ifEmpty { "receta ${row.totalGrams.fmt(0)}g − esp. ${row.gramsFromSponge.fmt(0)}g" },
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.Gray
                 )
@@ -473,10 +473,68 @@ private fun IngredientRow(row: ScaledRecipeRow, zebra: Boolean) {
             // se vea distinto en tamaño.
             Text(
                 row.ingredientName,
-                style = MaterialTheme.typography.bodyLarge,
+                // Un poco más grande que bodyLarge (16sp) con interlineado apretado: si el nombre
+                // parte en dos renglones, la fila crece lo menos posible.
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 21.sp),
                 fontWeight = FontWeight.Bold,
                 color = PrimaryBlue
             )
         }
     }
+}
+
+/** Ancho de la columna de cantidad (encabezado y filas): cabe "12.25" + la etiqueta "LIBRAS". */
+private val QUANTITY_COLUMN_WIDTH = 140.dp
+
+private enum class WeightUnitKind(val singular: String, val plural: String) {
+    POUND("LIBRA", "LIBRAS"), OUNCE("ONZA", "ONZAS"), GRAM("GRAMO", "GRAMOS")
+}
+
+private fun weightUnitKind(unit: String): WeightUnitKind? = when (unit.lowercase().trimEnd('.')) {
+    "lb", "lbs", "libra", "libras" -> WeightUnitKind.POUND
+    "oz", "onza", "onzas" -> WeightUnitKind.OUNCE
+    "g", "gr", "grs", "gramo", "gramos" -> WeightUnitKind.GRAM
+    else -> null
+}
+
+/**
+ * La unidad como etiqueta con la palabra completa, no "lb"/"oz" sueltos: los panaderos
+ * confundían libras con onzas porque ambas eran dos letras chicas al lado del número. Cada
+ * unidad se distingue por TRES cosas a la vez, así no depende solo del color:
+ * - la palabra: LIBRAS / ONZAS / GRAMOS (formas muy distintas entre sí);
+ * - el relleno: libras azul sólido, onzas naranja sólido, gramos solo contorno gris;
+ * - el peso visual: la libra (lo que más pesa en la masa) es la más fuerte.
+ * No se agranda ni se pone en negrita grande: se confundiría con el número.
+ * Lo que no es peso (u., lt, manojo) sigue como antes: texto suave, sin etiqueta.
+ */
+@Composable
+private fun WeightUnitLabel(number: String, unit: String, modifier: Modifier = Modifier) {
+    val kind = weightUnitKind(unit)
+    if (kind == null) {
+        Text(
+            unit,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = BrandColors.MutedSlate,
+            modifier = modifier
+        )
+        return
+    }
+    val (fill, ink) = when (kind) {
+        WeightUnitKind.POUND -> PrimaryBlue to Color.White
+        WeightUnitKind.OUNCE -> BrandColors.AccentDeep to Color.White
+        WeightUnitKind.GRAM -> Color.Transparent to BrandColors.MutedSlate
+    }
+    val shape = RoundedCornerShape(4.dp)
+    Text(
+        if (number.trim() == "1") kind.singular else kind.plural,
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.3.sp),
+        fontWeight = FontWeight.ExtraBold,
+        color = ink,
+        maxLines = 1,
+        modifier = modifier
+            .background(fill, shape)
+            .then(if (kind == WeightUnitKind.GRAM) Modifier.border(1.5.dp, BrandColors.MutedSlate, shape) else Modifier)
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+    )
 }

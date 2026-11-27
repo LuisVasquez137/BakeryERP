@@ -92,6 +92,9 @@ class FirebaseCreditRepository(
             .map { it.toMovement() }
             .sortedByDescending { it.createdAt }
 
+    override suspend fun getMovement(companyId: String, movementId: String): CreditMovement? =
+        movementsCol(companyId).document(movementId).get().takeIf { it.exists }?.toMovement()
+
     override suspend fun addMovement(companyId: String, movement: CreditMovement): CreditMovement {
         val ref = movementsCol(companyId).document
         return writeMovement(companyId, movement.copy(id = ref.id))

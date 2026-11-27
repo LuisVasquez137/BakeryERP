@@ -65,7 +65,12 @@ import com.bakery.erp.model.costPerStockUnit
 import com.bakery.erp.model.looseToBaseUnitOrNull
 import com.bakery.erp.model.looseUnitOptions
 import com.bakery.erp.model.packagesToBaseUnitOrNull
+import com.bakery.erp.model.PackOption
+import com.bakery.erp.model.packCountsOf
+import com.bakery.erp.model.packTotalUnits
+import com.bakery.erp.model.packsLabel
 import com.bakery.erp.model.tripTitle
+import com.bakery.erp.ui.PackStepperEditor
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.ingredients.IngredientPickerDialog
 import com.bakery.erp.presentation.pos.ProductPickerDialog
@@ -110,6 +115,11 @@ fun StockTransferRequestFormScreen(
     var note by rememberSaveable { mutableStateOf("") }
     /** productId → cantidad escrita. */
     var quantities by remember { mutableStateOf(mapOf<String, String>()) }
+    /**
+     * productId → bolsas / cajitas pedidas (24 nov 2026): lo que tiene presentaciones se pide
+     * así, no en unidades. Se guarda la suma en unidades y la etiqueta ("2 cajita x13").
+     */
+    var packCounts by remember { mutableStateOf(mapOf<String, Map<String, Int>>()) }
     /** Productos agregados a mano (fuera de lo que la sucursal guarda para existencia). */
     var extraIds by remember { mutableStateOf(listOf<String>()) }
     var picking by remember { mutableStateOf(false) }
@@ -138,7 +148,10 @@ fun StockTransferRequestFormScreen(
     }
     val shown = keptHere + extraIds.mapNotNull { id -> productsById[id] }.filter { it !in keptHere }
 
-    fun parsed(id: String): Double? = quantities[id]?.toDecimalOrNull()?.takeIf { it > 0.0 }
+    fun packsOf(id: String) = packCountsOf(state.packOptions[id].orEmpty(), packCounts[id].orEmpty())
+    fun parsed(id: String): Double? =
+        if (state.packOptions[id].orEmpty().isNotEmpty()) packTotalUnits(packsOf(id)).takeIf { it > 0.0 }
+        else quantities[id]?.toDecimalOrNull()?.takeIf { it > 0.0 }
     val ingredientsById = remember(state.ingredients) { state.ingredients.associateBy { it.id } }
     /** Cantidad del insumo en la unidad de su stock; null si no se escribió o no se puede convertir. */
     fun ingredientBase(r: RequestedIngredient): Double? {
@@ -158,9 +171,11 @@ fun StockTransferRequestFormScreen(
         forDate = startOfDayMillis(plusDays = dayOffset),
         lines = shown.mapNotNull { p ->
             val q = parsed(p.id) ?: return@mapNotNull null
+            val packs = packsOf(p.id)
             StockTransferLine(
                 kind = StockTransferItemKind.PRODUCT, itemId = p.id, itemName = p.name,
-                unit = p.unit.ifBlank { "u" }, requestedQuantity = q, unitCost = p.purchaseCost ?: 0.0
+                unit = p.unit.ifBlank { "u" }, requestedQuantity = q, unitCost = p.purchaseCost ?: 0.0,
+                requestedPacks = packs, displayQuantity = packsLabel(packs)
             )
         } + ingredientLines.mapNotNull { r ->
             val ing = ingredientsById[r.id] ?: return@mapNotNull null
@@ -238,7 +253,7 @@ fun StockTransferRequestFormScreen(
                                 origins.forEach { b ->
                                     BranchChip(b.name, selected = originId == b.id) {
                                         if (originId != b.id) {
-                                            originId = b.id; quantities = emptyMap(); extraIds = emptyList(); ingredientLines = emptyList()
+                                            originId = b.id; quantities = emptyMap(); packCounts = emptyMap(); extraIds = emptyList(); ingredientLines = emptyList()
                                         }
                                     }
                                 }
@@ -273,9 +288,12 @@ fun StockTransferRequestFormScreen(
                                 available = state.originProductStock[p.id]?.currentStock ?: 0.0,
                                 originName = origin?.name.orEmpty(),
                                 text = quantities[p.id].orEmpty(),
+                                packOptions = state.packOptions[p.id].orEmpty(),
+                                packCounts = packCounts[p.id].orEmpty(),
+                                onPacks = { c -> packCounts = packCounts + (p.id to c) },
                                 removable = p.id in extraIds,
                                 onChange = { v -> quantities = quantities + (p.id to v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(7)) },
-                                onRemove = { extraIds = extraIds - p.id; quantities = quantities - p.id }
+                                onRemove = { extraIds = extraIds - p.id; quantities = quantities - p.id; packCounts = packCounts - p.id }
                             )
                         }
                         items(ingredientLines, key = { "ing_" + it.id }) { r ->
@@ -413,10 +431,43 @@ private fun RequestLine(
     available: Double,
     originName: String,
     text: String,
+    packOptions: List<PackOption>,
+    packCounts: Map<String, Int>,
+    onPacks: (Map<String, Int>) -> Unit,
     removable: Boolean,
     onChange: (String) -> Unit,
     onRemove: () -> Unit
 ) {
+    if (packOptions.isNotEmpty()) {
+        // Se pide en bolsas / cajitas; el inventario sigue en unidades.
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(12.dp),
+            elevation = CardDefaults.cardElevation(1.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(product.name, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                        Text(
+                            "Hay ${available.fmtTrim()} unidades en $originName · se pide por bolsa o cajita",
+                            style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate
+                        )
+                    }
+                    if (removable) IconButton(onClick = onRemove) { Icon(Icons.Default.Close, contentDescription = "Quitar") }
+                }
+                PackStepperEditor(
+                    options = packOptions,
+                    counts = packCounts,
+                    loose = null,
+                    onChange = { c, _ -> onPacks(c) },
+                    unitsName = product.name.lowercase()
+                )
+            }
+        }
+        return
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(12.dp),

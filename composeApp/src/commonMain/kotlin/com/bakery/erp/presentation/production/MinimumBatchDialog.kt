@@ -65,10 +65,12 @@ internal fun MinimumBatchDecisionDialog(
         retainedByProduct: Map<String, Double>,
         extraByOrder: Map<ExtraAssignmentKey, Double>
     ) -> Unit,
-    onCancelProducts: (productIds: Set<String>, affectedOrderIds: Set<String>) -> Unit
+    onCancelProducts: (productIds: Set<String>, affectedOrderIds: Set<String>) -> Unit,
+    /** `productId` → unidades por bandeja: el mínimo sube a bandejas completas. */
+    unitsPerTrayByProduct: Map<String, Int> = emptyMap()
 ) {
-    val minimums = remember(check) { check.minimumQuantitiesByProduct() }
-    val extras = remember(check) { check.extraUnitsByProduct() }
+    val minimums = remember(check, unitsPerTrayByProduct) { check.minimumQuantitiesByProduct(unitsPerTrayByProduct) }
+    val extras = remember(check, unitsPerTrayByProduct) { check.extraUnitsByProduct(unitsPerTrayByProduct) }
 
     // Qué pedidos solicitaron cada producto de esta receta.
     val requestersByProduct = remember(check, orders, linesByOrder) {

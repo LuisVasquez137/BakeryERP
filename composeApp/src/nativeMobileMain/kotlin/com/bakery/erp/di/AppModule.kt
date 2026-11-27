@@ -117,7 +117,6 @@ import com.bakery.erp.presentation.pos.CashSessionViewModel
 import com.bakery.erp.presentation.reports.financial.FinancialReportViewModel
 import com.bakery.erp.presentation.reports.production.ProductionReportViewModel
 import com.bakery.erp.presentation.reports.sales.SalesReportViewModel
-import com.bakery.erp.presentation.reports.branchsupply.BranchSupplyReportViewModel
 import com.bakery.erp.presentation.pos.DailyCashCloseViewModel
 import com.bakery.erp.presentation.pos.POSViewModel
 import com.bakery.erp.presentation.pos.SaleHistoryViewModel
@@ -191,6 +190,7 @@ val appModule = module {
     single<CashSessionRepository> { FirebaseCashSessionRepository(get()) }
     single<SaleRepository> { FirebaseSaleRepository(get(), get(), get(), get()) }
     single<BreadCountRepository> { FirebaseBreadCountRepository(get(), get(), get(), get(), get()) }
+    single<com.bakery.erp.domain.BreadAuditRepository> { com.bakery.erp.data.FirebaseBreadAuditRepository(get()) }
     single<com.bakery.erp.domain.CreditRepository> { com.bakery.erp.data.FirebaseCreditRepository(get()) }
     single { com.bakery.erp.presentation.credit.CreditViewModel(get(), get(), get()) }
     single<DailyCashCloseRepository> { FirebaseDailyCashCloseRepository(get(), get()) }
@@ -239,7 +239,7 @@ val appModule = module {
     single { FixedAssetViewModel(get(), get(), get()) }
     single { POSViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single<com.bakery.erp.domain.CashAuditRepository> { com.bakery.erp.data.FirebaseCashAuditRepository(get()) }
-    single { CashSessionViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { CashSessionViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { SaleHistoryViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.CounterRemovalViewModel(get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.PromotionViewModel(get(), get(), get(), get(), get()) }
@@ -259,7 +259,7 @@ val appModule = module {
     single { SalesReportViewModel(get(), get()) }
     single { ProductionReportViewModel(get(), get(), get(), get()) }
     single { FinancialReportViewModel(get(), get(), get(), get(), get(), get(), get()) }
-    single { BranchSupplyReportViewModel(get(), get(), get(), get()) }
+    single { com.bakery.erp.presentation.audit.BreadAuditViewModel(get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.reports.productcost.MaterialCostLoader(get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.reports.productcost.ProductCostViewModel(get()) }
     single<com.bakery.erp.domain.StandardCostRepository> { com.bakery.erp.data.FirebaseStandardCostRepository(get()) }

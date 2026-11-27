@@ -105,6 +105,31 @@ fun CashSessionDetailScreen(
     }
 
     val session = state.currentSession
+    val canChargeShortage = canChargeShortageToAnyone(user)
+    val hasShortage = session != null && session.status == CashSessionStatus.CLOSED && session.difference < -0.01
+    var chargingShortage by remember { mutableStateOf(false) }
+    LaunchedEffect(companyId, sessionId, hasShortage) {
+        if (companyId.isNotEmpty() && hasShortage) viewModel.loadShortageCharge(companyId, sessionId)
+    }
+    LaunchedEffect(companyId, session?.branchId, hasShortage, canChargeShortage) {
+        if (companyId.isNotEmpty() && session != null && hasShortage && canChargeShortage)
+            viewModel.loadEmployees(companyId, session.branchId)
+    }
+    LaunchedEffect(state.message) {
+        state.message?.let { snackbar.showSnackbar(it); viewModel.clearMessage() }
+    }
+    if (chargingShortage && session != null && user != null) {
+        ShortageChargeDialog(
+            shortage = -session.difference,
+            employees = state.employees,
+            suggested = state.employees.firstOrNull { it.id == session.openedByEmployeeId },
+            canChooseAnyone = true,
+            onCharge = { charge -> chargingShortage = false; viewModel.chargeShortage(companyId, session, charge, user) },
+            onSkip = { chargingShortage = false },
+            onDismiss = { chargingShortage = false },
+            afterClose = true
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -148,6 +173,15 @@ fun CashSessionDetailScreen(
                 // anotó algo mal. Cerrada, el encabezado sí sirve: es el comprobante del cierre.
                 if (session.status != CashSessionStatus.OPEN) {
                     item { SessionHeaderCard(session) }
+                    if (hasShortage && state.shortageChargeLoaded) item {
+                        ShortageChargeStatus(
+                            charge = state.shortageCharge?.takeIf { it.sessionId == sessionId },
+                            shortage = -session.difference,
+                            canCharge = canChargeShortage && user != null,
+                            busy = state.isChargingShortage,
+                            onCharge = { chargingShortage = true }
+                        )
+                    }
                     // Solo cerrada: abierta, la lista de cobros con tarjeta diría cuánto se lleva vendido.
                     item { ShiftHandoverCard(session, state.sessionNonCashSales) }
                     if (state.sessionVoidedSales.isNotEmpty()) item { VoidedSalesCard(state.sessionVoidedSales) }
@@ -607,6 +641,34 @@ private fun MovementRow(
                         TextButton(onClick = onDelete) {
                             Text("Eliminar", color = MaterialTheme.colorScheme.error)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Si el faltante del turno ya se le apuntó a alguien, a quién; si no, el botón para hacerlo. */
+@Composable
+private fun ShortageChargeStatus(
+    charge: com.bakery.erp.model.CreditMovement?,
+    shortage: Double,
+    canCharge: Boolean,
+    busy: Boolean,
+    onCharge: () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (charge != null) {
+                Text("Faltante apuntado a ${charge.accountName}: Q ${charge.amount.fmtMoney(2)}",
+                    fontWeight = FontWeight.SemiBold)
+                Text("Se le descuenta en planilla. Para cambiarlo, haz un ajuste en su cuenta de crédito.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text("Faltante de Q ${shortage.fmtMoney(2)} sin apuntar a nadie", fontWeight = FontWeight.SemiBold)
+                if (canCharge) {
+                    Button(onClick = onCharge, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("Apuntar a un colaborador")
                     }
                 }
             }

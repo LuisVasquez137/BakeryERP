@@ -53,6 +53,23 @@ data class Preparation(
         get() = ingredients.sumOf {
             toGramsOrNull(it.quantityPerBatch, it.unit, it.unitWeightGrams) ?: 0.0
         }
+
+    /**
+     * Gramos de cada insumo que vienen en [spongeGrams] de esta esponja (por ingredientId):
+     * su parte del lote × lo usado. Es lo que se le resta a la masa, tanto en la receta por %
+     * como en la receta por tanda (pan molde, rosca de panela).
+     */
+    fun contributionGrams(spongeGrams: Double): Map<String, Double> {
+        val total = batchWeightGrams
+        if (spongeGrams <= 0.0 || total <= 0.0) return emptyMap()
+        val out = HashMap<String, Double>()
+        for (ing in ingredients) {
+            if (ing.ingredientId.isEmpty()) continue
+            val g = toGramsOrNull(ing.quantityPerBatch, ing.unit, ing.unitWeightGrams) ?: continue
+            out[ing.ingredientId] = (out[ing.ingredientId] ?: 0.0) + spongeGrams * g / total
+        }
+        return out
+    }
 }
 
 data class PreparationIngredient(

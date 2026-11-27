@@ -7,6 +7,8 @@ import com.bakery.erp.ui.BrandTopAppBar
 import com.bakery.erp.model.isCompleteReason
 
 import com.bakery.erp.model.ReceptionReason
+import com.bakery.erp.model.combineShipment
+import com.bakery.erp.model.DispatchNote
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,11 +94,17 @@ import com.bakery.erp.ui.theme.BrandColors
 
 
 private data class ReceiveLineState(
+    /** Nota del envío a la que pertenece la línea: el conteo se confirma nota por nota. */
+    val noteId: String,
     val original: DispatchNoteLine,
     val receivedInput: String,
     val discrepancyType: String?,
-    val reason: String
+    val reason: String,
+    /** Turno de la línea, solo cuando el mismo pan viene en dos notas del envío. */
+    val shiftTag: String? = null
 ) {
+    val key: String get() = "$noteId|${original.id}"
+
     fun toLine(): DispatchNoteLine {
         val qty = receivedInput.toDecimalOrNull() ?: 0.0
         return original.copy(
@@ -107,6 +115,15 @@ private data class ReceiveLineState(
     }
 }
 
+/** Llave de una línea dentro del envío: dos notas pueden repetir ids de línea. */
+private fun lineKey(noteId: String, lineId: String) = "$noteId|$lineId"
+
+/**
+ * Recepción de un ENVÍO (ver model/MergedShipment.kt): la nota con la que se abrió y, si la
+ * sucursal recibe en un solo viaje, las demás de la misma planta y día (Pacajá: lo de noche
+ * y lo de día). La encargada firma y cuenta una sola lista; por detrás cada nota se confirma
+ * con su propio camino.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DispatchNoteReceiveScreen(
@@ -124,7 +141,7 @@ fun DispatchNoteReceiveScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(noteId, companyId) {
-        if (companyId.isNotEmpty()) viewModel.loadNoteDetail(companyId, noteId)
+        if (companyId.isNotEmpty()) viewModel.loadReceptionGroup(companyId, noteId)
     }
     // Mapa producto → masa, para agrupar igual que la hoja de trabajo del panadero.
     LaunchedEffect(companyId) {
@@ -142,23 +159,40 @@ fun DispatchNoteReceiveScreen(
         }
     }
 
-    val note = state.selectedNote
-    var lineStates by remember(note?.id) { mutableStateOf<List<ReceiveLineState>>(emptyList()) }
+    val note = state.selectedNote?.takeIf { it.id == noteId }
+    // Si el envío cargado es de otra nota (se abrió otra antes), no se usa.
+    val group = state.receptionGroup.takeIf { g -> g.any { it.id == noteId } } ?: listOfNotNull(note)
+    val shipment = remember(group) { group.takeIf { it.isNotEmpty() }?.let { combineShipment(it) } }
+    val inTransit = group.filter { it.status == DispatchStatus.IN_TRANSIT }
+    val arrived = group.filter { it.status == DispatchStatus.ARRIVED }
+    // Lo del envío que todavía no sale de la planta (no debería pasar: la hoja de reparto
+    // no deja subir un envío a medias, pero una nota se puede mover a mano).
+    val notYet = group.filter { it.status == DispatchStatus.DRAFT || it.status == DispatchStatus.READY }
+    val groupKey = group.joinToString(",") { it.id + ":" + it.status }
+    // Panes que vienen en dos notas del envío: esas líneas llevan el turno para distinguirlas.
+    val repeatedProducts = remember(groupKey) {
+        group.flatMap { n -> n.lines.map { it.productId }.distinct() }
+            .groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    }
+
+    var lineStates by remember(groupKey) { mutableStateOf<List<ReceiveLineState>>(emptyList()) }
     // Estado del checklist de llegada (paso 1): qué productos confirmó visualmente la encargada.
-    // Mapea lineId → timestamp (null = no marcado).
-    var arrivalChecks by remember(note?.id) { mutableStateOf<Map<String, Long?>>(emptyMap()) }
-    LaunchedEffect(note?.id, note?.lines) {
-        if (note != null) {
-            lineStates = note.lines.map { line ->
+    // Mapea noteId|lineId → timestamp (null = no marcado).
+    var arrivalChecks by remember(groupKey) { mutableStateOf<Map<String, Long?>>(emptyMap()) }
+    LaunchedEffect(groupKey) {
+        lineStates = arrived.flatMap { n ->
+            n.lines.map { line ->
                 ReceiveLineState(
+                    noteId = n.id,
                     original = line,
                     receivedInput = (if (line.receivedQuantity > 0) line.receivedQuantity else line.packedQuantity).fmt(0),
                     discrepancyType = line.discrepancyType,
-                    reason = line.receivedReason ?: ""
+                    reason = line.receivedReason ?: "",
+                    shiftTag = n.shiftName.takeIf { line.productId in repeatedProducts && it.isNotBlank() }
                 )
             }
-            arrivalChecks = note.lines.associate { it.id to it.lineArrivedConfirmedAt }
         }
+        arrivalChecks = inTransit.flatMap { n -> n.lines.map { lineKey(n.id, it.id) to it.lineArrivedConfirmedAt } }.toMap()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -188,55 +222,57 @@ fun DispatchNoteReceiveScreen(
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when {
-                state.isDetailLoading || note == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.isDetailLoading || note == null || shipment == null ->
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> AdaptiveContainer {
+                    val display = shipment.display
+                    val header: @Composable () -> Unit = {
+                        Column {
+                            HeaderCard(display, mergedCount = group.size)
+                            if (notYet.isNotEmpty() && (inTransit.isNotEmpty() || arrived.isNotEmpty())) {
+                                Spacer(Modifier.height(8.dp))
+                                NotYetCard(notYet)
+                            }
+                        }
+                    }
                     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
                         // En el paso 1 el encabezado va dentro de la lista que se desliza
                         // (ver ArrivalChecklistSection).
-                        if (note.status != DispatchStatus.IN_TRANSIT) {
-                            HeaderCard(note)
+                        if (inTransit.isEmpty()) {
+                            header()
                             Spacer(Modifier.height(12.dp))
                         }
 
-                        // PASO 1: Acuse de llegada (IN_TRANSIT → ARRIVED) con checklist
-                        if (DispatchStatus.isTerminal(note.status)) {
-                            // La nota ya cerró. Sin esto la pantalla volvía a dibujar el
-                            // formulario de conteo editable sobre una nota recibida:
-                            // detrás del acuse se leía como si nada hubiera pasado, y
-                            // volver acá por el historial ofrecía contar de nuevo algo
-                            // que ya movió inventario.
-                            ClosedNoteSection(
-                                note = note,
-                                isLoading = state.isLoading,
-                                onRetryStock = {
-                                    if (user != null) viewModel.retryReception(companyId, note.id, user)
-                                }
-                            )
-                        } else if (note.status == DispatchStatus.IN_TRANSIT) {
-                            var basketsArrived by remember(note.id) { mutableStateOf("") }
+                        if (inTransit.isNotEmpty()) {
+                            // PASO 1: Acuse de llegada (IN_TRANSIT → ARRIVED) con checklist
+                            var basketsArrived by remember(groupKey) { mutableStateOf("") }
+                            val basketsSent = inTransit.sumOf { it.basketsSent }
+                            val keyedLines = inTransit.flatMap { n -> n.lines.map { it.copy(id = lineKey(n.id, it.id)) } }
                             ArrivalChecklistSection(
-                                header = { HeaderCard(note) },
-                                lines = note.lines,
+                                header = header,
+                                lines = keyedLines,
                                 recipeRefByProductId = productionState.groupRefs,
                                 arrivalChecks = arrivalChecks,
                                 isLoading = state.isLoading,
-                                basketsSent = note.basketsSent,
+                                basketsSent = basketsSent,
                                 basketsArrived = basketsArrived,
                                 onBasketsArrivedChange = { basketsArrived = it },
-                                onToggle = { lineId, checked ->
+                                onToggle = { key, checked ->
                                     val now = if (checked) Clock.System.now().toEpochMilliseconds() else null
-                                    arrivalChecks = arrivalChecks + (lineId to now)
+                                    arrivalChecks = arrivalChecks + (key to now)
                                 },
                                 onAcknowledge = {
                                     user ?: return@ArrivalChecklistSection
-                                    val updated = note.lines.map { it.copy(lineArrivedConfirmedAt = arrivalChecks[it.id]) }
+                                    val linesByNote = inTransit.associate { n ->
+                                        n.id to n.lines.map { it.copy(lineArrivedConfirmedAt = arrivalChecks[lineKey(n.id, it.id)]) }
+                                    }
                                     viewModel.acknowledgeArrival(
-                                        companyId, noteId, updated, user,
-                                        basketsReceived = if (note.basketsSent > 0) basketsArrived.toIntOrNull() else null
+                                        companyId, noteId, linesByNote, user,
+                                        basketsReceived = if (basketsSent > 0) basketsArrived.toIntOrNull() else null
                                     )
                                 }
                             )
-                        } else {
+                        } else if (arrived.isNotEmpty()) {
                             // PASO 2: Conteo final (ARRIVED → DELIVERED / DELIVERED_WITH_DISCREPANCY)
                             CountSection(
                                 lineStates = lineStates,
@@ -252,17 +288,29 @@ fun DispatchNoteReceiveScreen(
                                     }
                                 },
                                 onLineChange = { updated ->
-                                    lineStates = lineStates.map {
-                                        if (it.original.id == updated.original.id) updated else it
-                                    }
+                                    lineStates = lineStates.map { if (it.key == updated.key) updated else it }
                                 },
                                 onSubmit = {
                                     user ?: return@CountSection
-                                    viewModel.confirmReception(
-                                        companyId, noteId,
-                                        lineStates.map { it.toLine() },
-                                        user
-                                    )
+                                    val linesByNote = arrived.associate { n ->
+                                        n.id to lineStates.filter { it.noteId == n.id }.map { it.toLine() }
+                                    }
+                                    viewModel.confirmReception(companyId, noteId, linesByNote, user)
+                                }
+                            )
+                        } else if (notYet.isNotEmpty()) {
+                            NotYetCard(notYet)
+                        } else {
+                            // El envío ya cerró.
+                            // Sin esto la pantalla volvía a dibujar el formulario de conteo
+                            // editable sobre una nota recibida: detrás del acuse se leía como
+                            // si nada hubiera pasado, y volver acá por el historial ofrecía
+                            // contar de nuevo algo que ya movió inventario.
+                            ClosedNoteSection(
+                                note = display,
+                                isLoading = state.isLoading,
+                                onRetryStock = {
+                                    if (user != null) viewModel.retryReception(companyId, noteId, user)
                                 }
                             )
                         }
@@ -439,7 +487,8 @@ private fun ReceiveLineCard(
                         fontWeight = FontWeight.SemiBold,
                         color = DeepSeaBlue)
                     Text(
-                        "Empacado: ${state.original.packedQuantity.fmt(0)} ${state.original.productUnit} · " +
+                        (state.shiftTag?.let { "$it · " } ?: "") +
+                            "Empacado: ${state.original.packedQuantity.fmt(0)} ${state.original.productUnit} · " +
                             "Pedido: ${state.original.requestedQuantity.fmt(0)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -515,7 +564,7 @@ private fun ReceiveLineCard(
 }
 
 @Composable
-private fun HeaderCard(note: com.bakery.erp.model.DispatchNote) {
+private fun HeaderCard(note: DispatchNote, mergedCount: Int = 1) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -539,6 +588,41 @@ private fun HeaderCard(note: com.bakery.erp.model.DispatchNote) {
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            if (mergedCount > 1) {
+                Text(
+                    "Todo en un solo despacho: pan de los dos turnos",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Parte del envío que todavía no salió de la planta. */
+@Composable
+private fun NotYetCard(notes: List<DispatchNote>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = BrandColors.AccentSoft)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                "Todavía no sale de la planta",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = BrandColors.AccentDeep
+            )
+            notes.forEach { n ->
+                Text(
+                    "${n.shiftName.ifBlank { "Sin turno" }}: ${n.lineCount.takeIf { it > 0 } ?: n.lines.size} producto(s) · " +
+                        DispatchStatus.label(n.status).lowercase(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BrandColors.TextSlate
                 )
             }
         }
@@ -777,7 +861,7 @@ private fun ColumnScope.CountSection(
                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                 )
             }
-            items(group.items, key = { it.original.id }) { ls ->
+            items(group.items, key = { it.key }) { ls ->
                 ReceiveLineCard(state = ls, onChange = onLineChange)
             }
         }

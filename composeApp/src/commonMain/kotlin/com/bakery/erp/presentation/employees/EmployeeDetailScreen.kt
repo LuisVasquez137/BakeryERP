@@ -302,7 +302,10 @@ fun EmployeeDetailScreen(
                                     isSaving = creditState.isSaving,
                                     companyId = companyId,
                                     user = u,
-                                    viewModel = creditViewModel
+                                    viewModel = creditViewModel,
+                                    canChargeEmployee = u?.hasPermission(Permission.MANAGE_CREDIT_ACCOUNTS) == true ||
+                                        u?.hasPermission(Permission.MANAGE_EMPLOYEES) == true ||
+                                        u?.hasPermission(Permission.CHARGE_EMPLOYEE_DEBTS) == true
                                 )
                             }
                         }

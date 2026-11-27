@@ -81,6 +81,14 @@ fun PreparationBatchListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var batchPendingDelete by remember { mutableStateOf<PreparationBatch?>(null) }
     var fabMenu by remember { mutableStateOf(false) }
+    // Los agotados de otros días se esconden solos: no hace falta borrarlos para limpiar.
+    val visible = remember(state.batches) {
+        visibleBatches(
+            state.batches,
+            kotlin.time.Clock.System.now().toEpochMilliseconds(),
+            kotlinx.datetime.TimeZone.currentSystemDefault()
+        )
+    }
 
     LaunchedEffect(user?.orgId) {
         if (user != null && user.orgId.isNotEmpty()) viewModel.loadBatches(user.orgId, user)
@@ -102,7 +110,7 @@ fun PreparationBatchListScreen(
             text = {
                 Text(
                     "¿Eliminar el lote de \"${batch.preparationName}\" (${batch.branchName})? " +
-                        "Esta acción no se puede deshacer y no devuelve insumos al stock."
+                        "Solo para un lote hecho por error que nadie usó. No devuelve insumos al stock."
                 )
             },
             confirmButton = {
@@ -169,7 +177,7 @@ fun PreparationBatchListScreen(
                 state.isLoading && state.batches.isEmpty() ->
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
 
-                state.batches.isEmpty() -> EmptyBatchesPlaceholder()
+                visible.isEmpty() -> EmptyBatchesPlaceholder()
 
                 else -> AdaptiveContainer {
                     LazyColumn(
@@ -177,10 +185,10 @@ fun PreparationBatchListScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(state.batches, key = { it.id }) { batch ->
+                        items(visible, key = { it.id }) { batch ->
                             BatchCard(
                                 batch = batch,
-                                canDelete = canManage,
+                                canDelete = canManage && canDeleteBatch(batch),
                                 onDeleteClick = { batchPendingDelete = batch }
                             )
                         }

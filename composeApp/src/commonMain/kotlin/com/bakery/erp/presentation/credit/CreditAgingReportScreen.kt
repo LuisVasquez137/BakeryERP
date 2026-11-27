@@ -84,6 +84,8 @@ fun CreditAgingReportScreen(
     val now = Clock.System.now().toEpochMilliseconds()
     val rows = state.accounts
         .filter { it.balance > 0.005 }
+        // Lo que deben los colaboradores es solo para el dueño (ver seesEmployeeBalances).
+        .filter { !it.isEmployee || com.bakery.erp.model.seesEmployeeBalances(authState.user) }
         .filter { when (filter) { 1 -> !it.isEmployee; 2 -> it.isEmployee; else -> true } }
         .map { CreditAgingRow(it, creditAgingOf(it.openChargeList, now)) }
         // Lo más viejo y más grande arriba: es lo que hay que ir a cobrar primero.

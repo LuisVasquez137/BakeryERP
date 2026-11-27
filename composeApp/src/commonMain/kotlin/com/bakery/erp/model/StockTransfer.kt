@@ -120,7 +120,19 @@ data class StockTransferLine(
     /** Lotes que salieron del origen (solo insumos perecederos), en orden de vencimiento. */
     val lots: List<TransferLot> = emptyList(),
     /** Lo que pidió la sucursal (0 = no nació de un pedido). [quantity] es lo que se mandó. */
-    val requestedQuantity: Double = 0.0
+    val requestedQuantity: Double = 0.0,
+    /**
+     * Pedido sin cantidad: la planta decide cuánto manda (la miga, `model/RestockReminder.kt`).
+     * [requestedQuantity] va en 0 y no cuenta como "mandaron menos".
+     */
+    val senderDecides: Boolean = false,
+    /**
+     * Cómo se pidió en bolsas / cajitas (24 nov 2026, `model/PackCount.kt`). [requestedQuantity]
+     * sigue siendo la suma en unidades: el inventario no cambia de unidad.
+     */
+    val requestedPacks: List<PackCount> = emptyList(),
+    /** Cómo se mandó en bolsas / cajitas; [quantity] es la suma en unidades. */
+    val packs: List<PackCount> = emptyList()
 ) {
     val shortage: Double get() = receivedQuantity?.let { (quantity - it).coerceAtLeast(0.0) } ?: 0.0
     val surplus: Double get() = receivedQuantity?.let { (it - quantity).coerceAtLeast(0.0) } ?: 0.0
@@ -156,7 +168,7 @@ fun stockTransferRequestError(transfer: StockTransfer): String? = when {
     transfer.originBranchId.isEmpty() -> "Elige a qué sucursal se lo pides"
     transfer.originBranchId == transfer.destinationBranchId -> "No te lo puedes pedir a ti misma"
     !transfer.ridesDelivery -> "Elige el día y el viaje del camión"
-    transfer.lines.none { it.requestedQuantity > 0.0 } -> "Agrega al menos un producto o insumo"
+    transfer.lines.none { it.requestedQuantity > 0.0 || it.senderDecides } -> "Agrega al menos un producto o insumo"
     transfer.lines.any { it.requestedQuantity < 0.0 } -> "Hay una cantidad negativa"
     transfer.lines.groupBy { it.kind to it.itemId }.any { it.value.size > 1 } ->
         "Un mismo producto está dos veces: júntalo en una línea"
@@ -167,12 +179,27 @@ fun stockTransferRequestError(transfer: StockTransfer): String? = when {
  * El pedido listo para enviar con [sent] (una cantidad por línea, lo que de verdad se manda).
  * Se quedan las líneas pedidas aunque se manden en 0: así la sucursal ve qué no le llegó.
  */
-fun StockTransfer.sendingRequest(sent: List<Double>): StockTransfer =
+fun StockTransfer.sendingRequest(sent: List<Double>, sentPacks: List<List<PackCount>> = emptyList()): StockTransfer =
     copy(lines = lines.mapIndexed { i, l ->
         val q = sent.getOrElse(i) { 0.0 }.coerceAtLeast(0.0)
-        // "2 Bolsa 1 lb" es cómo se PIDIÓ; si va otra cantidad, la etiqueta mentiría.
-        l.copy(quantity = q, displayQuantity = if (kotlin.math.abs(q - l.requestedQuantity) < STOCK_LOT_EPSILON) l.displayQuantity else "")
+        val packs = sentPacks.getOrElse(i) { emptyList() }.filter { it.count > 0.0 }
+        // Mandado en bolsas: la etiqueta es lo que va ("3 cajita x13 + 2 sueltas").
+        val display = if (packs.isNotEmpty()) packsLabel(packs, (q - packTotalUnits(packs)).coerceAtLeast(0.0))
+            // "2 Bolsa 1 lb" es cómo se PIDIÓ; si va otra cantidad, la etiqueta mentiría.
+            else if (kotlin.math.abs(q - l.requestedQuantity) < STOCK_LOT_EPSILON) l.displayQuantity else ""
+        l.copy(quantity = q, displayQuantity = display, packs = packs)
     })
+
+/** "2 cajita x13 (26)" o "26 unidad": lo pedido en una línea. */
+fun StockTransferLine.requestedLabel(): String = when {
+    senderDecides -> "lo que decidas"
+    requestedPacks.isNotEmpty() -> {
+        val loose = (requestedQuantity - packTotalUnits(requestedPacks)).coerceAtLeast(0.0)
+        "${packsLabel(requestedPacks, loose)} (${requestedQuantity.fmtTrim()})"
+    }
+    displayQuantity.isNotBlank() -> displayQuantity
+    else -> "${requestedQuantity.fmtTrim()} $unit".trim()
+}
 
 /** Líneas pedidas que salieron con menos de lo pedido. */
 val StockTransfer.shortOfRequest: List<StockTransferLine>
@@ -197,6 +224,17 @@ fun carrierPlantIdOf(transfer: StockTransfer, branches: Collection<Branch>): Str
 /** El camión de [carrierPlantId] tiene que pasar a recogerlo al origen (no sale de la planta). */
 fun StockTransfer.isPickupFor(carrierPlantId: String): Boolean = originBranchId != carrierPlantId
 
+/**
+ * ¿Sale en el reparto del día [dayStart, dayEnd)? Lo pedido para ese día, y además —si es hoy
+ * ([isToday])— lo pedido para un día anterior que nadie envió: una solicitud no se acepta ni se
+ * cae sola, sigue pendiente en su viaje hasta que la planta la mande (23 nov 2026).
+ */
+fun StockTransfer.ridesOnDay(dayStart: Long, dayEnd: Long, isToday: Boolean): Boolean =
+    ridesDelivery && (forDate in dayStart until dayEnd || (isToday && isRequested && forDate < dayStart))
+
+/** Pedido para un día anterior que todavía no se envía. */
+fun StockTransfer.isOverdueRequest(dayStart: Long): Boolean = isRequested && forDate in 1 until dayStart
+
 /** Pedidos y traslados que van en el camión de [carrierPlantId] en el viaje [trip] del día. */
 fun transfersForTrip(
     transfers: List<StockTransfer>,
@@ -204,10 +242,11 @@ fun transfersForTrip(
     carrierPlantId: String,
     trip: Int,
     dayStart: Long,
-    dayEnd: Long
+    dayEnd: Long,
+    isToday: Boolean = false
 ): List<StockTransfer> =
     transfers.filter {
-        it.ridesDelivery && it.trip == trip && it.forDate in dayStart until dayEnd &&
+        it.trip == trip && it.ridesOnDay(dayStart, dayEnd, isToday) &&
             it.status != StockTransferStatus.CANCELLED && carrierPlantIdOf(it, branches) == carrierPlantId
     }
 
@@ -296,5 +335,7 @@ fun StockTransferLine.quantityLabel(): String =
 
 /** "10 Pan molde": lo pedido si todavía no se envía, lo enviado si ya salió. */
 fun StockTransfer.linesSummary(): String = lines.joinToString {
-    if (isRequested) "${it.requestedQuantity.fmtTrim()} ${it.itemName}" else "${it.quantityLabel()} ${it.itemName}"
+    if (isRequested && it.senderDecides) "${it.itemName} (lo que decidas)"
+    else if (isRequested && it.requestedPacks.isNotEmpty()) "${it.itemName} ${it.requestedLabel()}"
+    else if (isRequested) "${it.requestedQuantity.fmtTrim()} ${it.itemName}" else "${it.quantityLabel()} ${it.itemName}"
 }

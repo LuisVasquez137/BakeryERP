@@ -31,6 +31,12 @@ interface BreadCountRepository {
     /** Conteo CLOSED del día (si existe) — para bloqueo de creación duplicada. */
     suspend fun getCountForDate(companyId: String, branchId: String, countDate: String): BreadCount?
 
+    /**
+     * Conteos de TODAS las sucursales con ese `countDate` (yyyy-MM-dd): una consulta por
+     * igualdad, para la auditoría del día. Incluye borradores y anulados; filtra quien llama.
+     */
+    suspend fun getCountsForDate(companyId: String, countDate: String): List<BreadCount>
+
     /** Histórico por mes (yyyy-MM). */
     suspend fun getCountsForMonth(companyId: String, branchId: String, yearMonth: String): List<BreadCount>
 

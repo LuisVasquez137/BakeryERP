@@ -109,6 +109,13 @@ class ProductionAdjustmentTest {
         assertClose(140.0, l.kneadedQuantity())
     }
 
+    @Test
+    fun `el conteo no cambia lo que hay que amasar`() {
+        // Anotar "salieron 92" es el reporte, no una orden: la receta escalada sigue en 100.
+        assertClose(100.0, line(planned = 100.0, produced = 92.0).quantityToKnead())
+        assertClose(150.0, line(planned = 100.0, produced = 92.0, extra = 50.0).quantityToKnead())
+    }
+
     // ── Lo que entra al stock de la planta ───────────────────────────────────
 
     @Test

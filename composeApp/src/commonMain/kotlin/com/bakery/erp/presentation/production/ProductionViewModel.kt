@@ -72,6 +72,12 @@ import com.bakery.erp.model.ProductionLotStatus
 import com.bakery.erp.model.ProductionOrder
 import com.bakery.erp.model.ProductionOrderLine
 import com.bakery.erp.model.ProductionOrderStatus
+import com.bakery.erp.model.PlantTask
+import com.bakery.erp.model.plantTask
+import com.bakery.erp.model.bagsAtCounter
+import com.bakery.erp.model.plantTransformPlan
+import com.bakery.erp.model.trayAdjustmentSummary
+import com.bakery.erp.model.trayAdjustmentNotificationId
 import com.bakery.erp.model.ProductionShift
 import com.bakery.erp.model.Recipe
 import com.bakery.erp.model.RecipeBatchCheck
@@ -125,6 +131,10 @@ import com.bakery.erp.model.isBatch
 import com.bakery.erp.model.orderBatchFor
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.model.scaledBatchText
+import com.bakery.erp.model.batchQuantityText
+
+/** Nota del pedido que la planta le abre a su tienda solo para completar bandejas. */
+internal const val PLANT_TRAY_ORDER_NOTE = "Lo abrió la planta para completar bandejas"
 
 /** Referencia liviana a la masa de la que sale un producto. */
 data class RecipeRef(
@@ -393,6 +403,14 @@ data class ProductionUiState(
      */
     val lotForConsolidatedView: ProductionLot? = null,
     val isConsolidatedLoading: Boolean = false,
+    /** Guardando el ajuste a bandejas completas en el pedido de la tienda de la planta. */
+    val isAdjustingTrays: Boolean = false,
+    /**
+     * Masas del consolidado que no llegan al mínimo de la amasadora (nov 2026). Se muestran
+     * junto a las bandejas a medias para decidir las dos cosas a la vez; el aviso del form
+     * del lote sigue como red. No bloquea.
+     */
+    val consolidatedMinimumChecks: List<RecipeBatchCheck> = emptyList(),
 
     // ── Estado general ────────────────────────────────────────────────────────
     /** true mientras se sube la foto / se guarda un pedido especial en el
@@ -2593,10 +2611,6 @@ class ProductionViewModel(
     // ── Receta escalada por masa (vista del panadero) ─────────────────────────
 
     /**
-     * Cantidad efectiva de una línea: lo realmente producido si ya se registró,
-     * si no lo planeado.
-     */
-    /**
      * Unidades de las que cuelga la receta escalada, el mínimo de amasada y el total
      * que ve el panadero: lo bueno (o lo planeado si todavía no contó) **más lo que
      * hay que hacer de más**.
@@ -2650,18 +2664,40 @@ class ProductionViewModel(
         // De la misma masa pueden salir paches de otro tamaño (espinazo): cada uno pesa lo suyo.
         val batches = spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) })
         if (batches <= 0.0) return null
+        // Esponja (pan molde, rosca de panela): lo que trae se le quita a lo que hay que pesar,
+        // con el mismo cálculo que descuenta el inventario al cerrar el lote.
+        val spongeGrams = spongeGramsOfGroup(lines)
+        val sponge: Preparation? = _uiState.value.availableSpongeBatches
+            .find { it.id == spongeBatchIdOfGroup(lines) }
+            ?.let { batch -> _uiState.value.preparationsCatalog.find { it.id == batch.preparationId } }
+        // Lo que queda de esponja por insumo: si el agua va en dos partes, se le quita primero a la primera.
+        val spongeLeft = sponge?.contributionGrams(spongeGrams)?.toMutableMap() ?: mutableMapOf()
         val rows = recipe.allComponents.sortedBy { it.order }.map { c ->
+            val unitWeight = c.pieceWeightGrams(_uiState.value.ingredientsById[c.ingredientId]?.countingWeightGrams ?: 0.0)
+            val scaledQty = c.inputQuantity * batches
+            val recipeGrams = if (c.isProduct || c.eggPart.isNotEmpty()) null
+                else toGramsOrNull(scaledQty, c.ingredientUnit, unitWeight)
+            val fromSponge = if (recipeGrams == null) 0.0
+                else minOf(recipeGrams, spongeLeft[c.ingredientId] ?: 0.0)
+            val finalQty = if (fromSponge <= 0.0) scaledQty
+                else gramsToUnitOrNull(recipeGrams!! - fromSponge, c.ingredientUnit, unitWeight)
+            if (fromSponge > 0.0) spongeLeft[c.ingredientId] = (spongeLeft[c.ingredientId] ?: 0.0) - fromSponge
+            val unit = c.ingredientUnit.ifEmpty { "u." }
             ScaledRecipeRow(
                 ingredientId = c.ingredientId.ifEmpty { c.productId },
                 ingredientName = c.displayName.ifEmpty { c.productName } +
                     (if (!c.isProduct) "" else if (c.deductsFromStock) " (del inventario)" else " (merma o tienda)"),
                 percentage = 0.0,
-                totalGrams = 0.0,
-                gramsFromSponge = 0.0,
+                totalGrams = recipeGrams ?: 0.0,
+                gramsFromSponge = fromSponge,
                 finalGrams = 0.0,
                 isBase = false,
-                displayQuantity = c.scaledBatchText(batches),
-                section = c.section.trim()
+                displayQuantity = if (finalQty == null || fromSponge <= 0.0) c.scaledBatchText(batches)
+                    else "${c.batchQuantityText(finalQty)} $unit",
+                section = c.section.trim(),
+                spongeNote = if (finalQty == null || fromSponge <= 0.0) ""
+                    else "receta ${c.batchQuantityText(scaledQty)} − esp. " +
+                        "${c.batchQuantityText(gramsToUnitOrNull(fromSponge, c.ingredientUnit, unitWeight) ?: 0.0)} $unit"
             )
         }
         return ScaledRecipeView(
@@ -2671,6 +2707,8 @@ class ProductionViewModel(
             rawWeightGrams = 0.0,
             totalDoughGrams = 0.0,
             rows = rows,
+            sponge = sponge?.takeIf { spongeGrams > 0.0 }
+                ?.let { ScaledSpongeContribution(it.name, spongeGrams) },
             // El relleno (carne del pache) es por producto, igual que en el pan.
             decorations = scaledDecorationsOf(lines),
             // Proporcional: salen exactamente los pedidos (con espinazo, las piezas "de la receta"
@@ -3039,8 +3077,9 @@ class ProductionViewModel(
         val recipe = _uiState.value.recipesById[line.recipeId] ?: return null
         if (recipe.isBatch) return buildScaledRecipeViewForGroup(listOf(line))
         val rawWeightGrams = effectiveRawWeightGrams(line) ?: return null
-        // Si el panadero ya ajustó la cantidad real producida, se usa esa; si no, la planeada.
-        val quantity = if (line.producedQuantity > 0.0) line.producedQuantity else line.plannedQuantity
+        // Lo planeado, no lo contado: el conteo es el reporte de lo que salió y no debe
+        // cambiar los pesos que el panadero tiene en pantalla (ver [quantityToKnead]).
+        val quantity = if (line.plannedQuantity > 0.0) line.plannedQuantity else line.producedQuantity
         if (quantity <= 0.0 || rawWeightGrams <= 0.0) return null
         val components = recipe.allComponents.sortedBy { it.order }
         val sumPercentages = components.sumOf { it.percentage }
@@ -3243,7 +3282,8 @@ class ProductionViewModel(
      * la planta vea en su pedido cuánto le queda antes de pedir más.
      */
     fun loadStockOrderInfo(companyId: String, plantId: String, products: List<Product>) {
-        val stockProducts = products.filter { it.isMadeForStock && !it.isTransformed }
+        // Lo transformado muestra el saldo del original: lo que importa es si hay pirujos en la tienda.
+        val stockProducts = products.filter { it.isMadeForStock }
         if (plantId.isEmpty() || stockProducts.isEmpty()) {
             _uiState.update { it.copy(stockOrderInfoByProductId = emptyMap()) }
             return
@@ -3254,7 +3294,12 @@ class ProductionViewModel(
                 .associate { it.productId to it.currentStock }
             _uiState.update {
                 it.copy(stockOrderInfoByProductId = stockProducts.associate { p ->
-                    p.id to StockOrderInfo(onHand = stockByProduct[p.id] ?: 0.0, minimum = p.plantStockMinimum)
+                    if (p.isTransformed) p.id to StockOrderInfo(
+                        sourceProductName = p.transformFromProductName,
+                        onHand = stockByProduct[p.transformFromProductId] ?: 0.0,
+                        minimum = 0.0
+                    )
+                    else p.id to StockOrderInfo(onHand = stockByProduct[p.id] ?: 0.0, minimum = p.plantStockMinimum)
                 })
             }
         }
@@ -4995,10 +5040,21 @@ class ProductionViewModel(
                 // reponían, el conteo quedaba en 0 y la línea desaparecía del cierre —
                 // ni la Capa, ni la bolita de Suave, ni la concha se descontaban, aunque
                 // la merma estuviera declarada.
-                val activeLines = lines.filter { it.kneadedQuantity(fallbackToPlanned = false) > 0.0 }
+                // Trabajos de planta (pirujo con ajo de la tienda, miga): no salen de una masa
+                // ni viajan en nota. El pirujo se transforma abajo (3f); la miga entra cuando
+                // la tienda la embolsa. Ver `model/PlantTask.kt`.
+                val catalogById = runCatching { productRepository.getProducts(companyId) }
+                    .getOrElse { emptyList() }.associateBy { it.id }
+                val taskLines = lines.filter {
+                    (catalogById[it.productId]?.plantTask ?: PlantTask.NONE) != PlantTask.NONE
+                }
+                val taskLineIds = taskLines.map { it.id }.toSet()
+                val activeLines = lines.filter {
+                    it.id !in taskLineIds && it.kneadedQuantity(fallbackToPlanned = false) > 0.0
+                }
                 // Para las notas de despacho sí cuenta solo lo bueno: pan que se quemó
                 // entero no se le puede prometer a ninguna sucursal.
-                val producedLines = lines.filter { it.producedQuantity > 0 }
+                val producedLines = lines.filter { it.id !in taskLineIds && it.producedQuantity > 0 }
                 // Incluye las recetas de doughFillingsSnapshot (Pan de Capa → Suave):
                 // esa masa se descuenta como si fuera un Pan Suave más, así que su
                 // receta también hay que cargarla aunque no tenga línea propia en el lote.
@@ -5016,14 +5072,27 @@ class ProductionViewModel(
                 val spongeBatchIds = activeLines.filter { it.spongeGramsUsed > 0.0 && it.spongeBatchId.isNotEmpty() }
                     .map { it.spongeBatchId }.distinct()
                 val spongePreparationMap = mutableMapOf<String, Preparation>()
+                // Si el lote de esponja ya se borró ("Lotes de preparación") antes de cerrar, se
+                // busca la esponja por el nombre que guardó la línea. Sin esto se descontaba la
+                // receta completa: la harina de la esponja salía dos veces (Bombero, oct–nov 2026).
+                var preparationsByName: Map<String, Preparation>? = null
                 spongeBatchIds.forEach { batchId ->
                     val batch = runCatching { preparationBatchRepository.getBatch(companyId, batchId) }.getOrNull()
-                    if (batch != null) {
-                        val prep = runCatching {
-                            preparationRepository.getPreparation(companyId, batch.preparationId)
-                        }.getOrNull()
-                        if (prep != null) spongePreparationMap[batchId] = prep
+                    val prep = if (batch != null) {
+                        runCatching { preparationRepository.getPreparation(companyId, batch.preparationId) }.getOrNull()
+                    } else {
+                        val names = preparationsByName ?: runCatching { preparationRepository.getPreparations(companyId) }
+                            .getOrElse { emptyList() }
+                            .filter { it.usage == PreparationUsage.DOUGH }
+                            .associateBy { it.name }
+                            .also { preparationsByName = it }
+                        val name = activeLines.firstOrNull { it.spongeBatchId == batchId }?.spongeBatchName.orEmpty()
+                        names[name]?.let { p ->
+                            // getPreparations no trae ingredientes: se lee la completa.
+                            runCatching { preparationRepository.getPreparation(companyId, p.id) }.getOrNull()
+                        }
                     }
+                    if (prep != null) spongePreparationMap[batchId] = prep
                 }
 
                 val ingredients = runCatching { ingredientRepository.getIngredients(companyId) }.getOrElse { emptyList() }
@@ -5137,7 +5206,22 @@ class ProductionViewModel(
                         val batches = spec.factorFor(groupLines.sumOf {
                             recipe.recipePiecesFor(it.productId, it.kneadedQuantity(fallbackToPlanned = false))
                         })
+                        // La esponja ya bajó su harina/agua/levadura al hacerse: se le resta a la
+                        // tanda igual que a la masa por % (antes el pan molde lo descontaba doble).
+                        val spongeGramsById = HashMap<String, Double>()
+                        for (l in groupLines) {
+                            if (l.spongeGramsUsed <= 0.0) continue
+                            val sponge = spongePreparationMap[l.spongeBatchId]
+                            if (sponge == null) {
+                                warnings.add("${l.productName}: no se pudo leer la esponja — se descontó la receta completa")
+                                continue
+                            }
+                            sponge.contributionGrams(l.spongeGramsUsed).forEach { (id, g) ->
+                                spongeGramsById[id] = (spongeGramsById[id] ?: 0.0) + g
+                            }
+                        }
                         val usage = recipe.batchUsage(batches, ingredientMap.mapValues { it.value.countingWeightGrams })
+                            .minusSponge(spongeGramsById)
                         usage.unconvertible.forEach {
                             warnings.add("${recipe.name} · $it: falta el peso de una unidad en Insumos — no se descontó")
                         }
@@ -5303,6 +5387,39 @@ class ProductionViewModel(
                     }.onFailure {
                         warnings.add("$name: no se pudo descontar del inventario de la planta — ${it.message}")
                     }
+                }
+
+                // 3f. Pirujo con ajo encargado en el pedido de la planta: lo contado son piezas
+                //     del original (pirujos con mantequilla de la tienda). Se transforma por el
+                //     mismo camino que el diálogo "Transformar" del inventario, en la tienda de la
+                //     planta. Las piezas que no completan bolsa se quedan como el original.
+                for (line in taskLines) {
+                    val product = catalogById[line.productId] ?: continue
+                    // Lo contado es físico: el conteo parte lo que pasa de lo pedido en "de más"
+                    // (15 bolsas de tostado sobre 10 moldes = 10 + 5). Aquí va todo junto.
+                    val counted = line.producedQuantity + line.extraQuantity
+                    if (product.plantTask != PlantTask.TRANSFORM || counted <= 0.0) continue
+                    // Pan tostado: lo embolsa servicio al cliente y ahí se transforma (bagsAtCounter).
+                    if (product.bagsAtCounter) continue
+                    val plan = product.plantTransformPlan(counted)
+                    if (plan.leftover > 0.0) warnings.add(
+                        "${product.name}: ${plan.leftover.fmtTrim(0)} ${product.transformFromProductName} no " +
+                            "completan ${product.unit.lowercase()}; quedan en el inventario como antes."
+                    )
+                    if (plan.producedUnits <= 0.0) continue
+                    runCatching {
+                        com.bakery.erp.domain.runTransformation(
+                            finishedStockRepository, ingredientRepository, companyId, product,
+                            lot.producingBranchId, lot.producingBranchName,
+                            plan.sourceUnits, plan.producedUnits, "Lote de producción", currentUser
+                        )
+                    }.onSuccess { w -> warnings.addAll(w.map { "${product.name}: $it" }) }
+                        .onFailure {
+                            warnings.add(
+                                "${product.name}: no se pudo transformar en el inventario — ${it.message}. " +
+                                    "Háganlo en Inventario de tienda → Transformar."
+                            )
+                        }
                 }
 
                 // 4. Marcar stock como descontado (para detectar fallos parciales)
@@ -5539,13 +5656,305 @@ class ProductionViewModel(
                 productionRepository.getActiveLotsForBranchDate(companyId, producingBranchId, date)
             }.getOrElse { emptyList() }
             val relevantLots = if (shiftId.isEmpty()) lots else lots.filter { it.shiftId == shiftId }
+            val minimumChecks = if (relevantLots.isNotEmpty()) emptyList()
+            else runCatching { consolidatedMinimumChecks(companyId, linesMap.values.flatten()) }
+                .getOrElse { emptyList() }
 
             _uiState.update {
                 it.copy(
                     consolidatedOrders = orders,
                     consolidatedLinesMap = linesMap,
+                    consolidatedMinimumChecks = minimumChecks,
                     lotForConsolidatedView = relevantLots.firstOrNull(),
                     isConsolidatedLoading = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Completa bandejas en el consolidado (nov 2026): suma o quita [delta] unidades de
+     * [productId] en el pedido de la **tienda de la misma planta** (el pedido cuyo
+     * `sellingBranchId` es la planta: Bombero → Bombero, Calvario → Calvario). Ver
+     * `model/TrayRounding.kt`.
+     *
+     * Lee el pedido fresco del servidor antes de escribir (la encargada de la tienda pudo
+     * editarlo desde que se abrió el consolidado) y solo toca pedidos PENDING sin lote: con
+     * el lote armado el consolidado ya no manda. Si la tienda no pidió ese pan, se le agrega
+     * la línea copiando la de otra sucursal.
+     */
+    fun adjustPlantStoreOrderForTrays(
+        companyId: String,
+        producingBranchId: String,
+        producingBranchName: String,
+        date: Long,
+        shiftId: String,
+        productId: String,
+        delta: Int,
+        user: User?
+    ) {
+        if (delta == 0 || _uiState.value.isAdjustingTrays) return
+        val state = _uiState.value
+        if (state.lotForConsolidatedView != null) {
+            _uiState.update { it.copy(error = "Ya hay un lote para este día: el pedido no se puede ajustar desde aquí.") }
+            return
+        }
+        val storeOrders = state.consolidatedOrders.filter { it.sellingBranchId == producingBranchId }
+        val target = storeOrders.firstOrNull { o ->
+            state.consolidatedLinesMap[o.id].orEmpty().any { it.productId == productId }
+        } ?: storeOrders.firstOrNull()
+        val sampleLine = state.consolidatedLinesMap.values.flatten().firstOrNull { it.productId == productId }
+        _uiState.update { it.copy(isAdjustingTrays = true) }
+        viewModelScope.launch {
+            val result = runCatching {
+                if (target == null) {
+                    // La tienda de la planta no pidió nada ese día: se le abre un pedido con
+                    // solo lo que completa la bandeja. Sin esto el consolidado quedaría
+                    // trabado (completar bandejas es obligatorio y no habría dónde sumarlo).
+                    if (delta < 0) error("$producingBranchName no tiene pedido: no hay de dónde quitar.")
+                    val template = state.consolidatedOrders.firstOrNull() ?: error("No hay pedidos en el consolidado.")
+                    val sample = sampleLine ?: error("No se encontró el producto en el consolidado.")
+                    productionRepository.saveOrder(
+                        companyId,
+                        template.copy(
+                            id = "",
+                            sellingBranchId = producingBranchId,
+                            sellingBranchName = producingBranchName,
+                            status = ProductionOrderStatus.PENDING,
+                            isLateOrder = false,
+                            excludedFromLotPlanning = false,
+                            notes = PLANT_TRAY_ORDER_NOTE,
+                            createdByUserId = user?.id.orEmpty(),
+                            createdByUserName = user?.let { it.displayName.ifEmpty { it.email } }.orEmpty(),
+                            createdAt = 0L,
+                            updatedAt = 0L,
+                            lineCount = 1,
+                            includedCustomerLineIds = emptyList(),
+                            customerId = "",
+                            customerName = ""
+                        ),
+                        listOf(
+                            ProductionOrderLine(
+                                productId = sample.productId,
+                                productName = sample.productName,
+                                productUnit = sample.productUnit,
+                                requestedQuantity = delta.toDouble(),
+                                trayRoundingUnits = delta
+                            )
+                        )
+                    )
+                    return@runCatching
+                }
+                val order = productionRepository.getOrder(companyId, target.id)
+                    ?: error("No se encontró el pedido de la tienda.")
+                if (order.status != ProductionOrderStatus.PENDING) {
+                    error("El pedido de ${order.sellingBranchName} ya no está pendiente.")
+                }
+                val lines = productionRepository.getOrderLines(companyId, order.id)
+                val existing = lines.firstOrNull { it.productId == productId }
+                val newLines = if (existing != null) {
+                    val qty = existing.requestedQuantity + delta
+                    // Lo que viene de revendedores no se toca: es pan comprometido con un
+                    // cliente, la tienda solo puede ceder lo que pidió para sí misma.
+                    val ownQty = existing.requestedQuantity - existing.customerLineRefs.sumOf { it.quantity }
+                    if (ownQty + delta < 0.0) error("${order.sellingBranchName} pidió ${ownQty.toInt()} para su tienda: no alcanza para quitar ${-delta}.")
+                    if (qty <= 0.0) lines.filter { it.id != existing.id }
+                    else lines.map {
+                        if (it.id != existing.id) it else it.copy(
+                            requestedQuantity = qty,
+                            trayRoundingUnits = it.trayRoundingUnits + delta,
+                            // El primer viaje no puede pedir más de lo que queda en la línea.
+                            earlyShiftQuantity = it.earlyShiftQuantity?.coerceAtMost(qty)
+                        )
+                    }
+                } else {
+                    if (delta < 0) error("${order.sellingBranchName} no pidió este pan: no hay de dónde quitar.")
+                    val sample = sampleLine ?: error("No se encontró el producto en el consolidado.")
+                    lines + ProductionOrderLine(
+                        productId = sample.productId,
+                        productName = sample.productName,
+                        productUnit = sample.productUnit,
+                        requestedQuantity = delta.toDouble(),
+                        trayRoundingUnits = delta
+                    )
+                }
+                productionRepository.updateOrder(companyId, order, newLines)
+            }
+            _uiState.update {
+                it.copy(
+                    isAdjustingTrays = false,
+                    error = result.exceptionOrNull()?.let { e -> e.message ?: "No se pudo ajustar el pedido." }
+                )
+            }
+            loadConsolidatedView(companyId, producingBranchId, date, shiftId)
+        }
+    }
+
+    /**
+     * Mínimo de amasada evaluado sobre el consolidado, con la misma lógica que el form del
+     * lote (`checkRecipeBatchMinimums`). Las líneas se arman livianas: receta desde el caché
+     * producto→masa (sin leer todas las recetas con rendimientos, que es caro) y solo se
+     * leen completas las recetas que todavía no estén en caché.
+     */
+    private suspend fun consolidatedMinimumChecks(
+        companyId: String,
+        orderLines: List<ProductionOrderLine>
+    ): List<RecipeBatchCheck> {
+        if (orderLines.isEmpty()) return emptyList()
+        ensureRecipeRefByProductIdLoaded(companyId)
+        val refs = _uiState.value.recipeRefByProductId
+        val products = _uiState.value.productsById
+        val lotLines = orderLines.groupBy { it.productId }.map { (productId, lines) ->
+            val special = lines.firstOrNull { it.isSpecial }
+            val qty = lines.sumOf { it.requestedQuantity }
+            if (special != null) return@map specialLotLine(special, qty)
+            val product = products[productId]
+            val ref = refs[productId]
+            ProductionLotLine(
+                productId = productId,
+                productName = lines.first().productName,
+                productUnit = lines.first().productUnit,
+                rawWeightGrams = product?.rawWeightGrams,
+                plannedQuantity = qty,
+                producedQuantity = qty,
+                recipeId = ref?.id.orEmpty(),
+                recipeName = ref?.name.orEmpty(),
+                doughFillingsSnapshot = buildDoughFillingsSnapshot(product)
+            )
+        }
+        val recipeIds = (lotLines.map { it.recipeId } + lotLines.flatMap { l -> l.doughFillingsSnapshot.map { it.recipeId } })
+            .filter { it.isNotEmpty() }.toSet()
+        val cached = _uiState.value.recipesById
+        val fetched = coroutineScope {
+            (recipeIds - cached.keys).map { id ->
+                async { runCatching { recipeRepository.getRecipe(companyId, id) }.getOrNull()?.let { id to it } }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        if (fetched.isNotEmpty()) _uiState.update { it.copy(recipesById = it.recipesById + fetched) }
+        return checkRecipeBatchMinimums(
+            lines = lotLines,
+            recipesById = cached + fetched,
+            rawWeightResolver = { effectiveRawWeightGrams(it) }
+        ).filter { it.isUnderMinimum }
+    }
+
+    /**
+     * "No hacer este pan" en el consolidado (nov 2026): cuando un pan no llega a bandeja
+     * completa y no conviene completarla (8 de 40, o la tienda de la planta no pidió lo
+     * suficiente para quitar los sueltos), la encargada lo saca **de todos los pedidos del
+     * día**. Mismo criterio que `resolveMinimumBatchByCancelling`: si quedara en algún pedido,
+     * el despacho prometería un pan que nunca se horneó. Cada sucursal afectada recibe aviso.
+     *
+     * Lee cada pedido fresco y solo toca los PENDING: con el lote armado el consolidado ya
+     * no manda.
+     */
+    fun cancelProductFromConsolidated(
+        companyId: String,
+        producingBranchId: String,
+        date: Long,
+        shiftId: String,
+        productIds: Set<String>,
+        productNames: String,
+        user: User?,
+        /** Por qué no se hace, para el aviso: "no se llegó a una bandeja completa". */
+        reason: String = "Entre todas las sucursales no se llegó a una bandeja completa"
+    ) {
+        if (_uiState.value.isAdjustingTrays || productIds.isEmpty()) return
+        val state = _uiState.value
+        if (state.lotForConsolidatedView != null) {
+            _uiState.update { it.copy(error = "Ya hay un lote para este día: el pedido no se puede ajustar desde aquí.") }
+            return
+        }
+        val affected = state.consolidatedOrders.filter { o ->
+            state.consolidatedLinesMap[o.id].orEmpty().any { it.productId in productIds }
+        }
+        if (affected.isEmpty()) return
+        _uiState.update { it.copy(isAdjustingTrays = true) }
+        viewModelScope.launch {
+            val touched = mutableListOf<ProductionOrder>()
+            val failures = mutableListOf<String>()
+            affected.forEach { target ->
+                runCatching {
+                    val order = productionRepository.getOrder(companyId, target.id) ?: return@runCatching
+                    if (order.status != ProductionOrderStatus.PENDING) {
+                        error("El pedido de ${order.sellingBranchName} ya no está pendiente.")
+                    }
+                    val lines = productionRepository.getOrderLines(companyId, order.id)
+                    val remaining = lines.filter { it.productId !in productIds }
+                    if (remaining.size == lines.size) return@runCatching
+                    if (remaining.isEmpty()) {
+                        // Solo había pedido esto: un pedido vacío entraría al lote y armaría
+                        // una nota de despacho sin nada. Se cancela (todavía no tiene lote).
+                        productionRepository.updateOrderStatus(companyId, order.id, ProductionOrderStatus.CANCELLED)
+                    } else {
+                        productionRepository.updateOrder(companyId, order, remaining)
+                    }
+                    // El pedido que abrió la propia planta para completar bandejas no avisa:
+                    // la tienda nunca lo pidió.
+                    if (!(remaining.isEmpty() && order.notes == PLANT_TRAY_ORDER_NOTE)) touched += order
+                }.onFailure { e -> failures += (e.message ?: target.sellingBranchName) }
+            }
+            touched.groupBy { it.sellingBranchId }.forEach { (branchId, orders) ->
+                if (branchId.isEmpty()) return@forEach
+                notifySafely(
+                    companyId,
+                    AppNotification(
+                        type = NotificationType.PRODUCT_CANCELLED_MIN_BATCH,
+                        title = "No se va a hornear: $productNames",
+                        body = "$reason de $productNames, así que la planta lo quitó de tu pedido del " +
+                            formatDayForNotification(orders.first().requestedDate) +
+                            ". El resto del pedido sigue igual.",
+                        targetBranchIds = listOf(branchId),
+                        requiredPermission = Permission.SEND_PRODUCTION_ORDER.name,
+                        targetScreen = NotificationTarget.PRODUCTION_ORDER_DETAIL,
+                        targetId = orders.first().id,
+                        createdByUserId = user?.id.orEmpty(),
+                        createdByUserName = user?.let { it.displayName.ifEmpty { it.email } }.orEmpty()
+                    )
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    isAdjustingTrays = false,
+                    error = failures.takeIf { f -> f.isNotEmpty() }
+                        ?.joinToString("\n", prefix = "No se pudo quitar de todos los pedidos:\n")
+                )
+            }
+            loadConsolidatedView(companyId, producingBranchId, date, shiftId)
+        }
+    }
+
+    /**
+     * Avisa a la tienda de la planta qué panes de su pedido cambió la planta para completar
+     * bandejas. Se manda al **mandar a producción** (crear el lote / repartir turnos), no en
+     * cada toque: mientras la encargada de la planta cuadra el consolidado los números se
+     * mueven varias veces, y un aviso por toque llenaría la tablet de la tienda (mismo
+     * criterio que `DISPATCH_QUANTITY_CHANGED`). Id fijo por pedido, así repetir no duplica.
+     */
+    fun notifyTrayAdjustments(companyId: String, producingBranchId: String, user: User?) {
+        val state = _uiState.value
+        val storeOrders = state.consolidatedOrders.filter { it.sellingBranchId == producingBranchId }
+        viewModelScope.launch {
+            storeOrders.forEach { order ->
+                val lines = state.consolidatedLinesMap[order.id].orEmpty()
+                val summary = trayAdjustmentSummary(lines)
+                if (summary.isEmpty()) return@forEach
+                val changed = lines.count { it.trayRoundingUnits != 0 }
+                notifySafely(
+                    companyId,
+                    AppNotification(
+                        id = trayAdjustmentNotificationId(order.id),
+                        type = NotificationType.ORDER_TRAY_ADJUSTED,
+                        title = "La planta ajustó tu pedido a bandejas completas",
+                        body = "$changed pan(es) del ${formatDayForNotification(order.requestedDate)} " +
+                            "salen con unidades de más o de menos: $summary",
+                        targetBranchIds = listOf(order.sellingBranchId),
+                        requiredPermission = Permission.SEND_PRODUCTION_ORDER.name,
+                        targetScreen = NotificationTarget.PRODUCTION_ORDER_DETAIL,
+                        targetId = order.id,
+                        createdByUserId = user?.id.orEmpty(),
+                        createdByUserName = user?.let { it.displayName.ifEmpty { it.email } }.orEmpty()
+                    )
                 )
             }
         }
@@ -5667,17 +6076,10 @@ class ProductionViewModel(
         // Restar el aporte de la esponja a la masa: por cada gramo de esponja usada, qué fracción
         // de cada ingrediente aporta = quantityPerBatch_i / batchWeightGrams.
         if (sponge != null && line.spongeGramsUsed > 0.0) {
-            val totalBatchWeight = sponge.batchWeightGrams
-            if (totalBatchWeight > 0.0) {
-                for (ing in sponge.ingredients) {
-                    val ingredientGramsInBatch =
-                        toGramsOrNull(ing.quantityPerBatch, ing.unit, ing.unitWeightGrams) ?: 0.0
-                    val fraction = ingredientGramsInBatch / totalBatchWeight
-                    val gramsAportados = line.spongeGramsUsed * fraction
-                    val current = result[ing.ingredientId] ?: 0.0
-                    // Si la esponja aporta más de lo necesario, dejamos 0 (exceso aceptado).
-                    result[ing.ingredientId] = (current - gramsAportados).coerceAtLeast(0.0)
-                }
+            for ((ingredientId, gramsAportados) in sponge.contributionGrams(line.spongeGramsUsed)) {
+                val current = result[ingredientId] ?: 0.0
+                // Si la esponja aporta más de lo necesario, dejamos 0 (exceso aceptado).
+                result[ingredientId] = (current - gramsAportados).coerceAtLeast(0.0)
             }
         }
         return result

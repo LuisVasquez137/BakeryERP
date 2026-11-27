@@ -94,3 +94,40 @@ fun plantRemainderReason(difference: Double?): String? = when {
     difference < 0 -> "Faltan ${(-difference).toInt()} contra el conteo del horno"
     else -> "Sobran ${difference.toInt()} contra el conteo del horno"
 }
+
+/**
+ * Cuánto pan de [productId] le puede dar la planta, de más, a la nota [targetNoteId] sin
+ * quitárselo a otra sucursal (26 nov 2026: lo que la encargada deja de más para llenar bandejas
+ * se iba al pedido de la tienda de la planta y repartirlo después pedía traslados).
+ *
+ * Sale de la nota propia de la planta mientras su estante no se haya contado: dárselo a una
+ * sucursal no escribe nada en la planta, el cuadre ya lo resta (`sentToBranches`). Con el conteo
+ * del panadero = lo horneado − lo que les toca a las demás sucursales − lo que ya va de más a
+ * otras − lo que le toca a ésta − lo sacado a tienda. Sin conteo, se toma el pedido de la tienda
+ * de la planta (ahí cae el redondeo a bandejas) menos lo sacado y lo ya dado de más.
+ *
+ * Null si la planta no tiene ese pan en su nota o su estante ya se contó (entonces la nota de la
+ * planta ya es un donante normal, con su empacado).
+ */
+fun plantRackSpareFor(
+    productId: String,
+    targetNoteId: String,
+    notes: List<DispatchNote>,
+    bakerCount: Double?
+): Double? {
+    val plantLine = notes.firstOrNull { it.isSelfDispatch }?.lines?.find { it.productId == productId }
+        ?: return null
+    if (plantLine.packedQuantity > 0.0) return null
+    val branchLines = notes.filter { !it.isSelfDispatch }
+        .mapNotNull { n -> n.lines.find { it.productId == productId }?.let { n.id to it } }
+    val target = branchLines.find { it.first == targetNoteId }?.second
+    val others = branchLines.filter { it.first != targetNoteId }.map { it.second }
+    val spare = if (bakerCount != null) {
+        bakerCount - others.sumOf { maxOf(it.packedQuantity, it.requestedQuantity) } -
+            (target?.requestedQuantity ?: 0.0) - plantLine.counterPulledQuantity
+    } else {
+        plantLine.requestedQuantity - plantLine.counterPulledQuantity -
+            others.sumOf { (it.packedQuantity - it.requestedQuantity).coerceAtLeast(0.0) }
+    }
+    return spare.coerceAtLeast(0.0)
+}

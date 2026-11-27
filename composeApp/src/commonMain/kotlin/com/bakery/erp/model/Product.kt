@@ -53,6 +53,12 @@ data class Product(
      * (como cuenta el panadero de verdad) en vez de solo el número neto.
      */
     val unitsPerTray: Int = 0,
+    /**
+     * Unidades por tira (francés: tiras de 6). `0` = no se maneja en tiras. Configurable
+     * porque la tira puede cambiar de tamaño. Solo cambia cómo se pide y cómo se lee: la
+     * cantidad siempre se guarda en unidades (ver `model/TrayRounding.kt`, `packBreakdownLabel`).
+     */
+    val unitsPerStrip: Int = 0,
     // Organoléptico
     val characteristics: ProductCharacteristics = ProductCharacteristics(),
     // Producción
@@ -151,6 +157,21 @@ data class Product(
     val isMadeForStock: Boolean = false,
     /** Existencia mínima en la planta: por debajo sale el aviso "toca hacer". 0 = sin aviso. */
     val plantStockMinimum: Double = 0.0,
+    /**
+     * Sale de la merma (nov 2026): la miga de pan. No lleva receta ni descuenta pan: el pan
+     * desabrido ya salió del inventario como merma al cerrar el conteo, y descontarlo otra vez
+     * contaría la pérdida dos veces. Va siempre con [isMadeForStock]. En el pedido de la planta
+     * es una tarea sin cantidad ("Sacar miga") y entra al inventario cuando la tienda la
+     * embolsa (ver `model/PlantTask.kt`).
+     */
+    val madeFromWaste: Boolean = false,
+    /**
+     * "Te queda poco" en el pedido de pan de las sucursales (`model/RestockReminder.kt`): se les
+     * recuerda pedirlo cuando tienen menos de esto. 0 = el mínimo por defecto (10).
+     */
+    val restockReminderBelow: Double = 0.0,
+    /** La sucursal lo pide sin cantidad y la planta decide cuánto manda (la miga siempre). */
+    val restockSenderDecides: Boolean = false,
     /**
      * Quién lo hace en la planta: vacío = panadería, `PACHERIA` = paches. Ver [ProductionArea];
      * léase con [area].

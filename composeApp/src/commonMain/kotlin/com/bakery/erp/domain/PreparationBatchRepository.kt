@@ -3,7 +3,11 @@ package com.bakery.erp.domain
 import com.bakery.erp.model.PreparationBatch
 
 interface PreparationBatchRepository {
-    suspend fun getBatches(companyId: String): List<PreparationBatch>
+    /**
+     * Lotes para la pantalla "Lotes de preparación": todos los ACTIVE más los que se produjeron
+     * desde [sinceMillis] (los agotados viejos ya no se leen; no hace falta borrarlos).
+     */
+    suspend fun getBatches(companyId: String, sinceMillis: Long): List<PreparationBatch>
     suspend fun getBatch(companyId: String, batchId: String): PreparationBatch?
     suspend fun addBatch(companyId: String, batch: PreparationBatch)
     suspend fun updateBatch(companyId: String, batch: PreparationBatch)

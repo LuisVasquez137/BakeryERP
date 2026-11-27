@@ -141,6 +141,7 @@ fun ProductionShiftSplitScreen(
             check = check,
             orders = state.shiftSplitPendingOrders,
             linesByOrder = state.shiftSplitOrderLinesMap,
+            unitsPerTrayByProduct = productState.productList.associate { it.id to it.unitsPerTray },
             onDismiss = { pendingMinimumCheck = null },
             onBakeMinimum = { totals, retained, extras ->
                 viewModel.resolveShiftSplitMinimumByBaking(

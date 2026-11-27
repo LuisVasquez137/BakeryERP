@@ -62,7 +62,15 @@ import com.bakery.erp.model.StockTransferStatus
 import com.bakery.erp.model.User
 import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.hasPermission
+import com.bakery.erp.model.PackOption
+import com.bakery.erp.model.packCountsOf
+import com.bakery.erp.model.packOptionsWith
+import com.bakery.erp.model.packTotalUnits
 import com.bakery.erp.model.quantityLabel
+import com.bakery.erp.model.requestedLabel
+import com.bakery.erp.ui.PackCountDialog
+import com.bakery.erp.ui.PackStepperEditor
+import com.bakery.erp.ui.toCountMap
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.ui.AdaptiveBottomBar
 import com.bakery.erp.ui.AdaptiveContainer
@@ -132,10 +140,27 @@ fun StockTransferDetailScreen(
     LaunchedEffect(companyId, sending, t?.originBranchId) {
         if (sending && t != null) viewModel.prepareForm(companyId, t.originBranchId)
     }
+    // Quien recibe cuenta en las mismas bolsas / cajitas (`model/PackCount.kt`).
+    LaunchedEffect(companyId, receiving) { if (receiving) viewModel.ensurePackOptions(companyId) }
+    /** Presentaciones con que se escribe cada línea: catálogo + las que ya trae la línea. */
+    fun packOptionsOf(line: StockTransferLine): List<PackOption> =
+        if (line.kind != StockTransferItemKind.PRODUCT) emptyList()
+        else packOptionsWith(state.packOptions[line.itemId].orEmpty(), line.requestedPacks + line.packs)
     // Lo que se manda, por línea. Arranca en lo pedido.
     var toSend by remember(t?.id, t?.status) {
-        mutableStateOf<List<String>>(t?.lines?.map { it.requestedQuantity.fmtTrim(3) } ?: emptyList())
+        // "La planta decide" arranca vacío: quien manda escribe cuánto va.
+        mutableStateOf<List<String>>(t?.lines?.map { if (it.senderDecides) "" else it.requestedQuantity.fmtTrim(3) } ?: emptyList())
     }
+    // Lo que se manda en bolsas / cajitas, por línea (arranca en lo pedido) y sueltas aparte.
+    var sendPacks by remember(t?.id, t?.status) {
+        mutableStateOf<List<Map<String, Int>>>(t?.lines?.map { it.requestedPacks.toCountMap() } ?: emptyList())
+    }
+    var sendLoose by remember(t?.id, t?.status) {
+        mutableStateOf<List<Int>>(t?.lines?.map { l ->
+            if (l.requestedPacks.isEmpty()) 0 else (l.requestedQuantity - packTotalUnits(l.requestedPacks)).coerceAtLeast(0.0).toInt()
+        } ?: emptyList())
+    }
+    var countingInPacks by remember { mutableStateOf<Int?>(null) }
     val toSendValues = toSend.map { it.toDecimalOrNull() }
     var confirmSend by remember { mutableStateOf(false) }
     // Lo contado, por línea. Arranca en lo enviado.
@@ -252,6 +277,16 @@ fun StockTransferDetailScreen(
                                 else -> null
                             },
                             fieldLabel = if (sending) "Mando (${line.unit})" else "Llegó (${line.unit})",
+                            packOptions = packOptionsOf(line),
+                            sendPackCounts = if (sending) sendPacks.getOrNull(i) else null,
+                            sendLoose = sendLoose.getOrElse(i) { 0 },
+                            onSendPacks = { c, loose ->
+                                sendPacks = sendPacks.toMutableList().also { it[i] = c }
+                                sendLoose = sendLoose.toMutableList().also { it[i] = loose }
+                                val total = packTotalUnits(packCountsOf(packOptionsOf(line), c), loose.toDouble())
+                                toSend = toSend.toMutableList().also { it[i] = total.fmtTrim(3) }
+                            },
+                            onCountInPacks = if (receiving && packOptionsOf(line).isNotEmpty()) ({ countingInPacks = i }) else null,
                             onCount = { v ->
                                 val clean = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(9)
                                 if (sending) toSend = toSend.toMutableList().also { it[i] = clean }
@@ -273,6 +308,23 @@ fun StockTransferDetailScreen(
             }
         }
         LoadingOverlay(visible = state.isBusy)
+    }
+
+    countingInPacks?.let { i ->
+        val line = t?.lines?.getOrNull(i)
+        if (line == null) countingInPacks = null
+        else PackCountDialog(
+            title = "Contar ${line.itemName}",
+            options = packOptionsOf(line),
+            initialCounts = line.packs.toCountMap(),
+            initialLoose = if (line.packs.isEmpty()) 0
+                else (line.quantity - packTotalUnits(line.packs)).coerceAtLeast(0.0).toInt(),
+            onDismiss = { countingInPacks = null },
+            onConfirm = { units, _, _ ->
+                counted = counted.toMutableList().also { it[i] = units.fmtTrim(3) }
+                countingInPacks = null
+            }
+        )
     }
 
     if (confirmReceive && t != null) {
@@ -317,7 +369,7 @@ fun StockTransferDetailScreen(
                         Text("Va menos de lo pedido:", fontWeight = FontWeight.SemiBold, color = BrandColors.AccentDeep)
                         short.forEach { i ->
                             val l = t.lines[i]
-                            Text("• ${l.itemName}: ${values[i].fmtTrim()} de ${l.requestedQuantity.fmtTrim()}", style = MaterialTheme.typography.bodySmall)
+                            Text("• ${l.itemName}: ${values[i].fmtTrim()} de ${l.requestedLabel()}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -325,7 +377,10 @@ fun StockTransferDetailScreen(
             confirmButton = {
                 Button(onClick = {
                     confirmSend = false
-                    user?.let { viewModel.sendRequest(companyId, t, values, it) }
+                    val packs = t.lines.indices.map { i ->
+                        packCountsOf(packOptionsOf(t.lines[i]), sendPacks.getOrElse(i) { emptyMap() })
+                    }
+                    user?.let { viewModel.sendRequest(companyId, t, values, it, packs) }
                 }) { Text("Enviar") }
             },
             dismissButton = { TextButton(onClick = { confirmSend = false }) { Text("Revisar") } }
@@ -436,8 +491,17 @@ private fun LineRow(
     available: Double?,
     countedText: String?,
     fieldLabel: String,
+    /** Bolsas / cajitas del pan (vacío = se escribe en unidades). */
+    packOptions: List<PackOption> = emptyList(),
+    /** Mandando por bolsa: lo que va de cada una (null = no se está mandando). */
+    sendPackCounts: Map<String, Int>? = null,
+    sendLoose: Int = 0,
+    onSendPacks: (Map<String, Int>, Int) -> Unit = { _, _ -> },
+    /** Recibiendo algo que viene embolsado: abre "Contar en bolsa". */
+    onCountInPacks: (() -> Unit)? = null,
     onCount: (String) -> Unit
 ) {
+    val sendingInPacks = sendPackCounts != null && packOptions.isNotEmpty()
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
@@ -447,8 +511,14 @@ private fun LineRow(
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(line.itemName, fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
-                if (line.requestedQuantity > 0.0) Text(
-                    "Pidieron: ${line.requestedQuantity.fmtTrim()} ${line.unit}" +
+                if (line.senderDecides) Text(
+                    "Pidieron: lo que decidas mandar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BrandColors.AccentDeep,
+                    fontWeight = FontWeight.SemiBold
+                ) else if (line.requestedQuantity > 0.0) Text(
+                    "Pidieron: " + if (line.requestedPacks.isNotEmpty()) line.requestedLabel()
+                    else "${line.requestedQuantity.fmtTrim()} ${line.unit}" +
                         if (isRequested && line.displayQuantity.isNotBlank()) " (${line.displayQuantity})" else "",
                     style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate
                 )
@@ -482,8 +552,9 @@ private fun LineRow(
                     )
                 }
             }
-            if (countedText != null) {
+            if (countedText != null && !sendingInPacks) {
                 Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End) {
                 OutlinedTextField(
                     value = countedText,
                     onValueChange = onCount,
@@ -492,7 +563,19 @@ private fun LineRow(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.widthIn(max = 130.dp)
                 )
+                if (onCountInPacks != null) TextButton(onClick = onCountInPacks) { Text("Contar en bolsa") }
+                }
             }
+        }
+        if (sendingInPacks) {
+            PackStepperEditor(
+                options = packOptions,
+                counts = sendPackCounts.orEmpty(),
+                loose = sendLoose,
+                onChange = { c, l -> onSendPacks(c, l ?: 0) },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                unitsName = line.itemName.lowercase()
+            )
         }
     }
 }

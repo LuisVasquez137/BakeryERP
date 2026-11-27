@@ -75,18 +75,26 @@ fun StockReplenishment.suggestedQuantity(): Double = ceil(missing)
 /**
  * Lo que se hace para existencia lo pide la propia planta en su pedido diario (Bombero →
  * Bombero): así entra al lote del día con su receta escalada y al recibir la nota queda en
- * su inventario. Las demás sucursales no lo ven; lo piden por traslado. Lo transformado
- * (pan tostado) tampoco: se hace con "Transformar", no se hornea.
+ * su inventario. Las demás sucursales no lo ven; lo piden por traslado.
+ *
+ * Lo transformado (pirujo con ajo, pan tostado) y la miga también van en ese pedido desde nov
+ * 2026: la encargada de la planta se los encarga al panadero como cualquier otro pan, y al
+ * contar el lote se hace la transformación (ver `model/PlantTask.kt`).
  */
 fun Product.isOrderableIn(sellingBranchId: String, producingBranchId: String): Boolean = when {
     isOrderedFromPlant -> true
     isPresentation -> false
-    !isMadeForStock || isTransformed -> false
+    !isMadeForStock -> false
+    // Un pache para existencia (arroz con pollo, espinazo) va en el pedido de paches, nunca en el
+    // de pan: este es el pedido diario de panadería (23 nov 2026, salían en el de Bombero).
+    ProductionArea.normalize(productionArea) != ProductionArea.BAKERY -> false
     else -> sellingBranchId.isNotEmpty() && sellingBranchId == producingBranchId
 }
 
 /** Lo que la encargada ve en la fila del pedido de un producto para existencia. */
 data class StockOrderInfo(
+    /** Lo transformado muestra el saldo del ORIGINAL (los pirujos con mantequilla de la tienda). */
+    val sourceProductName: String = "",
     val onHand: Double,
     val minimum: Double
 )

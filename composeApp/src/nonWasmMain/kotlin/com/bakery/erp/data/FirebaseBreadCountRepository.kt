@@ -225,6 +225,9 @@ class FirebaseBreadCountRepository(
         .map { it.toCount() }
         .firstOrNull { it.countDate == countDate }
 
+    override suspend fun getCountsForDate(companyId: String, countDate: String): List<BreadCount> =
+        countsCol(companyId).where { "countDate" equalTo countDate }.get().documents.map { it.toCount() }
+
     override suspend fun getCountsForMonth(
         companyId: String, branchId: String, yearMonth: String
     ): List<BreadCount> = countsCol(companyId).where { "branchId" equalTo branchId }.get().documents

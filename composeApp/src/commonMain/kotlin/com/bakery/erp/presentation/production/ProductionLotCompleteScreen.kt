@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.production
 
+
 import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
@@ -104,6 +105,10 @@ fun ProductionLotCompleteScreen(
     // Lo que se pide por tanda (pan molde por quintal, galletas por receta) NO se rellena: lo que
     // sale varía y el panadero tiene que contarlo. Rellenarlo con lo esperado era dejar pasar
     // cualquier número sin que nadie contara.
+    // Lo que se embolsa en la planta (espumillas, chiquiadores) se puede contar en bolsas.
+    val packOptionsByProduct = remember(productState.productList) {
+        com.bakery.erp.model.packOptionsByBase(productState.productList)
+    }
     val batchHintByLineId = remember(lines, state.recipeRefByProductId) {
         lines.mapNotNull { line ->
             val ob = state.recipeRefByProductId[line.productId]?.orderBatch ?: return@mapNotNull null
@@ -271,6 +276,7 @@ fun ProductionLotCompleteScreen(
                         lines = lines,
                         editMode = editMode,
                         batchHintByLineId = batchHintByLineId,
+                        packOptionsByProduct = packOptionsByProduct,
                         onProducedQuantityChange = { line, qty ->
                             viewModel.setPhysicalCount(line, qty)
                         },
@@ -287,6 +293,7 @@ fun ProductionLotCompleteScreen(
                                 line = line,
                                 editMode = editMode,
                                 batchHint = batchHintByLineId[line.id],
+                                packOptions = packOptionsByProduct[line.productId].orEmpty(),
                                 onProducedQuantityChange = { qty ->
                                     viewModel.setPhysicalCount(line, qty)
                                 }
@@ -374,6 +381,7 @@ private fun CompleteTable(
     lines: List<ProductionLotLine>,
     editMode: Boolean,
     batchHintByLineId: Map<String, String>,
+    packOptionsByProduct: Map<String, List<com.bakery.erp.model.PackOption>> = emptyMap(),
     onProducedQuantityChange: (ProductionLotLine, Double) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -417,6 +425,7 @@ private fun CompleteTable(
                 line = line,
                 editMode = editMode,
                 batchHint = batchHintByLineId[line.id],
+                packOptions = packOptionsByProduct[line.productId].orEmpty(),
                 rowBg = if (index % 2 == 0) Color.White else Color(0xFFFBF9F3),
                 onProducedQuantityChange = { qty -> onProducedQuantityChange(line, qty) }
             )
@@ -431,6 +440,7 @@ private fun CompleteTableRow(
     editMode: Boolean,
     /** Se pidió por tanda: el panadero cuenta siempre (campo abierto y vacío). */
     batchHint: String? = null,
+    packOptions: List<com.bakery.erp.model.PackOption> = emptyList(),
     rowBg: Color,
     onProducedQuantityChange: (Double) -> Unit
 ) {
@@ -500,6 +510,10 @@ private fun CompleteTableRow(
                         focusedLabelColor = BrandColors.Success
                     )
                 )
+                CountInPacksButton(line.productName, packOptions) { units ->
+                    qtyText = units.toInt().toString()
+                    onProducedQuantityChange(units)
+                }
                 Spacer(Modifier.width(10.dp))
             } else {
                 Text(
@@ -527,6 +541,7 @@ private fun LotLineSummaryCard(
     editMode: Boolean,
     /** Se pidió por tanda: el panadero cuenta siempre (campo abierto y vacío). */
     batchHint: String? = null,
+    packOptions: List<com.bakery.erp.model.PackOption> = emptyList(),
     onProducedQuantityChange: (Double) -> Unit
 ) {
     val planned = line.plannedQuantity.toInt()
@@ -585,6 +600,10 @@ private fun LotLineSummaryCard(
                             focusedLabelColor = BrandColors.Success
                         )
                     )
+                    CountInPacksButton(line.productName, packOptions) { units ->
+                        qtyText = units.toInt().toString()
+                        onProducedQuantityChange(units)
+                    }
                 }
             }
             Row(
@@ -610,4 +629,26 @@ private fun SummaryStat(label: String, value: String, color: Color) {
             color = color
         )
     }
+}
+
+
+/**
+ * "Bolsas": contar lo que salió en bolsas y cajitas (espumillas, chiquiadores) en vez de una por
+ * una. Lo que se guarda es la suma en unidades. Nada si el pan no tiene presentaciones.
+ */
+@Composable
+private fun CountInPacksButton(
+    productName: String,
+    options: List<com.bakery.erp.model.PackOption>,
+    onUnits: (Double) -> Unit
+) {
+    if (options.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.material3.TextButton(onClick = { open = true }) { Text("Bolsas") }
+    if (open) com.bakery.erp.ui.PackCountDialog(
+        title = "Contar $productName",
+        options = options,
+        onDismiss = { open = false },
+        onConfirm = { units, _, _ -> open = false; onUnits(units) }
+    )
 }

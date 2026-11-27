@@ -258,6 +258,28 @@ class CreditViewModel(
         createdByEmployeeId = user.operatorEmployeeId
     ), "Adelanto registrado")
 
+    /**
+     * Faltante, multa o vale que se le apunta a un colaborador fuera del cierre de una caja.
+     * Es un cargo: sube lo que debe y la planilla lo descuenta con el resto del saldo. El
+     * motivo es obligatorio, porque es lo que el colaborador lee en "Mi cuenta".
+     */
+    fun registerEmployeeCharge(
+        companyId: String, account: CreditAccount, type: String, amount: Double, reason: String, user: User
+    ) {
+        require(type in CreditMovementType.employeeChargeTypes) { "Tipo de cargo no válido: $type" }
+        write(companyId, account, CreditMovement(
+            accountId = account.id,
+            accountName = account.name,
+            type = type,
+            amount = amount,
+            description = reason,
+            personName = account.name,
+            createdByUserId = user.id,
+            createdByUserName = user.displayName,
+            createdByEmployeeId = user.operatorEmployeeId
+        ), "${CreditMovementType.label(type)} apuntado a ${account.name}")
+    }
+
     private fun write(
         companyId: String, account: CreditAccount, movement: CreditMovement, okMessage: String,
         after: suspend (CreditMovement) -> Unit = {}

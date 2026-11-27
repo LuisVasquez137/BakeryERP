@@ -180,6 +180,8 @@ data class StockMovementSummary(
     val courtesyValue: Double = 0.0,
     /** Pan de colaborador (lo reparte el conteo de cierre), a costo. */
     val staffBreadValue: Double = 0.0,
+    /** Degustación / promoción desde la caja, a costo: gasto de promoción. */
+    val tastingValue: Double = 0.0,
     val byProduct: List<ProductMovementStat> = emptyList(),
     val byMermaReason: Map<String, MermaReasonStat> = emptyMap()
 )

@@ -22,6 +22,7 @@ import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.isTransferable
 import com.bakery.erp.model.hasOwnFinishedStock
 import com.bakery.erp.model.quantityLabel
+import com.bakery.erp.model.requestedLabel
 import com.bakery.erp.model.stockTransferSendError
 import com.bakery.erp.model.stockTransferRequestError
 import com.bakery.erp.model.sendingRequest
@@ -56,7 +57,19 @@ data class StockTransferUiState(
     /** Id del traslado recién enviado: el formulario navega a su detalle. */
     val sentId: String? = null,
     val error: String? = null,
-    val notice: String? = null
+    val notice: String? = null,
+    /** "Te queda poco" del pedido de pan: sucursal para la que se calculó y lo que tiene bajo. */
+    val restockBranchId: String = "",
+    val restockReminders: List<com.bakery.erp.model.RestockReminder> = emptyList(),
+    val isRestockLoading: Boolean = false,
+    /** "Te lo están pidiendo" del pedido de la planta: planta para la que se calculó. */
+    val plantDemandBranchId: String = "",
+    val plantDemand: List<com.bakery.erp.model.PlantDemand> = emptyList(),
+    /**
+     * Pan base → sus bolsas / cajitas (`model/PackCount.kt`). [products] no trae las
+     * presentaciones (no tienen inventario propio), así que se arman aparte del catálogo completo.
+     */
+    val packOptions: Map<String, List<com.bakery.erp.model.PackOption>> = emptyMap()
 )
 
 /** Traslados de inventario entre sucursales. Ver `model/StockTransfer.kt`. */
@@ -100,11 +113,15 @@ class StockTransferViewModel(
                     // El huevo vende del insumo y la bolsa x5 del pan base: trasladarlos como
                     // producto movía un saldo de terminado que la venta no toca (9 nov, cartones
                     // Democracia → Calvario). El huevo se traslada como el insumo Huevos.
-                    val products = productRepository.getProducts(companyId)
+                    val catalog = productRepository.getProducts(companyId)
+                    val products = catalog
                         .filter { it.active && it.hasOwnFinishedStock }.sortedBy { it.name.lowercase() }
                     val ingredients = ingredientRepository.getIngredients(companyId).filter { it.isTransferable() }
                         .sortedBy { it.name.lowercase() }
-                    _uiState.update { it.copy(products = products, ingredients = ingredients) }
+                    _uiState.update {
+                        it.copy(products = products, ingredients = ingredients,
+                            packOptions = com.bakery.erp.model.packOptionsByBase(catalog))
+                    }
                 }
                 if (originBranchId.isEmpty()) emptyMap<String, FinishedProductStock>() to emptyMap()
                 else finishedStockRepository.getStocksForBranch(companyId, originBranchId).associateBy { it.productId } to
@@ -150,6 +167,19 @@ class StockTransferViewModel(
      * La sucursal pide (pan molde, rosca, pan tostado) para un día y un viaje. No mueve stock:
      * se avisa a quien lo tiene para que lo prepare antes de que pase el camión.
      */
+    /**
+     * Las bolsas / cajitas del catálogo para quien RECIBE (no pasa por [prepareForm]): para
+     * contar lo que llegó en la misma presentación en que lo mandaron. Una vez por sesión.
+     */
+    fun ensurePackOptions(companyId: String) {
+        if (companyId.isEmpty() || _uiState.value.packOptions.isNotEmpty()) return
+        viewModelScope.launch {
+            runCatching { productRepository.getProducts(companyId) }.onSuccess { catalog ->
+                _uiState.update { it.copy(packOptions = com.bakery.erp.model.packOptionsByBase(catalog)) }
+            }
+        }
+    }
+
     fun request(companyId: String, draft: StockTransfer, user: User) {
         if (_uiState.value.isBusy) return
         stockTransferRequestError(draft)?.let { msg -> _uiState.update { it.copy(error = msg) }; return }
@@ -182,9 +212,12 @@ class StockTransferViewModel(
      * Quien tiene el pan manda el pedido con [sent] (lo que de verdad va, por línea). Desde ahí
      * es un traslado en camino como cualquiera: sale del stock del origen y el destino lo cuenta.
      */
-    fun sendRequest(companyId: String, request: StockTransfer, sent: List<Double>, user: User) {
+    fun sendRequest(
+        companyId: String, request: StockTransfer, sent: List<Double>, user: User,
+        sentPacks: List<List<com.bakery.erp.model.PackCount>> = emptyList()
+    ) {
         if (_uiState.value.isBusy) return
-        val draft = request.sendingRequest(sent)
+        val draft = request.sendingRequest(sent, sentPacks)
         stockTransferSendError(draft)?.let { msg -> _uiState.update { it.copy(error = msg) }; return }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, error = null) }
@@ -198,7 +231,7 @@ class StockTransferViewModel(
                 notify(companyId, user, saved,
                     title = "Tu pedido ${saved.folio} ya salió de ${saved.originBranchName}",
                     body = summary(saved) + if (short.isEmpty()) "" else
-                        ". Va menos de lo pedido: " + short.joinToString { "${it.itemName} ${it.quantity.fmtTrim()} de ${it.requestedQuantity.fmtTrim()}" },
+                        ". Va menos de lo pedido: " + short.joinToString { "${it.itemName} ${it.quantityLabel()} de ${it.requestedLabel()}" },
                     branchId = saved.destinationBranchId,
                     permission = Permission.RECEIVE_DISPATCH)
                 saved
@@ -320,6 +353,106 @@ class StockTransferViewModel(
                 isBusy = false, selected = updated, notice = notice,
                 list = it.list.map { t -> if (t.id == updated.id) updated else t }
             )
+        }
+    }
+
+    /**
+     * "Te queda poco" para el pedido de pan de [branchId] (ver `model/RestockReminder.kt`): su
+     * saldo de lo que se hace para existencia contra el mínimo de cada producto, y las
+     * solicitudes que ya tiene sin enviar. Se relee cada vez que se abre el pedido.
+     */
+    fun loadRestockReminders(companyId: String, branchId: String) {
+        if (companyId.isEmpty() || branchId.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRestockLoading = true, restockBranchId = branchId, restockReminders = emptyList()) }
+            runCatching {
+                val branches = branchRepository.getBranches(companyId).filter { it.active }
+                val branch = branches.firstOrNull { it.id == branchId } ?: return@runCatching emptyList()
+                val products = productRepository.getProducts(companyId)
+                val stock = finishedStockRepository.getStocksForBranch(companyId, branchId)
+                    .associate { it.productId to it.currentStock }
+                // Los pedidos abiertos vienen siempre, sin importar el rango.
+                val open = repository.getForBranches(companyId, listOf(branchId), 0L, 0L)
+                com.bakery.erp.model.restockRemindersFor(branch, products, branches, { stock[it] }, open)
+            }.onSuccess { list ->
+                _uiState.update {
+                    if (it.restockBranchId != branchId) it
+                    else it.copy(isRestockLoading = false, restockReminders = list)
+                }
+            }.onFailure { _uiState.update { it.copy(isRestockLoading = false) } }
+        }
+    }
+
+    /**
+     * "Te lo están pidiendo" para el pedido de [plantId] (ver `PlantDemand`): las solicitudes sin
+     * enviar que le hicieron las sucursales de [products] (lo de existencia de su pedido) y lo que
+     * la planta tiene de cada uno. Se relee cada vez que se abre el pedido.
+     */
+    fun loadPlantDemand(companyId: String, plantId: String, products: List<Product>) {
+        if (companyId.isEmpty() || plantId.isEmpty()) return
+        val stockProducts = products.filter { it.isMadeForStock }
+        if (stockProducts.isEmpty()) {
+            _uiState.update { it.copy(plantDemandBranchId = plantId, plantDemand = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(plantDemandBranchId = plantId, plantDemand = emptyList()) }
+            runCatching {
+                // Los pedidos abiertos vienen siempre, sin importar el rango.
+                val open = repository.getForBranches(companyId, listOf(plantId), 0L, 0L)
+                val stock = finishedStockRepository.getStocksForBranch(companyId, plantId)
+                    .associate { it.productId to it.currentStock }
+                com.bakery.erp.model.plantDemandFor(plantId, stockProducts, open) { stock[it] }
+            }.onSuccess { list ->
+                _uiState.update { if (it.plantDemandBranchId != plantId) it else it.copy(plantDemand = list) }
+            }
+        }
+    }
+
+    /**
+     * Lo elegido en "Te queda poco" se vuelve una solicitud por planta, para el día del pedido
+     * de pan y el viaje que eligió la encargada. Queda PEDIDA hasta que la planta la envíe y la
+     * sucursal la reciba: nada se acepta solo. Mismo aviso a la planta que una solicitud a mano.
+     */
+    fun requestRestock(
+        companyId: String,
+        user: User,
+        destinationBranchId: String,
+        forDate: Long,
+        trip: Int,
+        picks: Map<String, Double?>,
+        packs: Map<String, List<com.bakery.erp.model.PackCount>> = emptyMap()
+    ) {
+        val st = _uiState.value
+        if (picks.isEmpty() || st.restockBranchId != destinationBranchId) return
+        viewModelScope.launch {
+            runCatching {
+                val destination = branchRepository.getBranches(companyId).firstOrNull { it.id == destinationBranchId }
+                    ?: error("No se encontró la sucursal")
+                val drafts = com.bakery.erp.model.restockRequestsFor(destination, st.restockReminders, picks, forDate, trip, packs)
+                drafts.map { draft ->
+                    val saved = repository.request(companyId, draft.copy(
+                        requestedByUserId = user.id,
+                        requestedByName = user.displayName
+                    ))
+                    notify(companyId, user, saved,
+                        title = "${saved.destinationBranchName} pide ${tripLabel(saved)}",
+                        body = saved.linesSummary() + ". Lo pidió junto con el pan.",
+                        branchId = saved.originBranchId,
+                        permission = Permission.SEND_STOCK_TRANSFER)
+                    saved
+                }
+            }.onSuccess { saved ->
+                if (saved.isNotEmpty()) _uiState.update {
+                    it.copy(
+                        list = saved + it.list.filter { t -> saved.none { s -> s.id == t.id } },
+                        notice = "Solicitud enviada a " + saved.joinToString { s -> s.originBranchName }
+                    )
+                }
+                loadRestockReminders(companyId, destinationBranchId)
+            }.onFailure { e ->
+                _uiState.update { it.copy(error = "El pan se pidió, pero la solicitud de existencia no: ${e.message}") }
+            }
         }
     }
 

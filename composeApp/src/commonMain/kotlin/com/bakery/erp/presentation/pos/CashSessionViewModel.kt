@@ -25,6 +25,7 @@ import com.bakery.erp.model.bankSlipProblem
 import com.bakery.erp.model.expectedCashNow
 import com.bakery.erp.model.expectedTransferNow
 import com.bakery.erp.model.canAccessBranch
+import com.bakery.erp.model.hasPermission
 import kotlin.time.Clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,7 @@ import com.bakery.erp.domain.PurchaseRepository
 import com.bakery.erp.model.Purchase
 import kotlinx.coroutines.async
 import com.bakery.erp.util.fmtMoney
+import com.bakery.erp.util.fmtDateTime
 import com.bakery.erp.model.effectivePaymentBreakdown
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -113,8 +115,30 @@ data class CashSessionUiState(
     /** Aviso tras crear un depósito o adjuntar la boleta (lo muestra la pantalla y lo limpia). */
     val bankDepositNotice: String? = null,
     /** Error al sacar el depósito (p. ej. PIN incorrecto): se muestra dentro del diálogo. */
-    val bankDepositError: String? = null
+    val bankDepositError: String? = null,
+    /**
+     * Faltante del turno que se está viendo ya apuntado a un colaborador (id fijo por turno).
+     * Null = no se ha apuntado, o todavía no se leyó ([shortageChargeLoaded]).
+     */
+    val shortageCharge: com.bakery.erp.model.CreditMovement? = null,
+    val shortageChargeLoaded: Boolean = false,
+    val isChargingShortage: Boolean = false
 )
+
+/** A quién y cuánto del faltante de la caja se le apunta (puede ser menos que el faltante). */
+data class ShortageCharge(
+    val employee: com.bakery.erp.model.Employee,
+    val amount: Double,
+    val reason: String = ""
+)
+
+/**
+ * ¿Puede apuntar el faltante de una caja ya cerrada a quien sea (detalle de la caja)? Al cerrar
+ * solo se ofrece apuntárselo a quien abrió la caja; escoger a otra persona lo decide el administrador.
+ */
+fun canChargeShortageToAnyone(user: User?): Boolean =
+    user?.hasPermission(com.bakery.erp.model.Permission.CHARGE_EMPLOYEE_DEBTS) == true ||
+        user?.hasPermission(com.bakery.erp.model.Permission.MANAGE_CREDIT_ACCOUNTS) == true
 
 /** Lo que se pide al sacar dinero para el banco (a medio turno o al cerrar). */
 data class BankDepositDraft(
@@ -184,7 +208,9 @@ class CashSessionViewModel(
     /** Depósitos al banco desde la caja (ver [BankDeposit]). */
     private val bankDepositRepository: com.bakery.erp.domain.BankDepositRepository,
     private val bankSlipUploader: com.bakery.erp.domain.BankSlipImageUploader,
-    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository
+    private val bankAccountRepository: com.bakery.erp.domain.BankAccountRepository,
+    /** Faltante de la caja apuntado a un colaborador (ver [ShortageCharge]). */
+    private val creditRepository: com.bakery.erp.domain.CreditRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CashSessionUiState())
@@ -666,7 +692,9 @@ class CashSessionViewModel(
         /** Lo retirado va al banco: queda un depósito pendiente de boleta. Null = retiro. */
         withdrawalToBank: BankDepositDraft? = null,
         /** Vouchers, transferencias y PedidosYa contados. Ver [com.bakery.erp.model.NonCashCount]. */
-        nonCash: com.bakery.erp.model.NonCashCount = com.bakery.erp.model.NonCashCount()
+        nonCash: com.bakery.erp.model.NonCashCount = com.bakery.erp.model.NonCashCount(),
+        /** El faltante se le apunta a un colaborador. Null = no (lo puede decidir después el administrador). */
+        shortageCharge: ShortageCharge? = null
     ) {
         // El cierre cuadra contra lo que tiene el servidor: sin internet, o con ventas cobradas
         // sin internet que todavía no subieron, el efectivo esperado saldría corto.
@@ -780,6 +808,17 @@ class CashSessionViewModel(
                             ).joinToString(" · ")))
                     }
                 }
+                // El faltante, a la cuenta del colaborador. La caja ya quedó cerrada: si esto falla
+                // no se deshace el cierre, se apunta después desde el detalle de la caja.
+                if (shortageCharge != null && currentUser != null && closed.difference < -0.004) {
+                    runCatching { writeShortageCharge(companyId, closed, shortageCharge, currentUser) }
+                        .onFailure { e ->
+                            _uiState.update {
+                                it.copy(message = "La caja se cerró, pero no se pudo apuntar el faltante a " +
+                                    "${shortageCharge.employee.name} (${e.message}). Apúntalo desde el detalle de la caja.")
+                            }
+                        }
+                }
                 // Lo retirado que va al banco: el depósito nace pendiente y la boleta se adjunta
                 // al volver (bloquea el siguiente cierre de esta caja mientras no esté).
                 val bankDeposit = if (withdrawalToBank != null && withdrawal > 0.004 && currentUser != null) {
@@ -846,6 +885,76 @@ class CashSessionViewModel(
                 _uiState.update { it.copy(isLoading = false, error = err.message) }
             }
         }
+    }
+
+    /** Lee si el faltante de esta caja ya se le apuntó a alguien (detalle de la caja). */
+    fun loadShortageCharge(companyId: String, sessionId: String) {
+        _uiState.update { it.copy(shortageCharge = null, shortageChargeLoaded = false) }
+        viewModelScope.launch {
+            val found = runCatching {
+                creditRepository.getMovement(companyId, com.bakery.erp.model.cashShortageMovementId(sessionId))
+            }.getOrNull()
+            _uiState.update { it.copy(shortageCharge = found, shortageChargeLoaded = true) }
+        }
+    }
+
+    /** Apunta el faltante de una caja ya cerrada (el administrador lo decide después del cierre). */
+    fun chargeShortage(companyId: String, session: CashSession, charge: ShortageCharge, currentUser: User) {
+        if (_uiState.value.isChargingShortage) return
+        if (session.status != CashSessionStatus.CLOSED || session.difference >= -0.004) {
+            _uiState.update { it.copy(error = "Esta caja no tiene faltante.") }
+            return
+        }
+        com.bakery.erp.model.employeeChargeProblem(charge.amount, "faltante", maxAmount = -session.difference)
+            ?.let { p -> _uiState.update { it.copy(error = p) }; return }
+        _uiState.update { it.copy(isChargingShortage = true, error = null) }
+        viewModelScope.launch {
+            runCatching { writeShortageCharge(companyId, session, charge, currentUser) }
+                .onSuccess { saved ->
+                    _uiState.update {
+                        it.copy(isChargingShortage = false, shortageCharge = saved, shortageChargeLoaded = true,
+                            message = "Faltante de Q ${saved.amount.fmtMoney(2)} apuntado a ${saved.accountName}")
+                    }
+                }
+                .onFailure { e -> _uiState.update { it.copy(isChargingShortage = false, error = e.message) } }
+        }
+    }
+
+    /**
+     * Un solo camino para el faltante de una caja, al cerrar o después: id fijo por turno, así
+     * no se duplica. Si ya estaba apuntado se respeta lo que hay: cambiarlo de persona o de monto
+     * se hace en la cuenta con un ajuste, como cualquier cargo (el estado de cuenta no se reescribe).
+     */
+    private suspend fun writeShortageCharge(
+        companyId: String, session: CashSession, charge: ShortageCharge, currentUser: User
+    ): com.bakery.erp.model.CreditMovement {
+        val id = com.bakery.erp.model.cashShortageMovementId(session.id)
+        creditRepository.getMovement(companyId, id)?.let { return it }
+        val amount = kotlin.math.round(charge.amount.coerceAtMost(-session.difference) * 100) / 100.0
+        require(amount > 0.004) { "El monto del faltante tiene que ser mayor que cero." }
+        val account = creditRepository.ensureEmployeeAccount(companyId, charge.employee)
+        val shift = session.openedAt.fmtDateTime().ifBlank { null }
+        return creditRepository.setMovement(companyId, com.bakery.erp.model.CreditMovement(
+            id = id,
+            accountId = account.id,
+            accountName = account.name,
+            type = com.bakery.erp.model.CreditMovementType.CASH_SHORTAGE,
+            amount = amount,
+            description = listOfNotNull(
+                "Faltante de ${session.registerName.ifBlank { "caja" }}" +
+                    (if (amount < -session.difference - 0.004) " (Q ${amount.fmtMoney(2)} de Q ${(-session.difference).fmtMoney(2)})" else ""),
+                shift?.let { "turno del $it" },
+                charge.reason.trim().ifBlank { null }
+            ).joinToString(" · "),
+            personName = charge.employee.name,
+            sessionId = session.id,
+            registerName = session.registerName,
+            branchId = session.branchId,
+            branchName = session.branchName,
+            createdByUserId = currentUser.id,
+            createdByUserName = currentUser.displayName,
+            createdByEmployeeId = currentUser.operatorEmployeeId
+        ))
     }
 
     /** Persistencia parcial del desglose en una sesión en curso (apertura/cierre). */

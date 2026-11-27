@@ -52,6 +52,9 @@ fun CashSessionCloseScreen(
     }
     var notes by rememberSaveable { mutableStateOf("") }
     var showConfirm by remember { mutableStateOf(false) }
+    var showShortage by remember { mutableStateOf(false) }
+    // remember, no rememberSaveable: un PIN no se guarda en el estado de la actividad.
+    var receiverPin by remember { mutableStateOf("") }
     val user = authState.user
     // Quién recibe la gaveta. "Nadie" (fin del día) también es una respuesta: por eso aparte.
     var receivedBy by remember { mutableStateOf<com.bakery.erp.model.Employee?>(null) }
@@ -422,11 +425,39 @@ fun CashSessionCloseScreen(
         )
     }
 
+    val receiver = receivedBy
+    val needsReceiverPin = receiver != null && user != null && receiverMustConfirm(user, receiver)
+    val doClose: (ShortageCharge?) -> Unit = { shortage ->
+        viewModel.closeSession(
+            companyId, sessionId, counted, notes.trim().ifEmpty { null }, closingCounts,
+            receivedBy = receivedBy, currentUser = user, withdrawal = withdrawal,
+            receiverPin = receiverPin.takeIf { needsReceiverPin },
+            withdrawalToBank = if (toBank && withdrawal > 0.004)
+                BankDepositDraft(depositBank, depositCarrier, bankAccountId = depositBankAccountId,
+                    carrierPin = depositCarrierPin) else null,
+            nonCash = nonCash,
+            shortageCharge = shortage
+        )
+    }
+    // Con faltante siempre se pregunta: lo paga (vuelve al conteo), se le apunta a quien abrió
+    // la caja, o queda pendiente y el administrador decide después desde el detalle de la caja.
+    val asksShortage = diff < -0.01
+    val opener = session?.takeIf { it.openedByEmployeeId.isNotBlank() }?.let { s ->
+        state.employees.firstOrNull { it.id == s.openedByEmployeeId }
+            ?: com.bakery.erp.model.Employee(id = s.openedByEmployeeId, name = s.openedByEmployeeName)
+    }
+
+    if (showShortage) {
+        CloseShortageDialog(
+            shortage = -diff,
+            opener = opener,
+            onWillPay = { showShortage = false },
+            onChargeOpener = { emp -> showShortage = false; doClose(ShortageCharge(emp, -diff)) },
+            onLeavePending = { showShortage = false; doClose(null) }
+        )
+    }
+
     if (showConfirm) {
-        val receiver = receivedBy
-        val needsReceiverPin = receiver != null && user != null && receiverMustConfirm(user, receiver)
-        // remember, no rememberSaveable: un PIN no se guarda en el estado de la actividad.
-        var receiverPin by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showConfirm = false },
             title = { Text("¿Cerrar la caja?") },
@@ -467,15 +498,7 @@ fun CashSessionCloseScreen(
                     enabled = !needsReceiverPin || receiverPin.length == PIN_LENGTH,
                     onClick = {
                         showConfirm = false
-                        viewModel.closeSession(
-                            companyId, sessionId, counted, notes.trim().ifEmpty { null }, closingCounts,
-                            receivedBy = receivedBy, currentUser = user, withdrawal = withdrawal,
-                            receiverPin = receiverPin.takeIf { needsReceiverPin },
-                            withdrawalToBank = if (toBank && withdrawal > 0.004)
-                                BankDepositDraft(depositBank, depositCarrier, bankAccountId = depositBankAccountId,
-                                    carrierPin = depositCarrierPin) else null,
-                            nonCash = nonCash
-                        )
+                        if (asksShortage) showShortage = true else doClose(null)
                     }
                 ) { Text("Sí, cerrar") }
             },
@@ -640,4 +663,114 @@ private fun SessionSummaryCard(session: CashSession, expectedCash: Double) {
                  color = MaterialTheme.colorScheme.outline)
         }
     }
+}
+
+/**
+ * "Faltan Q X: ¿se le apunta a alguien?" (nov 2026, pedido del dueño). Va a la cuenta del
+ * colaborador y la planilla se lo descuenta. Quien tiene el permiso escoge a quién y cuánto
+ * (puede ser una parte); sin el permiso, solo se lo puede apuntar a sí misma. "No apuntar"
+ * cierra igual y el administrador lo puede apuntar después desde el detalle de la caja.
+ */
+@Composable
+internal fun ShortageChargeDialog(
+    shortage: Double,
+    employees: List<com.bakery.erp.model.Employee>,
+    suggested: com.bakery.erp.model.Employee?,
+    canChooseAnyone: Boolean,
+    onCharge: (ShortageCharge) -> Unit,
+    onSkip: () -> Unit,
+    onDismiss: () -> Unit,
+    /** Desde el detalle de una caja ya cerrada: no hay "cerrar", solo apuntar o cancelar. */
+    afterClose: Boolean = false
+) {
+    var who by remember { mutableStateOf(suggested?.takeIf { s -> employees.any { it.id == s.id } } ?: employees.singleOrNull()) }
+    var amountText by remember { mutableStateOf(shortage.fmtMoney(2).replace(",", "")) }
+    var reason by remember { mutableStateOf("") }
+    val amount = amountText.takeIf { it.isNotBlank() }?.let { parseMoneyInput(it) }
+    val problem = when {
+        who == null -> "Escoge a quién se le apunta."
+        else -> com.bakery.erp.model.employeeChargeProblem(amount, "faltante", maxAmount = shortage)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Faltan Q ${shortage.fmtMoney(2)} en la caja") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (canChooseAnyone) "¿Se le apunta este faltante a un colaborador? Queda en su cuenta y se le descuenta en la planilla."
+                     else "¿Te apuntas este faltante? Queda en tu cuenta y se descuenta en tu planilla. " +
+                         "Si no, el administrador decide después.")
+                if (canChooseAnyone) {
+                    EmployeePickerField(
+                        label = "¿A quién?",
+                        employees = employees,
+                        selected = who,
+                        chosen = who != null,
+                        onSelect = { who = it }
+                    )
+                    MoneyField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = "¿Cuánto se le apunta?",
+                        problem = problem?.takeIf { who != null },
+                        hint = "Puede ser una parte del faltante."
+                    )
+                    OutlinedTextField(value = reason, onValueChange = { reason = it },
+                        label = { Text("Motivo (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    who?.let { Text("Se le apunta a ${it.name}: Q ${shortage.fmtMoney(2)}", fontWeight = FontWeight.SemiBold) }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = problem == null,
+                onClick = { who?.let { onCharge(ShortageCharge(it, amount ?: shortage, reason.trim())) } }
+            ) { Text(if (afterClose) "Apuntar" else "Apuntar y cerrar") }
+        },
+        dismissButton = {
+            TextButton(onClick = onSkip) { Text(if (afterClose) "Cancelar" else "No apuntar, cerrar") }
+        }
+    )
+}
+
+/**
+ * Faltante al cerrar (nov 2026, decisión del dueño): tres salidas y nada más.
+ * 1. Lo va a pagar: vuelve al conteo para que meta el dinero y vuelva a contar.
+ * 2. Se le apunta a quien abrió la caja (todo el faltante). No se escoge a otra persona aquí:
+ *    eso lo decide el administrador después, desde el detalle de la caja.
+ * 3. Queda pendiente: se cierra con el faltante y el administrador decide.
+ */
+@Composable
+private fun CloseShortageDialog(
+    shortage: Double,
+    opener: com.bakery.erp.model.Employee?,
+    onWillPay: () -> Unit,
+    onChargeOpener: (com.bakery.erp.model.Employee) -> Unit,
+    onLeavePending: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onWillPay,
+        title = { Text("Faltan Q ${shortage.fmtMoney(2)} en la caja") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("¿Qué se hace con el faltante?")
+                Button(onClick = onWillPay, modifier = Modifier.fillMaxWidth()) {
+                    Text("Lo va a pagar: volver al conteo")
+                }
+                if (opener != null) {
+                    OutlinedButton(onClick = { onChargeOpener(opener) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Apuntárselo a ${opener.name} y cerrar")
+                    }
+                    Text("Queda en su cuenta y se le descuenta en la planilla.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = onLeavePending, modifier = Modifier.fillMaxWidth()) {
+                    Text("Dejarlo pendiente y cerrar")
+                }
+                Text("El administrador decide después, desde el detalle de la caja, si se le apunta a alguien.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {}
+    )
 }
