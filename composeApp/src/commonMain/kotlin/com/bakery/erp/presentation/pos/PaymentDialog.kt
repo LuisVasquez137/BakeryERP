@@ -73,8 +73,8 @@ fun PaymentDialog(
      * ese caso no se sabe con qué billetes pagaron, y es mejor no inventarlo.
      */
     onConfirm: (method: String, tendered: Double, bills: Map<Int, Int>, invoice: com.bakery.erp.model.FelInvoiceRequest?,
-                /** Pago dividido: tarjeta / transferencia → monto. Vacío = un solo método. */
-                split: Map<String, Double>) -> Unit,
+                /** Pago dividido: los pagos en orden, el último por lo que falta. Vacío = un solo método. */
+                split: List<com.bakery.erp.model.PaymentPart>) -> Unit,
     /**
      * Cuentas a las que se puede fiar. `null` = esta cajera no puede vender a crédito (o el
      * carrito trae una cuenta del restaurante) y la opción no aparece.
@@ -125,10 +125,9 @@ fun PaymentDialog(
     var discountPickerOpen by remember { mutableStateOf(false) }
     val baseTotal = total
     var method by remember { mutableStateOf(initialMethod) }
-    // Pago dividido: se teclea lo de tarjeta/transferencia y el efectivo es lo que falta.
+    // Pago dividido: varios pagos, cada uno con su método; el último es lo que falta.
     var splitMode by remember { mutableStateOf(false) }
-    var cardText by remember { mutableStateOf("") }
-    var transferText by remember { mutableStateOf("") }
+    var splitLines by remember { mutableStateOf(emptyList<SplitLineInput>()) }
     val isCash = method == SalePaymentMethod.CASH
     val isCredit = method == SalePaymentMethod.CREDIT
     // Sin descuento de colaborador en un pago dividido: premia pagar TODO de contado.
@@ -154,28 +153,38 @@ fun PaymentDialog(
     var tenderedText by remember { mutableStateOf("") }
     var bills by remember { mutableStateOf(emptyMap<Int, Int>()) }
     val tendered = tenderedText.toDecimalOrNull() ?: 0.0
-    val splitAmounts = mapOf(
-        SalePaymentMethod.CARD to (cardText.toDecimalOrNull() ?: 0.0),
-        SalePaymentMethod.TRANSFER to (transferText.toDecimalOrNull() ?: 0.0)
-    )
-    val splitActive = splitMode && !coveredByDeposit
-    val splitProblem = if (splitActive) com.bakery.erp.model.splitPaymentProblem(total, splitAmounts) else null
-    // Lo que se paga en billetes: el total, o en un pago dividido lo que falta.
-    val cashTarget = if (splitActive) (com.bakery.erp.model.splitPaymentParts(total, splitAmounts)[SalePaymentMethod.CASH] ?: 0.0)
-                     else total
-    val needsCash = isCash && cashTarget > 0.004
-    // Lo que pasa por la terminal: el total con Tarjeta, o lo tecleado en un pago dividido.
+    val splitActive = splitMode && splitLines.size >= 2 && !coveredByDeposit
+    // Los pagos completos: lo tecleado y el último por lo que falta.
+    val splitParts = if (splitActive) com.bakery.erp.model.resolveSplitParts(
+        total,
+        splitLines.dropLast(1).map { com.bakery.erp.model.PaymentPart(it.method, it.amountText.toDecimalOrNull() ?: 0.0) },
+        splitLines.last().method
+    ) else emptyList()
+    val splitProblem = if (splitActive) com.bakery.erp.model.splitPartsProblem(total, splitParts) else null
+    // Lo que dio cada pago en efectivo. Vacío = todavía no dio nada: antes vacío contaba como
+    // "justo" y un pago en efectivo se daba por cobrado sin que nadie lo anotara (27 nov).
+    val splitTendered = splitParts.mapIndexed { i, part ->
+        if (part.method == SalePaymentMethod.CASH) splitLines[i].tenderedText.toDecimalOrNull() ?: 0.0 else 0.0
+    }
+    val splitCashShort = splitParts.indices.any { i ->
+        splitParts[i].method == SalePaymentMethod.CASH && splitTendered[i] < splitParts[i].amount - 0.004
+    }
+    // Lo que se paga con el bloque de billetes de siempre: solo sin dividir.
+    val cashTarget = total
+    val needsCash = isCash && !splitActive && cashTarget > 0.004
+    // Lo que pasa por la terminal sin dividir: el total con Tarjeta.
     val cardBase = when {
-        coveredByDeposit -> 0.0
-        splitActive -> splitAmounts[SalePaymentMethod.CARD] ?: 0.0
+        coveredByDeposit || splitActive -> 0.0
         method == SalePaymentMethod.CARD -> total
         else -> 0.0
     }
-    val cardMinimumProblem = cardRules.minimumProblem(cardBase)
+    // Dividido: cada tarjeta es un voucher con su propio mínimo y recargo.
+    val cardMinimumProblem = if (splitActive) com.bakery.erp.model.splitCardMinimumProblem(cardRules, splitParts)
+                             else cardRules.minimumProblem(cardBase)
     // Lo que entra por transferencia y a qué cuenta: con dos o más hay que elegir.
     val transferBase = when {
         coveredByDeposit -> 0.0
-        splitActive -> splitAmounts[SalePaymentMethod.TRANSFER] ?: 0.0
+        splitActive -> splitParts.filter { it.method == SalePaymentMethod.TRANSFER }.sumOf { it.amount }
         method == SalePaymentMethod.TRANSFER -> total
         else -> 0.0
     }
@@ -183,7 +192,11 @@ fun PaymentDialog(
     val askTransferAccount = transferBase > 0.004 && transferAccounts.size >= 2
     val transferAccountMissing = askTransferAccount && transferAccounts.none { it.id == transferAccountId }
     // La cajera no lo puede quitar: se suma solo (decisión del dueño).
-    val cardSurcharge = if (cardMinimumProblem == null) cardRules.surchargeFor(cardBase) else 0.0
+    val cardSurcharge = when {
+        cardMinimumProblem != null -> 0.0
+        splitActive -> com.bakery.erp.model.splitCardSurcharge(cardRules, splitParts)
+        else -> cardRules.surchargeFor(cardBase)
+    }
     val chargeTotal = total + cardSurcharge
     val change = if (needsCash) (tendered - cashTarget).coerceAtLeast(0.0) else 0.0
     val isCashShort = needsCash && tenderedText.isNotEmpty() && tendered < cashTarget - 0.004
@@ -196,7 +209,7 @@ fun PaymentDialog(
     val invoiceReady = invoiceOptions == null || invoiceForm.problem(invoicedTotal) == null
     val canConfirm = invoiceReady && cardMinimumProblem == null && !transferAccountMissing &&
         (!hasLeftover || leftoverRefund != null) && (coveredByDeposit || when {
-        splitActive -> splitProblem == null && (cashTarget <= 0.004 || tendered >= cashTarget - 0.004)
+        splitActive -> splitProblem == null && !splitCashShort
         else -> null
     } ?: when (method) {
         SalePaymentMethod.CASH -> tendered >= total - 0.004 && total > 0
@@ -219,14 +232,10 @@ fun PaymentDialog(
         )
         val c = credit
         if (isCredit && c != null) onConfirmCredit(c, invoice)
-        else if (splitActive) onConfirm(
-            SalePaymentMethod.CASH,
-            if (needsCash) tendered else 0.0,
-            if (needsCash) bills else emptyMap(),
-            invoice,
-            splitAmounts.filterValues { it > 0.004 }
-        )
-        else onConfirm(method, if (isCash) tendered else total, if (isCash) bills else emptyMap(), invoice, emptyMap())
+        // Dividido: lo que dieron suma todos los pagos en efectivo; los billetes no se llevan
+        // por pago, así que no se inventan.
+        else if (splitActive) onConfirm(SalePaymentMethod.CASH, splitTendered.sum(), emptyMap(), invoice, splitParts)
+        else onConfirm(method, if (isCash) tendered else total, if (isCash) bills else emptyMap(), invoice, emptyList())
     }
 
     // ── Piezas: las mismas en uno o dos paneles ───────────────────────────────
@@ -267,11 +276,11 @@ fun PaymentDialog(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Pago dividido", fontWeight = FontWeight.Bold, color = BrandColors.Primary)
-                        Text("Lo que no va con tarjeta o transferencia se paga en efectivo",
+                        Text("Anotá cada pago; el último es lo que falta",
                             style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
                     }
                     TextButton(onClick = {
-                        splitMode = false; cardText = ""; transferText = ""
+                        splitMode = false; splitLines = emptyList()
                         tenderedText = ""; bills = emptyMap()
                     }) { Text("Un solo método") }
                 }
@@ -290,6 +299,9 @@ fun PaymentDialog(
     // lo paga entero la app: no se divide.
     val canSplit = !isCredit && !coveredByDeposit && method != SalePaymentMethod.PEDIDOS_YA
     fun startSplit() {
+        // El método que ya estaba elegido va primero; desde efectivo se sugiere tarjeta + efectivo.
+        val first = method.takeIf { it in com.bakery.erp.model.SPLIT_NON_CASH_METHODS } ?: SalePaymentMethod.CARD
+        splitLines = listOf(SplitLineInput(first), SplitLineInput(SalePaymentMethod.CASH))
         splitMode = true; method = SalePaymentMethod.CASH
         tenderedText = ""; bills = emptyMap()
         // Dividir quita el descuento de colaborador: avisarle a la pantalla.
@@ -308,24 +320,48 @@ fun PaymentDialog(
             }
             isCash -> {
                 if (splitActive) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SplitAmountField("Tarjeta", cardText, Modifier.weight(1f)) { cardText = it }
-                        SplitAmountField("Transferencia", transferText, Modifier.weight(1f)) { transferText = it }
+                    splitLines.forEachIndexed { i, line ->
+                        val part = splitParts[i]
+                        SplitPartCard(
+                            index = i,
+                            line = line,
+                            amount = part.amount,
+                            isLast = i == splitLines.lastIndex,
+                            canRemove = splitLines.size > 2,
+                            tendered = splitTendered[i],
+                            cardMinimum = if (part.method == SalePaymentMethod.CARD) cardRules.minimumProblem(part.amount) else null,
+                            cardSurcharge = if (part.method == SalePaymentMethod.CARD) cardRules.surchargeFor(part.amount) else 0.0,
+                            onChange = { changed -> splitLines = splitLines.toMutableList().also { it[i] = changed } },
+                            onRemove = { splitLines = splitLines.filterIndexed { j, _ -> j != i } }
+                        )
                     }
-                    if (splitProblem != null && (cardText.isNotEmpty() || transferText.isNotEmpty())) {
+                    if (splitLines.size < MAX_SPLIT_PARTS) {
+                        TextButton(onClick = {
+                            // Entra antes del último: el último sigue siendo "lo que falta".
+                            splitLines = splitLines.dropLast(1) + SplitLineInput(SalePaymentMethod.CARD) + splitLines.last()
+                        }) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Agregar otro pago")
+                        }
+                    }
+                    if (splitProblem != null) {
                         Text(splitProblem, color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    if (cardMinimumProblem != null) {
-                        Text(cardMinimumProblem, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
-                    } else if (cardSurcharge > 0.004) {
-                        InfoNote("Pasá Q ${(cardBase + cardSurcharge).fmtMoney(2)} en la terminal " +
-                            "(incluye recargo de Q ${cardSurcharge.fmtMoney(2)}).")
-                    }
                     if (askTransferAccount) TransferAccountChips(transferAccounts, transferAccountId) { transferAccountId = it }
-                    // Con efectivo, lo que falta ya va en la etiqueta de "Le dieron".
-                    if (!needsCash) SplitCashRow(cashTarget)
+                    // Vuelto de todo el efectivo junto: lo que sale de la gaveta.
+                    val cashParts = splitParts.indices.filter {
+                        splitParts[it].method == SalePaymentMethod.CASH && splitParts[it].amount > 0.004
+                    }
+                    if (cashParts.isNotEmpty()) {
+                        ChangePanel(
+                            hasAmount = cashParts.all { splitLines[it].tenderedText.isNotEmpty() },
+                            short = splitCashShort,
+                            missing = cashParts.sumOf { (splitParts[it].amount - splitTendered[it]).coerceAtLeast(0.0) },
+                            change = cashParts.sumOf { (splitTendered[it] - splitParts[it].amount).coerceAtLeast(0.0) }
+                        )
+                    }
                 }
                 if (needsCash) {
                 OutlinedTextField(
@@ -417,7 +453,7 @@ fun PaymentDialog(
                     TextButton(onClick = { startSplit() }) {
                         Icon(Icons.Default.CallSplit, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Dividir pago: parte con ${SalePaymentMethod.label(method).lowercase()}, parte en efectivo")
+                        Text("Dividir pago en varios")
                     }
                 }
             }
@@ -611,24 +647,115 @@ fun PaymentDialog(
     }
 }
 
-/** Monto de tarjeta o transferencia en un pago dividido. */
+/** Un pago de un cobro dividido, como lo teclea la cajera. */
+private data class SplitLineInput(
+    val method: String,
+    val amountText: String = "",
+    /** Solo efectivo: lo que dio esa persona. Vacío = no ha dado; "Justo" lo llena con el monto. */
+    val tenderedText: String = ""
+)
+
+private const val MAX_SPLIT_PARTS = 6
+
+/**
+ * Un pago del cobro dividido: método, monto (el último no se teclea: es lo que falta) y, si es
+ * efectivo, lo que dio y su vuelto; si es tarjeta, lo que se pasa en la terminal.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SplitAmountField(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onChange: (String) -> Unit
+private fun SplitPartCard(
+    index: Int,
+    line: SplitLineInput,
+    amount: Double,
+    isLast: Boolean,
+    canRemove: Boolean,
+    tendered: Double,
+    cardMinimum: String?,
+    cardSurcharge: Double,
+    onChange: (SplitLineInput) -> Unit,
+    onRemove: () -> Unit
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onChange(it.filter { c -> c.isDigit() || c == '.' }) },
-        prefix = { Text("Q ") },
-        label = { Text(label) },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = modifier
-    )
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Pago ${index + 1}", fontWeight = FontWeight.Bold, color = BrandColors.Primary,
+                    modifier = Modifier.weight(1f))
+                if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, "Quitar pago", modifier = Modifier.size(18.dp))
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.bakery.erp.model.SPLIT_METHODS.forEach { m ->
+                    FilterChip(
+                        selected = line.method == m,
+                        onClick = { onChange(line.copy(method = m, tenderedText = "")) },
+                        leadingIcon = { Icon(methodIcon(m), null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(SalePaymentMethod.label(m)) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isLast) {
+                    // Se calcula, no se teclea: así los pagos siempre suman el total.
+                    Column(Modifier.weight(1f)) {
+                        Text("Lo que falta", style = MaterialTheme.typography.labelMedium, color = BrandColors.TextSlate)
+                        Text(if (amount > 0.004) "Q ${amount.fmtMoney(2)}" else "—",
+                            fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge,
+                            color = BrandColors.Primary)
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = line.amountText,
+                        onValueChange = { onChange(line.copy(amountText = it.filter { c -> c.isDigit() || c == '.' })) },
+                        prefix = { Text("Q ") },
+                        label = { Text("Monto") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (line.method == SalePaymentMethod.CASH) {
+                    OutlinedTextField(
+                        value = line.tenderedText,
+                        onValueChange = { onChange(line.copy(tenderedText = it.filter { c -> c.isDigit() || c == '.' })) },
+                        prefix = { Text("Q ") },
+                        label = { Text("Le dieron") },
+                        trailingIcon = if (line.tenderedText.isEmpty() && amount > 0.004) ({
+                            TextButton(onClick = { onChange(line.copy(tenderedText = amount.fmt(2))) },
+                                contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Justo") }
+                        }) else null,
+                        singleLine = true,
+                        isError = amount > 0.004 && tendered < amount - 0.004,
+                        textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            when {
+                line.method == SalePaymentMethod.CASH && amount > 0.004 && tendered > amount + 0.004 ->
+                    Text("Vuelto de este pago: Q ${(tendered - amount).fmtMoney(2)}",
+                        style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                line.method == SalePaymentMethod.CASH && amount > 0.004 && line.tenderedText.isEmpty() ->
+                    Text("Anotá cuánto dio por estos Q ${amount.fmtMoney(2)} (o tocá Justo)",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                line.method == SalePaymentMethod.CASH && amount > 0.004 && tendered < amount - 0.004 ->
+                    Text("Faltan Q ${(amount - tendered).fmtMoney(2)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                line.method == SalePaymentMethod.CARD && cardMinimum != null ->
+                    Text(cardMinimum, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                line.method == SalePaymentMethod.CARD && amount > 0.004 ->
+                    Text(
+                        if (cardSurcharge > 0.004) "Pasá Q ${(amount + cardSurcharge).fmtMoney(2)} en la terminal " +
+                            "(incluye recargo de Q ${cardSurcharge.fmtMoney(2)})."
+                        else "Pasá Q ${amount.fmtMoney(2)} en la terminal.",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate
+                    )
+            }
+        }
+    }
 }
 
 /** A qué cuenta llegó la transferencia; solo se pregunta con dos o más cuentas que las reciben. */
@@ -649,24 +776,6 @@ private fun TransferAccountChips(
         if (accounts.none { it.id == selected }) {
             Text("Mirá en el comprobante del cliente a qué banco llegó.",
                 style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
-        }
-    }
-}
-
-/** Lo que queda por pagar en efectivo: se calcula, no se teclea. */
-@Composable
-private fun SplitCashRow(cash: Double) {
-    Surface(shape = RoundedCornerShape(12.dp), color = BrandColors.Ivory,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Payments, null, tint = BrandColors.Primary)
-            Spacer(Modifier.width(10.dp))
-            Text(if (cash > 0.004) "En efectivo" else "Sin efectivo: lo tecleado cubre todo",
-                color = BrandColors.TextSlate, modifier = Modifier.weight(1f))
-            if (cash > 0.004) {
-                Text("Q ${cash.fmtMoney(2)}", fontWeight = FontWeight.ExtraBold,
-                    style = MaterialTheme.typography.titleLarge, color = BrandColors.Primary)
-            }
         }
     }
 }

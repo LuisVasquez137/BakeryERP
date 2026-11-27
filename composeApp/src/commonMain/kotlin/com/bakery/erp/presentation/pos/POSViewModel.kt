@@ -1050,10 +1050,11 @@ class POSViewModel(
         /** Anticipo del cliente que paga parte (o todo) de este cobro. */
         deposit: com.bakery.erp.model.CustomerDeposit? = null,
         /**
-         * Pago dividido: lo que va con tarjeta / transferencia (método → monto). El efectivo es
-         * el resto y [tenderedAmount] es lo que dieron de ESA parte. Vacío = un solo método.
+         * Pago dividido: los pagos en orden (dos tarjetas, dos en efectivo, transferencia y
+         * tarjeta…). El último es lo que falta y se recalcula acá. [tenderedAmount] es lo que
+         * dieron en TODOS los pagos en efectivo. Vacío = un solo método.
          */
-        split: Map<String, Double> = emptyMap(),
+        split: List<com.bakery.erp.model.PaymentPart> = emptyList(),
         /** Cuenta de banco que recibió la transferencia (si el cobro lleva). Vacío = no se eligió. */
         transferAccountId: String = "",
         /**
@@ -1095,9 +1096,7 @@ class POSViewModel(
         }
         val isCredit = paymentMethod == SalePaymentMethod.CREDIT
         // Sin fiado combinado: el cargo a la cuenta y la venta tendrían que partirse.
-        val splitTyped = if (isCredit) emptyMap() else split
-            .filterKeys { it in com.bakery.erp.model.SPLIT_NON_CASH_METHODS }
-            .filterValues { it > 0.004 }
+        val splitInput = if (isCredit) emptyList() else split
         val resale = state.resellerSale
         // Al revendedor se le vende de contado (decisión del dueño: fiarle es raro y no se
         // ofrece). Su precio ya es el rebajado: no se le suma el descuento de colaborador.
@@ -1107,7 +1106,7 @@ class POSViewModel(
         // El descuento se recalcula acá desde la cuenta, no se confía en lo que mostró el
         // diálogo, y solo con efectivo: premia el pago al contado, no el fiado ni la tarjeta.
         // Un pago dividido no lo lleva: premia pagar TODO de contado.
-        val discountAmount = if (resale == null && paymentMethod == SalePaymentMethod.CASH && splitTyped.isEmpty() &&
+        val discountAmount = if (resale == null && paymentMethod == SalePaymentMethod.CASH && splitInput.isEmpty() &&
             discountAccount?.isEmployee == true && discountAccount.cashDiscountEligible
         ) employeeDiscountAmount() else 0.0
         val total = cartTotal() - discountAmount
@@ -1127,31 +1126,37 @@ class POSViewModel(
         val due = money(total - depositApplied)
         val coveredByDeposit = depositApplied > 0.004 && due <= 0.004
         // Pago dividido: se revalida contra el total recién calculado, no contra lo que vio el
-        // diálogo. Si una sola parte cubre todo (tarjeta por el total), es un cobro normal.
-        val splitParts: Map<String, Double> = if (splitTyped.isNotEmpty() && !coveredByDeposit) {
-            com.bakery.erp.model.splitPaymentProblem(due, splitTyped)?.let { problem ->
+        // diálogo (el último pago vuelve a ser lo que falta). Si todos los pagos son del mismo
+        // método (dos tarjetas, dos en efectivo), la venta es un cobro normal de ese método.
+        val splitLines: List<com.bakery.erp.model.PaymentPart> = if (splitInput.size >= 2 && !coveredByDeposit) {
+            val lines = com.bakery.erp.model.resolveSplitParts(due, splitInput.dropLast(1), splitInput.last().method)
+            com.bakery.erp.model.splitPartsProblem(due, lines)?.let { problem ->
                 _uiState.update { it.copy(error = problem) }; return
             }
-            com.bakery.erp.model.splitPaymentParts(due, splitTyped)
-        } else emptyMap()
+            lines
+        } else emptyList()
+        val splitParts = com.bakery.erp.model.splitPartsByMethod(splitLines)
         val isMixed = splitParts.size > 1
         val chargeMethod = when {
             isMixed -> SalePaymentMethod.MIXED
             splitParts.size == 1 -> splitParts.keys.first()
             else -> paymentMethod
         }
-        // Lo que pasa por la terminal decide el mínimo y el recargo (en un dividido, solo esa
-        // parte). Se recalcula acá con la regla vigente; no se confía en lo que mostró el diálogo.
+        // Lo que pasa por la terminal decide el mínimo y el recargo; en un dividido, cada tarjeta
+        // por su lado (un voucher cada una). Se recalcula acá con la regla vigente; no se confía
+        // en lo que mostró el diálogo.
         val cardBase = when {
             coveredByDeposit -> 0.0
-            isMixed -> splitParts[SalePaymentMethod.CARD] ?: 0.0
             chargeMethod == SalePaymentMethod.CARD -> due
             else -> 0.0
         }
-        state.cardRules.minimumProblem(cardBase)?.let { problem ->
+        val cardProblem = if (splitLines.isNotEmpty()) com.bakery.erp.model.splitCardMinimumProblem(state.cardRules, splitLines)
+                          else state.cardRules.minimumProblem(cardBase)
+        cardProblem?.let { problem ->
             _uiState.update { it.copy(error = problem) }; return
         }
-        val surcharge = state.cardRules.surchargeFor(cardBase)
+        val surcharge = if (splitLines.isNotEmpty()) com.bakery.erp.model.splitCardSurcharge(state.cardRules, splitLines)
+                        else state.cardRules.surchargeFor(cardBase)
         // Lo que de verdad se cobra: la tarjeta lleva encima su recargo.
         val chargedTotal = money(total + surcharge)
         val chargedParts = if (surcharge > 0.004 && isMixed)

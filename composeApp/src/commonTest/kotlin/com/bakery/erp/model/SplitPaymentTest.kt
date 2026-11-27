@@ -11,27 +11,57 @@ class SplitPaymentTest {
     private val transfer = SalePaymentMethod.TRANSFER
     private val cash = SalePaymentMethod.CASH
 
+    private fun p(m: String, a: Double) = PaymentPart(m, a)
+
     @Test
-    fun cashIsWhatIsLeft() {
-        assertEquals(mapOf(card to 50.0, cash to 30.0), splitPaymentParts(80.0, mapOf(card to 50.0)))
+    fun lastPaymentIsWhatIsLeft() {
+        assertEquals(listOf(p(card, 50.0), p(cash, 30.0)), resolveSplitParts(80.0, listOf(p(card, 50.0)), cash))
         assertEquals(
-            mapOf(card to 10.10, transfer to 20.20, cash to 0.30),
-            splitPaymentParts(30.60, mapOf(card to 10.10, transfer to 20.20))
+            listOf(p(card, 10.10), p(transfer, 20.20), p(cash, 0.30)),
+            resolveSplitParts(30.60, listOf(p(card, 10.10), p(transfer, 20.20)), cash)
         )
     }
 
     @Test
-    fun cardForTheWholeTotalIsASingleMethod() {
-        assertEquals(mapOf(card to 80.0), splitPaymentParts(80.0, mapOf(card to 80.0)))
+    fun sameMethodTwiceIsAllowed() {
+        val twoCards = resolveSplitParts(80.0, listOf(p(card, 50.0)), card)
+        assertNull(splitPartsProblem(80.0, twoCards))
+        assertEquals(mapOf(card to 80.0), splitPartsByMethod(twoCards))
+
+        val twoCash = resolveSplitParts(80.0, listOf(p(cash, 45.50)), cash)
+        assertNull(splitPartsProblem(80.0, twoCash))
+        assertEquals(mapOf(cash to 80.0), splitPartsByMethod(twoCash))
+
+        val transferAndCard = resolveSplitParts(100.0, listOf(p(transfer, 70.0)), card)
+        assertEquals(mapOf(transfer to 70.0, card to 30.0), splitPartsByMethod(transferAndCard))
     }
 
     @Test
     fun problems() {
-        assertNull(splitPaymentProblem(80.0, mapOf(card to 50.0)))
-        assertNotNull(splitPaymentProblem(80.0, emptyMap()))
-        assertNotNull(splitPaymentProblem(80.0, mapOf(card to 0.0)))
-        assertNotNull(splitPaymentProblem(80.0, mapOf(card to 60.0, transfer to 30.0)))
-        assertNotNull(splitPaymentProblem(80.0, mapOf(card to -5.0, transfer to 10.0)))
+        assertNull(splitPartsProblem(80.0, resolveSplitParts(80.0, listOf(p(card, 50.0)), cash)))
+        assertNotNull(splitPartsProblem(80.0, listOf(p(cash, 80.0))))
+        assertNotNull(splitPartsProblem(80.0, resolveSplitParts(80.0, listOf(p(card, 0.0)), cash)))
+        // Lo tecleado pasa del total.
+        assertNotNull(splitPartsProblem(80.0, resolveSplitParts(80.0, listOf(p(card, 60.0), p(transfer, 30.0)), cash)))
+        // Lo tecleado ya cubre todo: el último quedaría en cero.
+        assertNotNull(splitPartsProblem(80.0, resolveSplitParts(80.0, listOf(p(card, 80.0)), cash)))
+        assertNotNull(splitPartsProblem(80.0, resolveSplitParts(80.0, listOf(p(card, -5.0)), cash)))
+        // Sin el último en "lo que falta": no suma el total.
+        assertNotNull(splitPartsProblem(80.0, listOf(p(card, 50.0), p(cash, 20.0))))
+    }
+
+    @Test
+    fun eachCardPaysItsOwnSurchargeAndMinimum() {
+        val rules = CardPaymentRules(
+            minimumAmount = 20.0,
+            surchargeMode = CardSurchargeMode.BELOW, surchargeThreshold = 50.0,
+            surchargeType = CardSurchargeType.FIXED, surchargeValue = 2.0
+        )
+        // Q60 y Q30: solo la de Q30 queda bajo Q50 y lleva recargo.
+        assertEquals(2.0, splitCardSurcharge(rules, listOf(p(card, 60.0), p(card, 30.0))))
+        assertEquals(4.0, splitCardSurcharge(rules, listOf(p(card, 30.0), p(card, 30.0), p(cash, 10.0))))
+        assertNull(splitCardMinimumProblem(rules, listOf(p(card, 60.0), p(cash, 5.0))))
+        assertNotNull(splitCardMinimumProblem(rules, listOf(p(card, 60.0), p(card, 10.0))))
     }
 
     @Test

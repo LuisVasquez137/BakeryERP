@@ -621,6 +621,27 @@ poder hacerlo desde el cobro.
   un método; el histórico se repara con `rebuildDailyRollups`. Efecto colateral aceptado: una venta
   con anticipo + saldo ahora muestra la parte "Anticipo" en "por método".
 
+#### Varios pagos de cualquier método (nov 2026)
+
+Antes solo había un campo de Tarjeta y uno de Transferencia, más el efectivo como resto: no se
+podían dos tarjetas, dos personas en efectivo, ni transferencia + tarjeta sin efectivo.
+
+- **UI**: una lista de pagos (`SplitPartCard`), cada uno con su método (Efectivo / Tarjeta /
+  Transferencia) y su monto; **el último no se teclea, es "lo que falta"** (`resolveSplitParts`),
+  así se sigue sin cuadrar sumas a mano. "Agregar otro pago" mete el nuevo ANTES del último (hasta
+  6). Cada pago en efectivo tiene su "Le dieron" OBLIGATORIO (botón "Justo" lo llena; vacío no cobra — al principio vacío contaba como justo y un pago se daba por cobrado sin anotarlo) y su vuelto; abajo, el vuelto de
+  todo el efectivo junto. Los billetes no se llevan por pago en un dividido (no se inventan).
+- **Tarjeta**: cada pago con tarjeta es un voucher aparte, así que el mínimo y el recargo van
+  **por tarjeta** (`splitCardMinimumProblem`, `splitCardSurcharge`), como los cobra la terminal.
+- **La venta no cambia**: los pagos se suman por método (`splitPartsByMethod`) en
+  `paymentBreakdown`; dos tarjetas = una parte "Tarjeta" por la suma. Cuadre de vouchers, reportes
+  y tesorería siguen igual. Si todos los pagos son del mismo método (dos tarjetas, dos en efectivo)
+  la venta queda como cobro normal de ese método, no "Mixto".
+- **Transferencia**: una sola cuenta de banco por cobro (`Sale.transferAccountId`); dos
+  transferencias del mismo cobro se asumen a la misma cuenta.
+- `confirmSale(split = List<PaymentPart>)` vuelve a calcular el último pago contra el total recién
+  calculado y revalida todo.
+
 ### Pago con tarjeta: mínimo y recargo (oct 2026)
 
 Configurable al 100% por empresa (todas las sucursales): Inicio → **Pago con tarjeta**
