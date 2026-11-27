@@ -1,0 +1,237 @@
+<title>Panes de existencia</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+/* Layout: tarjetas verticales 9:16 (una por pan) para mandar por WhatsApp; cada una cabe en una captura de pantalla.
+   Un solo aspecto claro a propósito: la imagen compartida se ve igual en cualquier teléfono. */
+:root {
+  color-scheme: light;
+  --azul: #005B8D;        /* Bombero y estructura (Primary de la app) */
+  --azul-hondo: #00405F;
+  --miel: #A85200;        /* Calvario (AccentDeep de la app) */
+  --naranja: #FE7F03;     /* atención (Accent), siempre relleno */
+  --papel: #FBF8F3;
+  --tinta: #1A2B38;
+  --gris: #5E6E7A;
+  --linea: #E6DED2;
+  --suelo: #EDE7DD;
+  --display: "Bricolage Grotesque", "Arial Narrow", system-ui, sans-serif;
+  --texto: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+}
+body { background: var(--suelo); color: var(--tinta); font-family: var(--texto); }
+.wrap { padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); max-width: 1180px; margin: 0 auto; display: grid; gap: 22px; }
+.intro { display: grid; gap: 6px; max-width: 62ch; }
+.intro h1 { font-family: var(--display); font-weight: 800; font-size: clamp(1.6rem, 4vw, 2.3rem); margin: 0; text-wrap: balance; color: var(--azul-hondo); }
+.intro p { margin: 0; color: var(--gris); line-height: 1.5; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 22px; justify-items: center; }
+
+/* ── Tarjeta 9:16 ── todo en cqw para que escale igual en cualquier ancho */
+.card { container-type: inline-size; width: 100%; max-width: 360px; }
+.face { aspect-ratio: 9 / 16; max-width: 100%; background: var(--papel); border-radius: 4cqw; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 1px 0 rgba(26,43,56,.06), 0 10px 28px rgba(26,43,56,.12); }
+.top { padding: 6cqw 6.5cqw 5cqw; color: #fff; display: grid; gap: 2.2cqw; position: relative; }
+.bom .top { background: var(--azul); }
+.cal .top { background: var(--miel); }
+.top .where { font-size: 3.4cqw; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .92; }
+.top h2 { font-family: var(--display); font-weight: 800; font-size: 10.5cqw; line-height: .98; margin: 0; text-wrap: balance; }
+.top .tag { justify-self: start; background: rgba(255,255,255,.18); border: .3cqw solid rgba(255,255,255,.45); border-radius: 99px; padding: 1cqw 3cqw; font-size: 3.4cqw; font-weight: 700; }
+.rows { flex: 1; display: grid; grid-template-rows: repeat(4, auto); align-content: start; padding: 2cqw 6.5cqw; }
+.row { display: grid; grid-template-columns: 13cqw 1fr; gap: 3cqw; padding-block: 3.4cqw; border-bottom: .3cqw solid var(--linea); align-items: start; }
+.row:last-child { border-bottom: 0; }
+.ico { width: 13cqw; height: 13cqw; border-radius: 3cqw; display: grid; place-items: center; }
+.bom .ico { background: #E3EEF5; color: var(--azul); }
+.cal .ico { background: #F6E9DC; color: var(--miel); }
+.ico svg { width: 7.5cqw; height: 7.5cqw; }
+.row h3 { margin: 0 0 .8cqw; font-size: 3.3cqw; letter-spacing: .12em; text-transform: uppercase; color: var(--gris); }
+.row p { margin: 0; font-size: 4.3cqw; line-height: 1.32; }
+.row p + p { margin-top: 1.2cqw; }
+.row b { font-weight: 700; }
+.pill { display: inline-block; background: var(--naranja); color: #1A1206; font-weight: 700; border-radius: 99px; padding: .3cqw 2.2cqw; font-size: 3.8cqw; white-space: nowrap; }
+.foot { padding: 3.4cqw 6.5cqw 4.6cqw; font-size: 3.3cqw; color: var(--gris); display: flex; justify-content: space-between; gap: 2cqw; border-top: .3cqw solid var(--linea); }
+.foot b { color: var(--tinta); }
+.warn { margin: 0 6.5cqw 3cqw; background: #FFF1E2; border: .3cqw solid var(--naranja); border-radius: 2.5cqw; padding: 2.4cqw 3cqw; font-size: 3.7cqw; line-height: 1.3; }
+
+/* Portada y pasos */
+.cover .top { background: var(--azul-hondo); padding-block: 9cqw 7cqw; }
+.cover .top h2 { font-size: 11.5cqw; }
+.rule { padding: 5cqw 6.5cqw 2cqw; display: grid; gap: 4cqw; }
+.rule .big { font-family: var(--display); font-weight: 800; font-size: 7cqw; line-height: 1.08; color: var(--azul-hondo); margin: 0; text-wrap: balance; }
+.rule p { margin: 0; font-size: 4.4cqw; line-height: 1.38; }
+.legend { display: grid; gap: 2.4cqw; padding: 0 6.5cqw; }
+.legend div { display: flex; align-items: center; gap: 3cqw; font-size: 4.2cqw; font-weight: 700; }
+.legend i { width: 6cqw; height: 6cqw; border-radius: 1.6cqw; display: block; }
+.steps { list-style: none; margin: 0; padding: 4cqw 6.5cqw; display: grid; gap: 4.2cqw; counter-reset: s; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 10cqw 1fr; gap: 3cqw; align-items: start; font-size: 4.3cqw; line-height: 1.33; }
+.steps li::before { content: counter(s); width: 10cqw; height: 10cqw; border-radius: 50%; background: var(--azul); color: #fff; font-family: var(--display); font-weight: 800; font-size: 5.2cqw; display: grid; place-items: center; }
+.steps b { display: block; font-size: 4.6cqw; }
+.howto { font-size: .92rem; color: var(--gris); }
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-hace" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 13.9A4 4 0 0 1 7.5 6.2 4.5 4.5 0 0 1 16.5 6.2 4 4 0 0 1 18 13.9V20H6z M6 17h12"/></symbol>
+    <symbol id="i-pide" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 4h8l1 2h2v15H5V6h2z M9 11h6 M9 15h4"/></symbol>
+    <symbol id="i-empaca" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 8h12l-1 13H7z M9 8V6a3 3 0 0 1 6 0v2"/></symbol>
+    <symbol id="i-cuenta" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 7h4 M6 5v4 M14 7h6 M4 17h6 M14 15l6 4 M20 15l-6 4"/></symbol>
+  </defs>
+</svg>
+
+<main class="wrap">
+  <header class="intro">
+    <h1>Panes de existencia: quién, cómo y cuánto</h1>
+    <p>Una tarjeta por pan para mandar al equipo. Cada tarjeta cabe en una pantalla de teléfono: abre la página en el teléfono, ponla en pantalla completa y toma una captura de cada una.</p>
+  </header>
+
+  <section class="grid">
+
+    <!-- Portada -->
+    <article class="card"><div class="face cover">
+      <div class="top"><span class="where">Sabropan · noviembre 2026</span><h2>Panes que no van en el pedido de pan</h2></div>
+      <div class="rule">
+        <p class="big">Se piden por solicitud y llegan en el camión.</p>
+        <p>Estos panes se hacen antes de que se acaben y se guardan en la planta. Las sucursales <b>no</b> los piden en el pedido de pan: los piden por <b>solicitud</b> o en <b>"Te queda poco"</b> cuando la app avisa.</p>
+        <p>Lo embolsado se pide <b>por bolsa o cajita</b>. La app lo convierte sola a unidades.</p>
+      </div>
+      <div class="legend">
+        <div><i style="background:var(--azul)"></i>Lo hace Bombero</div>
+        <div><i style="background:var(--miel)"></i>Lo hace Calvario</div>
+      </div>
+      <div class="foot" style="margin-top:auto"><span>Desliza: una tarjeta por pan</span><b>1 de 12</b></div>
+    </div></article>
+
+    <!-- Pasos -->
+    <article class="card"><div class="face cover">
+      <div class="top"><span class="where">Sucursales</span><h2>Cómo llega a tu tienda</h2></div>
+      <ol class="steps">
+        <li><span><b>Pide</b>Traslados y solicitudes → Nueva solicitud. O en el pedido de pan, en la tarjeta naranja "Te queda poco".</span></li>
+        <li><span><b>Elige bolsas o cajitas</b>Toca + en cada presentación. Elige día y viaje del camión.</span></li>
+        <li><span><b>La planta lo manda</b>Escribe lo que de verdad va. Si va menos, te llega aviso.</span></li>
+        <li><span><b>Recíbelo contando</b>Abre el traslado, toca "Contar en bolsa" y confirma. Solo entra lo que contaste.</span></li>
+      </ol>
+      <div class="warn">Nadie lo acepta solo: queda pendiente hasta que la planta lo envíe y tú lo recibas.</div>
+      <div class="foot"><span>Panes de existencia</span><b>2 de 12</b></div>
+    </div></article>
+
+    <!-- Pan de molde -->
+    <article class="card bom"><div class="face">
+      <div class="top"><span class="where">Bombero</span><h2>Pan de molde</h2><span class="tag">1 molde = 1 bolsa</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Bombero</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Bombero, en su pedido: <span class="pill">por quintal</span> salen 146.</p><p>Sucursales: solicitud a Bombero, por unidad.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Bombero, cada molde en su bolsa.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>El panadero cuenta los que salieron al completar el lote. En tienda, por unidad.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>3 de 12</b></div>
+    </div></article>
+
+    <!-- Piedras -->
+    <article class="card bom"><div class="face">
+      <div class="top"><span class="where">Bombero</span><h2>Piedras</h2><span class="tag">Sueltas o 4 por Q5</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Bombero</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Bombero, en su pedido: <span class="pill">por unidad</span> en bandejas de 35.</p><p>Sucursales: solicitud a Bombero, por unidad.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Viajan sueltas. Si el cliente lleva 4, en caja se cobra "Piedras (4 por Q5)".</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>Por unidad, en bandejas y sueltas.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>4 de 12</b></div>
+    </div></article>
+
+    <!-- Miga -->
+    <article class="card bom"><div class="face">
+      <div class="top"><span class="where">Bombero</span><h2>Miga de pan</h2><span class="tag">Sale del pan desabrido</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Bombero</b>: tuesta y muele todo el pan desabrido.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Bombero, en su pedido: interruptor <span class="pill">Sacar miga</span> sin cantidad.</p><p>Sucursales: solicitud; la planta decide cuánto manda.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Servicio al cliente de Bombero: en la caja, menú → <b>Embolsar miga</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>Por bolsa. Entra al inventario cuando se embolsa, no antes.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>5 de 12</b></div>
+    </div></article>
+
+    <!-- Pan tostado integral -->
+    <article class="card bom"><div class="face">
+      <div class="top"><span class="where">Bombero</span><h2>Pan tostado integral</h2><span class="tag">Se hace del molde integral</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p><b>Bombero</b>, con pan molde integral de su tienda.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Bombero, en su pedido: <span class="pill">moldes enteros</span> a tostar.</p><p>Sucursales: solicitud a Bombero, por bolsa.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p><b>Servicio al cliente</b> de Bombero: en la caja, menú → <b>Embolsar</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>El panadero cuenta los <b>moldes</b> que tostó. Quien embolsa anota moldes usados y bolsas llenas.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>6 de 12</b></div>
+    </div></article>
+
+    <!-- Pan tostado -->
+    <article class="card cal"><div class="face">
+      <div class="top"><span class="where">Calvario</span><h2>Pan tostado</h2><span class="tag">22 rodajas por molde · 14 por bolsa</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p><b>Calvario</b>, con pan de molde de su tienda (lo pide a Bombero).</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Calvario, en su pedido: <span class="pill">moldes enteros</span> por ejemplo, tostar 5.</p><p>Sucursales: solicitud a Calvario, por bolsa.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p><b>Servicio al cliente</b> de Calvario: en la caja, menú → <b>Embolsar pan tostado</b>. Las rodajas que sobran se guardan.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>El panadero cuenta los <b>moldes</b> que tostó. Quien embolsa anota moldes usados y bolsas llenas.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>7 de 12</b></div>
+    </div></article>
+
+    <!-- Pirujo con ajo -->
+    <article class="card cal"><div class="face">
+      <div class="top"><span class="where">Calvario</span><h2>Pirujo con ajo y mantequilla</h2><span class="tag">3 pirujos por bolsa</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p><b>Calvario</b>, con pirujo con mantequilla que pide en su pedido de pan a Bombero.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Calvario, en su pedido: pirujos con mantequilla <span class="pill">de 3 en 3</span></p><p>Sucursales: solicitud a Calvario, por bolsa.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Calvario, 3 por bolsa.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>El panadero cuenta los pirujos que usó. La app los vuelve bolsas al cerrar el lote.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>8 de 12</b></div>
+    </div></article>
+
+    <!-- Espumillas -->
+    <article class="card cal"><div class="face">
+      <div class="top"><span class="where">Calvario</span><h2>Espumillas</h2><span class="tag">Bolsa x5 · cajita x13</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Calvario</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Calvario, en su pedido: <span class="pill">receta entera</span> salen 954. Nunca menos: se hornea completo por el gas.</p><p>Sucursales: solicitud por bolsa o cajita.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Calvario, en bolsa de 5 y cajita de 13.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>Al completar el lote: <b>Contar en bolsa</b>. No se venden sueltas.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>9 de 12</b></div>
+    </div></article>
+
+    <!-- Chiquiadores -->
+    <article class="card cal"><div class="face">
+      <div class="top"><span class="where">Calvario</span><h2>Chiquiadores</h2><span class="tag">Bolsa x5 · cajita x15</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Calvario</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Calvario, en su pedido: <span class="pill">receta entera</span> salen 230.</p><p>Sucursales: solicitud por bolsa o cajita.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Calvario, en bolsa de 5 y cajita de 15.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>Al completar el lote: <b>Contar en bolsa</b>. No se venden sueltos.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>10 de 12</b></div>
+    </div></article>
+
+    <!-- Rosca de panela -->
+    <article class="card cal"><div class="face">
+      <div class="top"><span class="where">Calvario</span><h2>Rosca de panela y rosquitas</h2><span class="tag">Grande x14 · rosquitas x5</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Calvario</b>. De una receta: 300 grandes o 600 rosquitas.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Calvario, en su pedido: <span class="pill">por receta</span> de media en media, siempre recetas completas.</p><p>Sucursales: solicitud por bolsa.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Calvario: grande en bolsa de 14, rosquitas en bolsa de 5. Bolsa de 16 solo revendedores.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>Al completar el lote: <b>Contar en bolsa</b>.</p></div></div>
+      </div>
+      <div class="foot"><span>Panes de existencia</span><b>11 de 12</b></div>
+    </div></article>
+
+    <!-- Galletas de mantequilla -->
+    <article class="card cal"><div class="face">
+      <div class="top"><span class="where">Calvario</span><h2>Galletas de mantequilla</h2><span class="tag">Bolsa x5 · cajita x15</span></div>
+      <div class="rows">
+        <div class="row"><div class="ico"><svg><use href="#i-hace"/></svg></div><div><h3>Lo hace</h3><p>Panadería de <b>Calvario</b>.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-pide"/></svg></div><div><h3>Se pide</h3><p>Calvario, en su pedido, por galletas.</p><p>Sucursales: solicitud por bolsa o cajita.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-empaca"/></svg></div><div><h3>Se empaca</h3><p>Calvario, en bolsa de 5 y cajita de 15.</p></div></div>
+        <div class="row"><div class="ico"><svg><use href="#i-cuenta"/></svg></div><div><h3>Se cuenta</h3><p>Al completar el lote: <b>Contar en bolsa</b>. No se venden sueltas.</p></div></div>
+      </div>
+      <div class="warn">Pronto: se pedirá por receta entera, como los chiquiadores.</div>
+      <div class="foot"><span>Panes de existencia</span><b>12 de 12</b></div>
+    </div></article>
+
+  </section>
+  <p class="howto">En la tienda todo se lleva en unidades: una cajita de espumillas vendida baja 13 del inventario y una bolsa baja 5. En el conteo de la noche usa "Contar en bolsa / cajita".</p>
+</main>

@@ -229,7 +229,7 @@ actual fun createAppViewModels(): AppViewModels {
         ),
         stockTransfer = com.bakery.erp.presentation.transfers.StockTransferViewModel(
             com.bakery.erp.data.FirebaseStockTransferRepository(firestore, finishedStockRepo, ingredientRepo),
-            branchRepo, productRepoJs, ingredientRepo, finishedStockRepo, notificationRepo
+            branchRepo, productRepoJs, ingredientRepo, finishedStockRepo, notificationRepo, productionRepo
         ),
         posReminders = com.bakery.erp.presentation.pos.PosRemindersViewModel(
             com.bakery.erp.data.FirebaseCustomerDepositRepository(firestore), customerOrderRepo,

@@ -310,6 +310,7 @@ fun StockTransferFormScreen(
         }
         LoadingOverlay(visible = state.isBusy || state.isFormLoading, message = if (state.isBusy) "Enviando…" else "Cargando…")
     }
+    TransferStockDialogs(state, viewModel)
 
     val added = remember(lines) { lines.map { it.itemId }.toSet() }
     when (picking) {

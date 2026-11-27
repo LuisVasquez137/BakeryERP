@@ -639,10 +639,12 @@ private fun LineRow(
                         color = diffColor
                     )
                     if (line.expectedStock < 0) {
-                        Text("El sistema lo tiene en negativo: se vendió antes de registrar la " +
-                                "entrada. Contá lo que hay; al cerrar queda en ese número.",
+                        Text("Revisar: el sistema lo tiene en negativo. Se vendió o se envió en un " +
+                                "traslado antes de registrar la entrada. Cuenta lo que hay; al cerrar queda " +
+                                "en ese número y, si fue un traslado, le llega un aviso al dueño.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = BrandColors.MutedSlate)
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.AccentDeep)
                     }
                     if (!blind && groupName != null && diff < 0) {
                         // Sin razón por pan: lo que no cubre la caja se ve en el cuadre del grupo.

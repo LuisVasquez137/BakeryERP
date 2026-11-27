@@ -333,7 +333,8 @@ class FirebaseStockTransferRepository(
             "lineSenderDecides" to lines.map { if (it.senderDecides) 1.0 else 0.0 },
             // Bolsas / cajitas como texto por línea (`encodePacks`); "" = en unidades.
             "lineRequestedPacks" to lines.map { encodePacks(it.requestedPacks) },
-            "linePacks" to lines.map { encodePacks(it.packs) }
+            "linePacks" to lines.map { encodePacks(it.packs) },
+            "lineSentWithoutStock" to lines.map { it.sentWithoutStock }
         )
     }
 
@@ -367,6 +368,7 @@ class FirebaseStockTransferRepository(
         val senderDecides = numbers("lineSenderDecides")
         val requestedPacks = strings("lineRequestedPacks")
         val sentPacks = strings("linePacks")
+        val sentWithoutStock = numbers("lineSentWithoutStock")
         val lotLine = numbers("lotLineIndexes").map { it.toInt() }
         val lotExpiry = numbers("lotExpiries")
         val lotCode = strings("lotCodes")
@@ -401,7 +403,8 @@ class FirebaseStockTransferRepository(
                     requestedQuantity = requested.getOrElse(i) { 0.0 },
                     senderDecides = senderDecides.getOrElse(i) { 0.0 } > 0.5,
                     requestedPacks = decodePacks(requestedPacks.getOrElse(i) { "" }),
-                    packs = decodePacks(sentPacks.getOrElse(i) { "" })
+                    packs = decodePacks(sentPacks.getOrElse(i) { "" }),
+                    sentWithoutStock = sentWithoutStock.getOrElse(i) { 0.0 }
                 )
             },
             note = str("note"),

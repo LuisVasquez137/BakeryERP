@@ -55,7 +55,14 @@ data class BreadCount(
      * Cuándo se dio "Terminé de contar". A partir de ahí los números ya no se cambian y recién
      * se ve qué falta, para poner la razón: si se viera antes, se podría ajustar el número.
      */
-    val countsLockedAt: Long? = null
+    val countsLockedAt: Long? = null,
+    /**
+     * Negativos que el conteo subió a lo contado y que venían de un traslado enviado sin
+     * existencia ("4 Pan Tostado Molde Integral · traslado VLOUXL"). No es pan vendido antes de
+     * registrar la entrada: algo no se registró (salió del horno, se transformó). Se avisa al
+     * dueño para revisarlo (27 nov 2026).
+     */
+    val negativesFromTransfers: List<String> = emptyList()
 )
 
 val BreadCount.isCountingStep: Boolean

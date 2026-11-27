@@ -2024,6 +2024,8 @@ private fun ProductOrderRow(
                     Text(
                         when {
                             product.plantTask == PlantTask.FROM_WASTE -> "Tostar y moler el pan desabrido"
+                            product.plantTask == PlantTask.TRANSFORM && per == 1 ->
+                                "Pide los ${product.transformFromProductName} de la tienda: cada uno da 1 ${product.unit.lowercase()}"
                             product.plantTask == PlantTask.TRANSFORM && per != null ->
                                 "Pide ${product.transformFromProductName} de $per en $per ($per por ${product.unit.lowercase()})"
                             product.plantTask == PlantTask.TRANSFORM -> "Pide los ${product.transformFromProductName} enteros a tostar; servicio al cliente los embolsa"

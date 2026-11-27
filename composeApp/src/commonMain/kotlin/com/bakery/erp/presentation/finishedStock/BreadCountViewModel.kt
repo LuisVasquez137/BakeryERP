@@ -239,6 +239,9 @@ class BreadCountViewModel(
                 if (closed.totalShortageValue > COUNT_SHORTAGE_ALERT_THRESHOLD) {
                     viewModelScope.launch { runCatching { notifyShortage(companyId, closed, currentUser) } }
                 }
+                if (closed.negativesFromTransfers.isNotEmpty()) {
+                    viewModelScope.launch { runCatching { notifyTransferNegatives(companyId, closed, currentUser) } }
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, error = err.message) }
             }
@@ -258,6 +261,25 @@ class BreadCountViewModel(
             type = NotificationType.COUNT_SHORTAGE,
             title = "Faltante de Q ${count.totalShortageValue.fmtMoney(2)} en ${count.branchName}",
             body = "Contó ${user.displayName} · $detail",
+            targetBranchIds = listOf(count.branchId),
+            requiredPermission = Permission.VIEW_COUNT_SHORTAGES.name,
+            targetScreen = NotificationTarget.BREAD_COUNT,
+            targetId = count.id,
+            createdByUserId = user.id,
+            createdByUserName = user.displayName
+        ))
+    }
+
+    /**
+     * El conteo subió un negativo que venía de un traslado enviado sin existencia: algo no se
+     * registró antes de mandarlo (salió del horno, se transformó). Al dueño, para revisar.
+     */
+    private suspend fun notifyTransferNegatives(companyId: String, count: BreadCount, user: User) {
+        notificationRepository.push(companyId, AppNotification(
+            type = NotificationType.COUNT_SHORTAGE,
+            title = "Revisar: se envió sin existencia en ${count.branchName}",
+            body = count.negativesFromTransfers.joinToString(" · ") +
+                ". El conteo lo dejó en lo contado; revisa qué no se registró antes de enviarlo.",
             targetBranchIds = listOf(count.branchId),
             requiredPermission = Permission.VIEW_COUNT_SHORTAGES.name,
             targetScreen = NotificationTarget.BREAD_COUNT,

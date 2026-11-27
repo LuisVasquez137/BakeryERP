@@ -132,7 +132,12 @@ data class StockTransferLine(
      */
     val requestedPacks: List<PackCount> = emptyList(),
     /** Cómo se mandó en bolsas / cajitas; [quantity] es la suma en unidades. */
-    val packs: List<PackCount> = emptyList()
+    val packs: List<PackCount> = emptyList(),
+    /**
+     * Lo que se mandó sin tenerlo en el inventario del origen (se confirmó al enviar, ver
+     * `model/TransferStockCheck.kt`). 0 = había. El conteo de la noche lo marca para revisar.
+     */
+    val sentWithoutStock: Double = 0.0
 ) {
     val shortage: Double get() = receivedQuantity?.let { (quantity - it).coerceAtLeast(0.0) } ?: 0.0
     val surplus: Double get() = receivedQuantity?.let { (it - quantity).coerceAtLeast(0.0) } ?: 0.0

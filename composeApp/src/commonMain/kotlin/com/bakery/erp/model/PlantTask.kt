@@ -38,15 +38,19 @@ val Product.plantTask: String
 
 /**
  * Piezas del original por cada una que sale, si es un número entero: 3 pirujos por bolsa
- * (rendimiento 0.33). `null` si sale más de una por original (1.5 empaques de tostado por
- * molde): ahí no hay múltiplo que pedir.
+ * (rendimiento 0.33), 1 molde integral por tostado integral (rendimiento 1). `null` si sale más
+ * de una por original (1.5 empaques de tostado por molde): ahí no hay múltiplo que pedir.
+ *
+ * El 1 a 1 cuenta (27 nov 2026): antes caía en [bagsAtCounter] y el lote no movía inventario,
+ * pero no hay bolsas que contar en caja; nadie hizo "Embolsar" y 4 moldes integrales tostados
+ * nunca bajaron en Bombero.
  */
 val Product.transformSourcePerOutput: Int?
     get() {
-        if (!isTransformed || transformYield >= 1.0) return null
+        if (!isTransformed || transformYield <= 0.0 || transformYield > 1.0 + 1e-6) return null
         val ratio = 1.0 / transformYield
         val n = ratio.roundToInt()
-        return if (n >= 2 && abs(ratio - n) < 0.05) n else null
+        return if (n >= 1 && abs(ratio - n) < 0.05) n else null
     }
 
 /**
@@ -56,7 +60,8 @@ val Product.transformSourcePerOutput: Int?
  * salen ni 2 y las rodajas de más se guardan para el siguiente. Por eso cerrar el lote NO mueve
  * inventario: la transformación (−moldes, +bolsas) la anota servicio al cliente en la caja,
  * "Embolsar pan tostado" (`POSViewModel.bagTransformed`), con los moldes y las bolsas reales.
- * Es el caso de rendimiento ≥ 1; el pirujo (3 por bolsa) se transforma al cerrar el lote.
+ * Es el caso de rendimiento > 1; el pirujo (3 por bolsa) y el tostado integral (1 molde = 1)
+ * se transforman al cerrar el lote.
  */
 val Product.bagsAtCounter: Boolean
     get() = plantTask == PlantTask.TRANSFORM && transformSourcePerOutput == null

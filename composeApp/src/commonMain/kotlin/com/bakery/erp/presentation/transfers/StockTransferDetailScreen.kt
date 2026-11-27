@@ -309,6 +309,7 @@ fun StockTransferDetailScreen(
         }
         LoadingOverlay(visible = state.isBusy)
     }
+    TransferStockDialogs(state, viewModel)
 
     countingInPacks?.let { i ->
         val line = t?.lines?.getOrNull(i)

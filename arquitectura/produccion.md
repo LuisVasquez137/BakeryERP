@@ -876,6 +876,12 @@ pan de pedido normal sin descontar molde: Calvario tenía 211 moldes en el siste
   moldes usados y bolsas llenas → `domain/runTransformation` (−moldes a su costo, +bolsas), el
   mismo camino que Transformar. Las rodajas de más no se anotan: van en el costo de los moldes.
 - El pirujo con ajo (3 por bolsa) sigue transformándose al cerrar el lote.
+- **1 molde = 1 tostado se transforma al cerrar el lote** (27 nov 2026): Pan Tostado Molde
+  Integral (rendimiento 1, Bombero) caía en `bagsAtCounter` y nadie hizo "Embolsar" en caja; 4
+  moldes tostados el 26 nov nunca bajaron y el traslado a Calvario viajó a Q0 (el conteo de la
+  noche tapó el −4 con un +4). `transformSourcePerOutput` ahora da 1 para rendimiento 1, así
+  `bagsAtCounter` queda solo para rendimiento > 1 (el tostado de 22/14). Datos corregidos con
+  `functions/tools/fix-bombero-tostado-integral-2026-11-27.js`.
 - Chiquiadores: la receta vieja "Ciiquiadores" (por peso) quedó desactivada y sin rendimiento;
   queda solo la de receta entera (230). Espumillas (954) y chiquiadores se piden siempre por receta
   entera (horneado completo por el gas): ya era `orderByBatch`.

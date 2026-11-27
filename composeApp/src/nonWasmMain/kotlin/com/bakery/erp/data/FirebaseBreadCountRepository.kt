@@ -12,6 +12,7 @@ import com.bakery.erp.model.BreadCountLine
 import com.bakery.erp.model.BreadCountReason
 import com.bakery.erp.model.BreadCountStatus
 import com.bakery.erp.model.FinishedMovementReference
+import com.bakery.erp.util.fmtTrim
 import com.bakery.erp.model.FinishedMovementType
 import com.bakery.erp.model.FinishedStockMovement
 import com.bakery.erp.model.GroupSalesWindow
@@ -423,6 +424,26 @@ class FirebaseBreadCountRepository(
             )
         }
         val allocation = allocateGroupSales(window.unitsByGroup, window.groupProductIds, lines, window.staffUnitsByGroup, window.restaurantUnitsByGroup)
+        // Negativos que vienen de un traslado enviado sin existencia (caso Bombero → Calvario,
+        // 26 nov): el conteo los sube a lo contado igual, pero los nombra para revisar en vez de
+        // decir "vendido antes de registrar la entrada". Solo se busca en las líneas negativas.
+        val transferFolios: Map<String, List<String>> = lines
+            .filter { it.expectedStock < 0.0 && it.countedStock > it.expectedStock }
+            .associate { l ->
+                l.productId to runCatching {
+                    finishedStockRepo.getMovementsForProduct(
+                        companyId, header.branchId, l.productId, fromMillis = Clock.System.now().toEpochMilliseconds() - 3 * 24 * 3600_000L
+                    ).filter {
+                        it.type == FinishedMovementType.TRANSFERENCIA && it.quantity < 0.0 &&
+                            it.referenceType == FinishedMovementReference.TRANSFER
+                    }.map { it.referenceId.takeLast(6).uppercase() }.distinct()
+                }.getOrElse { emptyList() }
+            }.filterValues { it.isNotEmpty() }
+        val negativesFromTransfers = lines.mapNotNull { l ->
+            val folios = transferFolios[l.productId] ?: return@mapNotNull null
+            val fromNegative = (-l.expectedStock).coerceIn(0.0, l.countedStock - l.expectedStock)
+            "${fromNegative.fmtTrim(1)} ${l.productName} · traslado ${folios.joinToString()}"
+        }
         val groupOfProduct = window.groupOfProduct
         // "Desconocido"/"Otro" sin nota no cierra (la pantalla ya lo frena; esto cubre al resto).
         val withoutNote = lines.filter { l ->
@@ -562,6 +583,9 @@ class FirebaseBreadCountRepository(
                     referenceType = FinishedMovementReference.ADJUSTMENT,
                     referenceId = countId,
                     reason = "Conteo $countId · " + when {
+                        transferFolios[line.productId] != null && fromNegative > 0.0 ->
+                            "Revisar: se envió en traslado ${transferFolios[line.productId]!!.joinToString()} sin existencia " +
+                                "(corrige saldo negativo" + (if (fromNegative < absDiff) " y sobrante)" else ")")
                         fromNegative >= absDiff -> "Corrige saldo negativo (vendido antes de registrar la entrada)"
                         fromNegative > 0.0 -> "Corrige saldo negativo y sobrante en conteo físico"
                         else -> "Sobrante en conteo físico"
@@ -587,7 +611,8 @@ class FirebaseBreadCountRepository(
             unexplainedGroupUnits = allocation.totalUnexplained,
             salesWindowFrom = window.fromMillis,
             salesWindowUntil = window.untilMillis,
-            closedAt = now
+            closedAt = now,
+            negativesFromTransfers = negativesFromTransfers
         )
         countsCol(companyId).document(countId).set(closed.toMap())
         return closed
@@ -667,6 +692,7 @@ class FirebaseBreadCountRepository(
         "closedAt" to closedAt,
         "voidReason" to voidReason,
         "blind" to blind,
+        "negativesFromTransfers" to negativesFromTransfers,
         "countsLockedAt" to countsLockedAt
     )
 
@@ -690,6 +716,7 @@ class FirebaseBreadCountRepository(
         closedAt = readMillisNullable("closedAt"),
         voidReason = get<String?>("voidReason"),
         blind = runCatching { get<Boolean?>("blind") }.getOrNull() ?: false,
+        negativesFromTransfers = runCatching { get<List<String>?>("negativesFromTransfers") }.getOrNull().orEmpty(),
         countsLockedAt = readMillisNullable("countsLockedAt")
     )
 

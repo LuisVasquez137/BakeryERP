@@ -29,6 +29,9 @@ import com.bakery.erp.model.sendingRequest
 import com.bakery.erp.model.shortOfRequest
 import com.bakery.erp.model.linesSummary
 import com.bakery.erp.model.tripTitle
+import com.bakery.erp.model.withSentWithoutStock
+import com.bakery.erp.model.plantTask
+import com.bakery.erp.model.plantTransformPlan
 import com.bakery.erp.util.fmtTrim
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -69,7 +72,14 @@ data class StockTransferUiState(
      * Pan base → sus bolsas / cajitas (`model/PackCount.kt`). [products] no trae las
      * presentaciones (no tienen inventario propio), así que se arman aparte del catálogo completo.
      */
-    val packOptions: Map<String, List<com.bakery.erp.model.PackOption>> = emptyMap()
+    val packOptions: Map<String, List<com.bakery.erp.model.PackOption>> = emptyMap(),
+    /**
+     * Se manda más de lo que tiene el origen: el texto para confirmar ("Enviar de todas formas").
+     * Null = nada que confirmar. Ver `model/TransferStockCheck.kt`.
+     */
+    val sendConfirm: String? = null,
+    /** Se retiene: lo que falta se está haciendo en un lote abierto. Solo informa. */
+    val sendHold: String? = null
 )
 
 /** Traslados de inventario entre sucursales. Ver `model/StockTransfer.kt`. */
@@ -79,8 +89,82 @@ class StockTransferViewModel(
     private val productRepository: ProductRepository,
     private val ingredientRepository: IngredientRepository,
     private val finishedStockRepository: FinishedStockRepository,
-    private val notificationRepository: NotificationRepository
+    private val notificationRepository: NotificationRepository,
+    private val productionRepository: com.bakery.erp.domain.ProductionRepository
 ) : ViewModel() {
+
+    /** El envío que espera "Enviar de todas formas" (ver [sendConfirm]). */
+    private var pendingSend: (() -> Unit)? = null
+
+    fun confirmPendingSend() {
+        val action = pendingSend ?: return
+        pendingSend = null
+        _uiState.update { it.copy(sendConfirm = null) }
+        action()
+    }
+
+    fun dismissSendConfirm() {
+        pendingSend = null
+        _uiState.update { it.copy(sendConfirm = null, sendHold = null) }
+    }
+
+    /**
+     * Revisa la existencia del origen recién leída. Devuelve las líneas a enviar (con lo de más
+     * anotado) o null si se retiene (está en un lote abierto: el error lo dice) o si falta
+     * confirmar ([sendConfirm] queda puesto y [onConfirm] reintenta ya confirmado).
+     */
+    private suspend fun checkStock(
+        companyId: String, draft: StockTransfer, confirmed: Boolean, onConfirm: () -> Unit
+    ): List<com.bakery.erp.model.StockTransferLine>? {
+        val products = finishedStockRepository.getStocksForBranch(companyId, draft.originBranchId)
+            .associate { it.productId to it.currentStock }
+        val ingredients = ingredientRepository.getBranchStocksForBranch(companyId, draft.originBranchId)
+        val first = com.bakery.erp.model.transferStockShorts(draft.lines, products, ingredients)
+        if (first.isEmpty()) return draft.lines
+        val shorts = com.bakery.erp.model.transferStockShorts(
+            draft.lines, products, ingredients, openLotOutputs(companyId, draft.originBranchId, first.map { it.itemId }.toSet())
+        )
+        com.bakery.erp.model.transferHoldMessage(draft.originBranchName, shorts)?.let { msg ->
+            _uiState.update { it.copy(isBusy = false, sendHold = msg) }
+            return null
+        }
+        if (!confirmed) {
+            pendingSend = onConfirm
+            _uiState.update {
+                it.copy(isBusy = false, sendConfirm = com.bakery.erp.model.transferConfirmMessage(draft.originBranchName, shorts))
+            }
+            return null
+        }
+        return draft.lines.withSentWithoutStock(shorts)
+    }
+
+    /**
+     * Lo que traen los lotes abiertos de la planta (de ayer a pasado mañana) de [productIds], en
+     * lo que sale del lote: el tostado 1 a 1, el pirujo con ajo en bolsas. Si no se puede leer,
+     * vacío: el envío pasa a confirmación en vez de retenerse.
+     */
+    private suspend fun openLotOutputs(
+        companyId: String, plantId: String, productIds: Set<String>
+    ): List<com.bakery.erp.model.OpenLotOutput> = runCatching {
+        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        val day = 24L * 3600_000L
+        val lots = productionRepository.getLotsForBranchInRange(companyId, plantId, now - 2 * day, now + 2 * day)
+            .filter { it.status == com.bakery.erp.model.ProductionLotStatus.OPEN || it.status == com.bakery.erp.model.ProductionLotStatus.IN_PROGRESS }
+        if (lots.isEmpty()) return@runCatching emptyList()
+        val catalog = productRepository.getProducts(companyId).associateBy { it.id }
+        lots.flatMap { lot ->
+            val label = listOf(lot.shiftName, com.bakery.erp.presentation.transfers.forDateLabel(lot.productionDate))
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            productionRepository.getLotLines(companyId, lot.id)
+                .filter { it.productId in productIds && it.plannedQuantity > 0.0 }
+                .map { line ->
+                    val product = catalog[line.productId]
+                    val out = if (product != null && product.plantTask == com.bakery.erp.model.PlantTask.TRANSFORM)
+                        product.plantTransformPlan(line.plannedQuantity).producedUnits else line.plannedQuantity
+                    com.bakery.erp.model.OpenLotOutput(line.productId, out, label)
+                }
+        }
+    }.getOrElse { emptyList() }
 
     private val _uiState = MutableStateFlow(StockTransferUiState())
     val uiState: StateFlow<StockTransferUiState> = _uiState.asStateFlow()
@@ -134,13 +218,16 @@ class StockTransferViewModel(
         }
     }
 
-    fun send(companyId: String, draft: StockTransfer, user: User) {
+    fun send(companyId: String, draft: StockTransfer, user: User, confirmed: Boolean = false) {
         if (_uiState.value.isBusy) return
         stockTransferSendError(draft)?.let { msg -> _uiState.update { it.copy(error = msg) }; return }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, error = null) }
             runCatching {
+                val lines = checkStock(companyId, draft, confirmed) { send(companyId, draft, user, confirmed = true) }
+                    ?: return@launch
                 val saved = repository.send(companyId, draft.copy(
+                    lines = lines,
                     sentByUserId = user.id,
                     sentByName = user.displayName,
                     sentByEmployeeId = user.operatorEmployeeId
@@ -214,7 +301,8 @@ class StockTransferViewModel(
      */
     fun sendRequest(
         companyId: String, request: StockTransfer, sent: List<Double>, user: User,
-        sentPacks: List<List<com.bakery.erp.model.PackCount>> = emptyList()
+        sentPacks: List<List<com.bakery.erp.model.PackCount>> = emptyList(),
+        confirmed: Boolean = false
     ) {
         if (_uiState.value.isBusy) return
         val draft = request.sendingRequest(sent, sentPacks)
@@ -222,7 +310,11 @@ class StockTransferViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, error = null) }
             runCatching {
+                val lines = checkStock(companyId, draft, confirmed) {
+                    sendRequest(companyId, request, sent, user, sentPacks, confirmed = true)
+                } ?: return@launch
                 val saved = repository.send(companyId, draft.copy(
+                    lines = lines,
                     sentByUserId = user.id,
                     sentByName = user.displayName,
                     sentByEmployeeId = user.operatorEmployeeId

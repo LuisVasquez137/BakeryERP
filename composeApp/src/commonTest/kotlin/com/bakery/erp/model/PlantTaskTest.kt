@@ -16,6 +16,10 @@ class PlantTaskTest {
         id = "tos", name = "Pan tostado", isMadeForStock = true,
         transformFromProductId = "molde", transformYield = 1.5
     )
+    private val tostadoIntegral = Product(
+        id = "ti", name = "Pan Tostado Molde Integral", unit = "Unidad", isMadeForStock = true,
+        transformFromProductId = "mi", transformFromProductName = "Pan molde integral", transformYield = 1.0
+    )
     private val miga = Product(id = "mi", name = "Miga de pan", isMadeForStock = true, madeFromWaste = true)
 
     @Test
@@ -50,5 +54,13 @@ class PlantTaskTest {
         assertTrue(tostado.bagsAtCounter)
         assertFalse(pirujoAjo.bagsAtCounter)
         assertFalse(miga.bagsAtCounter)
+    }
+
+    @Test
+    fun `un molde da un tostado se transforma al cerrar el lote`() {
+        assertEquals(1, tostadoIntegral.transformSourcePerOutput)
+        assertFalse(tostadoIntegral.bagsAtCounter)
+        assertEquals(PlantTransformPlan(4.0, 4.0, 0.0), tostadoIntegral.plantTransformPlan(4.0))
+        assertNull(tostadoIntegral.transformOrderError(4.0))
     }
 }

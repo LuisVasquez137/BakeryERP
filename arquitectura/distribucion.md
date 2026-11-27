@@ -448,8 +448,21 @@ existencias (cloro sin conteo, conceptos de compra) no aparece. Modelo y reglas 
 - **Insumos en presentación**: "2 Saco 100 lb" o suelto en una unidad convertible
   (`packagesToBaseUnitOrNull`/`looseToBaseUnitOrNull`, los mismos del vale de planta); si no
   convierte, no deja enviar. En el Kardex del insumo el tipo es `TRASLADO`.
-- Mandar más de lo que dice el inventario **avisa pero no bloquea** (el stock del día es
-  aproximado hasta el conteo de cierre), igual que la sobreventa en el POS.
+- **Mandar más de lo que dice el inventario** (27 nov 2026, `model/TransferStockCheck.kt`,
+  `TransferStockCheckTest`). Caso: Bombero mandó 4 tostados integrales a Calvario antes de que
+  salieran del horno; el saldo quedó en −4 y el conteo de la noche lo tapó con +4. Al enviar
+  (traslado o pedido), `StockTransferViewModel.checkStock` relee el saldo del origen:
+  - **Está en un lote abierto de la planta** (OPEN/IN_PROGRESS, de ayer a pasado mañana; lo que
+    sale del lote, transformado incluido): **se retiene** con "hay 4 en el lote (Turno noche ·
+    26/11). Envíalo cuando el panadero los cuente". Si no se pueden leer los lotes, pasa a
+    confirmación.
+  - **Cualquier otra diferencia**: "Enviar de todas formas" con el saldo a la vista. Lo de más
+    queda en `StockTransferLine.sentWithoutStock` (`lineSentWithoutStock`).
+  - `TransferStockDialogs` en el formulario y en el detalle del pedido.
+- **El conteo nombra el negativo de un traslado**: al cerrar, una línea negativa que el conteo
+  sube busca en el Kardex de 3 días una salida `TRANSFERENCIA` y la razón dice "Revisar: se envió
+  en traslado VLOUXL sin existencia"; el conteo guarda `negativesFromTransfers` y avisa al dueño
+  (`COUNT_SHORTAGE`, `VIEW_COUNT_SHORTAGES`). La línea negativa en el formulario dice "Revisar".
 - Encabezado antes que stock en las tres operaciones; recibir y cancelar vuelven a leer y chocan
   con la guarda de estado. Líneas y lotes como arreglos paralelos en el mismo documento.
 - Permisos: enviar/cancelar `SEND_STOCK_TRANSFER` (nuevo, grupo Distribución); recibir
