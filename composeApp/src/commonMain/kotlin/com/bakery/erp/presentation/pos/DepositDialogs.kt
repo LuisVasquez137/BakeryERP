@@ -104,7 +104,9 @@ data class DepositInput(
     val isRestaurant: Boolean = false,
     /** Dónde recoge el cliente. Vacío = la sucursal de esta caja. */
     val pickupBranchId: String = "",
-    val pickupBranchName: String = ""
+    val pickupBranchName: String = "",
+    /** Dejó pagado todo el encargo ("cancelado"), no un anticipo. */
+    val paidInFull: Boolean = false
 )
 
 /** "12/10 · 10:30 AM": la entrega del pedido tal como se ve en el anticipo. */
@@ -156,6 +158,7 @@ fun ReceiveDepositDialog(
     var timePickerOpen by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var method by remember { mutableStateOf(SalePaymentMethod.CASH) }
+    var paidInFull by remember { mutableStateOf(false) }
 
     val tz = TimeZone.currentSystemDefault()
     val nowMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
@@ -167,8 +170,11 @@ fun ReceiveDepositDialog(
     }
     // Solo se reclama cuando ya se eligieron las dos: antes, "falta" lo dice el resumen.
     val deliveryProblem = if (selectedDate != null && time != null) depositDeliveryProblem(deliveryAt, nowMillis) else null
-    val amount = amountText.toDecimalOrNull() ?: 0.0
     val itemsTotal = depositItemsTotal(items)
+    // Pagado completo con productos del catálogo: el monto es el total del encargo, no se teclea.
+    // Así lo pagado cubre exacto lo que se entrega y al recoger no queda saldo por un centavo.
+    val amountFromItems = paidInFull && !isRestaurant && items.isNotEmpty() && itemsTotal > 0.0
+    val amount = if (amountFromItems) itemsTotal else amountText.toDecimalOrNull() ?: 0.0
     val hasWhat = if (isRestaurant) restaurantText.isNotBlank() else items.isNotEmpty() || order != null
     val deliveryOk = deliveryAt > 0L && deliveryProblem == null
     val ready = name.isNotBlank() && hasWhat && amount > 0.0 && deliveryOk && !isSaving
@@ -199,7 +205,8 @@ fun ReceiveDepositDialog(
         items = if (isRestaurant) emptyList() else items,
         isRestaurant = isRestaurant,
         pickupBranchId = pickupBranchId,
-        pickupBranchName = branches.firstOrNull { it.id == pickupBranchId }?.name.orEmpty()
+        pickupBranchName = branches.firstOrNull { it.id == pickupBranchId }?.name.orEmpty(),
+        paidInFull = paidInFull
     )
 
     // ── Secciones: las mismas en una o dos columnas ──────────────────────────
@@ -314,13 +321,31 @@ fun ReceiveDepositDialog(
     }
 
     val paymentSection: @Composable () -> Unit = {
-        FormSection("Anticipo") {
-            OutlinedTextField(amountText, { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-                label = { Text("Monto") }, prefix = { Text("Q ") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                modifier = Modifier.fillMaxWidth())
-            if (!isRestaurant && itemsTotal > 0.0) {
-                TextButton(onClick = { amountText = itemsTotal.fmt(2) }) { Text("Pagó todo: Q ${itemsTotal.fmtMoney(2)}") }
+        FormSection("Pago") {
+            // Lo primero que dice el cliente: "le dejo una parte" o "se lo dejo pagado".
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = !paidInFull, onClick = { paidInFull = false }, label = { Text("Deja anticipo") })
+                FilterChip(selected = paidInFull, onClick = { paidInFull = true }, label = { Text("Pagado completo") })
+            }
+            if (amountFromItems) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Total del encargo", color = BrandColors.TextSlate)
+                    Text("Q ${itemsTotal.fmtMoney(2)}", fontWeight = FontWeight.Bold, color = BrandColors.Primary,
+                        style = MaterialTheme.typography.titleMedium)
+                }
+                Text("Al recogerlo solo se entrega. Si se lleva algo más, esto cuenta como anticipo y se cobra la diferencia.",
+                    style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+            } else {
+                OutlinedTextField(amountText, { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text(if (paidInFull) "Total pagado" else "Monto del anticipo") }, prefix = { Text("Q ") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth())
+                if (!paidInFull && !isRestaurant && itemsTotal > 0.0) {
+                    Text("El encargo vale Q ${itemsTotal.fmtMoney(2)} a precio de hoy.",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SalePaymentMethod.all.forEach { m ->
@@ -328,7 +353,7 @@ fun ReceiveDepositDialog(
                 }
             }
             if (method != SalePaymentMethod.CASH) {
-                Text("Con tarjeta o transferencia no entra efectivo a la gaveta: queda solo en el anticipo.",
+                Text("Con tarjeta o transferencia no entra efectivo a la gaveta: el voucher cuenta en el cuadre de esta caja.",
                     style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
             }
         }
@@ -674,7 +699,7 @@ fun DepositsListDialog(
                             DepositRow(d, Modifier)
                             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                 TextButton(onClick = { onReprint(d) }, enabled = !isBusy) { Text("Reimprimir") }
-                                if (onDeliver != null && d.deliverableItems().isNotEmpty()) {
+                                if (onDeliver != null) {
                                     TextButton(onClick = { onDeliver(d) }, enabled = !isBusy) {
                                         Text("Entregar", fontWeight = FontWeight.SemiBold)
                                     }
@@ -720,12 +745,94 @@ fun DepositsListDialog(
     }
 }
 
+/**
+ * Franja mientras se entrega un encargo: de quién es y cuánto ya pagó. Sobre todo para el encargo
+ * en texto, que empieza con el carrito vacío: sin esto, el anticipo quedaba elegido sin que se
+ * viera y se le podía aplicar a la compra del siguiente cliente.
+ */
+@Composable
+fun DeliveringDepositBanner(deposit: CustomerDeposit, onStop: () -> Unit) {
+    Surface(color = BrandColors.AccentSoft, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Entregando ${deposit.folio} · ${deposit.customerName}", color = BrandColors.Primary,
+                    fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    (if (deposit.paidInFull) "Pagado Q " else "Anticipo Q ") + deposit.remaining.fmtMoney(2) +
+                        (if (deposit.deliverableItems().isEmpty()) " · marca: ${deposit.description}" else ""),
+                    color = BrandColors.Primary, style = MaterialTheme.typography.labelSmall, maxLines = 2
+                )
+            }
+            TextButton(onClick = onStop) { Text("Quitar", color = BrandColors.Primary) }
+        }
+    }
+}
+
+/**
+ * Al entregar un encargo: ¿se lleva solo esto? Si sí, se entrega (pagado completo) o se cobra el
+ * saldo. Si agrega más, lo pagado funciona como anticipo de la cuenta y se cobra la diferencia:
+ * un encargo "pagado" deja de estarlo apenas el cliente pide algo extra.
+ */
+@Composable
+fun DeliveryScopeDialog(
+    deposit: CustomerDeposit,
+    cartTotal: Double,
+    onOnlyThis: () -> Unit,
+    onAddMore: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val due = (cartTotal - deposit.remaining).coerceAtLeast(0.0)
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Entregar ${deposit.folio} · ${deposit.customerName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.Sand, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        deposit.deliverableItems().forEach { i ->
+                            val q = if (i.quantity % 1.0 == 0.0) i.quantity.toLong().toString() else i.quantity.toString()
+                            Text("$q × ${i.productName}", color = BrandColors.TextSlate)
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (deposit.paidInFull) com.bakery.erp.ui.theme.BrandChip("Pagado", com.bakery.erp.ui.theme.ChipTone.SUCCESS)
+                    Text(
+                        (if (deposit.paidInFull) "Pagó Q " else "Anticipo Q ") + deposit.remaining.fmtMoney(2) +
+                            if (due > 0.004) " · falta Q ${due.fmtMoney(2)}" else "",
+                        fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate
+                    )
+                }
+                Text("¿Se lleva solo esto?", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, color = BrandColors.Primary)
+                Text("Si agrega algo más, lo que ya pagó cuenta como anticipo y se cobra la diferencia.",
+                    style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+            }
+        },
+        confirmButton = {
+            Button(onClick = onOnlyThis) {
+                Text(if (due > 0.004) "Sí, cobrar Q ${due.fmtMoney(2)}" else "Sí, entregar")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onCancel) { Text("Cancelar") }
+                OutlinedButton(onClick = onAddMore) { Text("Va a llevar más") }
+            }
+        }
+    )
+}
+
 @Composable
 private fun DepositRow(d: CustomerDeposit, modifier: Modifier) {
     Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.Sand, modifier = modifier.fillMaxWidth()) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("${d.folio} · ${d.customerName}", fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${d.folio} · ${d.customerName}", fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                    if (d.paidInFull) com.bakery.erp.ui.theme.BrandChip("Pagado", com.bakery.erp.ui.theme.ChipTone.SUCCESS)
+                }
                 Text(d.description, style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
                 if (d.customerOrderLabel.isNotBlank()) {
                     Text("Pedido: ${d.customerOrderLabel}", style = MaterialTheme.typography.bodySmall, color = BrandColors.Primary)

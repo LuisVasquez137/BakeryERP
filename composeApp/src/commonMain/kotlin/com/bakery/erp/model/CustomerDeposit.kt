@@ -78,8 +78,16 @@ data class CustomerDeposit(
      */
     val customerOrderId: String = "",
     /** "Pastel · 12/10 · Juan Pérez": lo que se muestra sin abrir el pedido. */
-    val customerOrderLabel: String = ""
+    val customerOrderLabel: String = "",
+    /**
+     * El cliente dejó pagado TODO el encargo ("cancelado"), no un anticipo. Al recogerlo solo se
+     * entrega; si se lleva algo más, lo pagado funciona como anticipo y se cobra la diferencia.
+     * Es lo que se dijo al recibir: el dinero se trata igual que un anticipo.
+     */
+    val paidInFull: Boolean = false
 ) {
+    /** "PAGADO" o "ANTICIPO": cómo se nombra en el comprobante y en las listas. */
+    val kindLabel: String get() = if (paidInFull) "PAGADO" else "ANTICIPO"
     /** Lo que todavía se puede aplicar o devolver. */
     val remaining: Double get() = roundMoney(amount - appliedAmount - refundedAmount).coerceAtLeast(0.0)
     val isOpen: Boolean get() = status == CustomerDepositStatus.OPEN && remaining > 0.004

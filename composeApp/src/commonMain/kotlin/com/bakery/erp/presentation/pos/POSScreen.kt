@@ -243,6 +243,7 @@ fun POSScreen(
     var depositsListOpen by remember { mutableStateOf(false) }
     var paymentDeposit by remember { mutableStateOf<com.bakery.erp.model.CustomerDeposit?>(null) }
     var paymentTransferAccountId by remember { mutableStateOf("") }
+    var paymentRefundLeftover by remember { mutableStateOf(false) }
     // Al abrir el cobro o la lista se traen los anticipos al día: otra caja pudo aplicar uno.
     // La lista de anticipos sí se pide fresca (ahí se devuelven); el cobro reusa la de hace
     // menos de 2 minutos y la lee en segundo plano apenas abre la caja, así "Cobrar" abre sin
@@ -706,6 +707,7 @@ fun POSScreen(
                             PosRemindersStrip(r.pickups, r.incomingTransfers, r.nowMillis, onOpen = { remindersListOpen = true })
                         }
                         resale?.let { ResellerSaleBanner(it, onEnd = { viewModel.endResellerSale() }) }
+                        state.deliveringDeposit?.let { DeliveringDepositBanner(it, onStop = { viewModel.stopDeliveringDeposit() }) }
                         HeldCartsBar(
                             held = state.heldCarts,
                             busy = state.isHoldBusy,
@@ -775,6 +777,7 @@ fun POSScreen(
                         PosRemindersStrip(r.pickups, r.incomingTransfers, r.nowMillis, onOpen = { remindersListOpen = true })
                     }
                     resale?.let { ResellerSaleBanner(it, onEnd = { viewModel.endResellerSale() }) }
+                        state.deliveringDeposit?.let { DeliveringDepositBanner(it, onStop = { viewModel.stopDeliveringDeposit() }) }
                     HeldCartsBar(
                         held = state.heldCarts,
                         busy = state.isHoldBusy,
@@ -1116,12 +1119,14 @@ fun POSScreen(
                     viewModel.confirmSale(
                         companyId, it, method, tendered, bills,
                         discountAccount = discount, invoice = invoice, deposit = deposit, split = split,
-                        transferAccountId = paymentTransferAccountId
+                        transferAccountId = paymentTransferAccountId,
+                        refundDepositLeftover = paymentRefundLeftover
                     )
                 }
             },
             transferAccounts = cashState.transferAccounts,
             onTransferAccountChange = { paymentTransferAccountId = it },
+            onDepositLeftoverChange = { paymentRefundLeftover = it },
             deposits = state.openDeposits,
             depositBranchId = state.session?.branchId.orEmpty(),
             onDepositChange = { paymentDeposit = it },
@@ -1341,6 +1346,18 @@ fun POSScreen(
             products = state.products,
             branches = state.pickupBranches,
             currentBranchId = state.branch?.id.orEmpty()
+        )
+    }
+
+    // "Entregar": antes de cobrar, la cajera confirma si el cliente se lleva solo el encargo.
+    val delivering = state.deliveringDeposit
+    if (state.askDeliveryScope && delivering != null) {
+        DeliveryScopeDialog(
+            deposit = delivering,
+            cartTotal = cartTotal,
+            onOnlyThis = { viewModel.answerDeliveryScope(onlyThis = true); paymentOpen = true },
+            onAddMore = { viewModel.answerDeliveryScope(onlyThis = false) },
+            onCancel = { viewModel.clearCart() }
         )
     }
 

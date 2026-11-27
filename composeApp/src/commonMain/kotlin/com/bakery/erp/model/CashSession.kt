@@ -23,6 +23,15 @@ data class CashSession(
     val totalCardSales: Double = 0.0,
     val totalTransferSales: Double = 0.0,
     /**
+     * Cobrado con tarjeta o transferencia que NO es venta: anticipos de clientes y abonos a
+     * crédito. El voucher (o el comprobante) queda en esta gaveta y el dinero llega al banco hoy,
+     * así que cuenta en el cuadre de vouchers y en tesorería, pero no en ventas: la venta del
+     * anticipo es el día que se entrega. En efectivo esto no hace falta: entra como movimiento.
+     * Ver [nonSaleReceiptField].
+     */
+    val totalCardReceipts: Double = 0.0,
+    val totalTransferReceipts: Double = 0.0,
+    /**
      * Pedidos de PedidosYa. No hay dinero ni voucher en la gaveta: lo liquida PedidosYa. Por eso
      * no pasa de turno como los vouchers ([ShiftHandover]); el total del día sale de sumar turnos.
      */
@@ -130,6 +139,22 @@ data class CashSession(
  */
 val CashSession.expectedCashNow: Double
     get() = openingBalance + totalCashSales + totalMovementsIn - totalMovementsOut
+
+/** Todo lo que entró por tarjeta en el turno (ventas + anticipos y abonos): lo que manda la terminal al banco. */
+val CashSession.cardMoneyIn: Double get() = totalCardSales + totalCardReceipts
+
+/** Todo lo que entró por transferencia en el turno (ventas + anticipos y abonos). */
+val CashSession.transferMoneyIn: Double get() = totalTransferSales + totalTransferReceipts
+
+/**
+ * Total de la sesión al que suma un cobro que no es venta (anticipo, abono a crédito) según su
+ * método, o null si no suma a ninguno: el efectivo entra como movimiento de caja.
+ */
+fun nonSaleReceiptField(method: String): String? = when (method) {
+    SalePaymentMethod.CARD -> "totalCardReceipts"
+    SalePaymentMethod.TRANSFER -> "totalTransferReceipts"
+    else -> null
+}
 
 object CashSessionStatus {
     const val OPEN   = "OPEN"

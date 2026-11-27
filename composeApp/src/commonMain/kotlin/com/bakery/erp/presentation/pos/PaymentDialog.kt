@@ -113,7 +113,12 @@ fun PaymentDialog(
      * justo antes de confirmar, igual que el anticipo y el descuento.
      */
     transferAccounts: List<com.bakery.erp.model.BankAccount> = emptyList(),
-    onTransferAccountChange: (String) -> Unit = {}
+    onTransferAccountChange: (String) -> Unit = {},
+    /**
+     * Si sobra del anticipo: true = se devuelve en efectivo ahora, false = queda a favor del
+     * cliente. Se avisa justo antes de confirmar, como la cuenta de la transferencia.
+     */
+    onDepositLeftoverChange: (refund: Boolean) -> Unit = {}
 ) {
     val invoiceForm = remember { InvoiceFormState(invoiceOptions?.defaultOn == true) }
     var discountAccount by remember { mutableStateOf<com.bakery.erp.model.CreditAccount?>(null) }
@@ -136,6 +141,14 @@ fun PaymentDialog(
     val depositApplied = if (!isCredit) minOf(deposit?.remaining ?: 0.0, saleTotal).coerceAtLeast(0.0) else 0.0
     @Suppress("NAME_SHADOWING") val total = saleTotal - depositApplied
     val coveredByDeposit = depositApplied > 0.004 && total <= 0.004
+    // Dejó "Pagado" pero lo que se lleva vale más: se cobra la diferencia y se le avisa a la cajera.
+    val paidInFullShort = deposit?.paidInFull == true && depositApplied > 0.004 && total > 0.004
+    // Sobra del anticipo: la cajera decide si lo devuelve ya o queda a favor. Sin decidir no se
+    // cobra (antes el sobrante quedaba abierto para siempre y nadie lo veía).
+    val depositLeftover = if (deposit != null && depositApplied > 0.004)
+        ((deposit?.remaining ?: 0.0) - depositApplied).coerceAtLeast(0.0) else 0.0
+    val hasLeftover = depositLeftover > 0.004
+    var leftoverRefund by remember(deposit?.id) { mutableStateOf<Boolean?>(null) }
     var credit by remember { mutableStateOf<CreditCharge?>(null) }
     val creditReady = credit != null && (credit?.account?.requiresPerson != true || credit?.personName?.isNotBlank() == true)
     var tenderedText by remember { mutableStateOf("") }
@@ -181,7 +194,8 @@ fun PaymentDialog(
     val invoicedTotal = ((invoiceOptions?.invoiceableTotal ?: 0.0) - discountAmount).coerceAtLeast(0.0) + cardSurcharge
     val invoice = if (invoiceOptions != null) invoiceForm.request() else null
     val invoiceReady = invoiceOptions == null || invoiceForm.problem(invoicedTotal) == null
-    val canConfirm = invoiceReady && cardMinimumProblem == null && !transferAccountMissing && (coveredByDeposit || when {
+    val canConfirm = invoiceReady && cardMinimumProblem == null && !transferAccountMissing &&
+        (!hasLeftover || leftoverRefund != null) && (coveredByDeposit || when {
         splitActive -> splitProblem == null && (cashTarget <= 0.004 || tendered >= cashTarget - 0.004)
         else -> null
     } ?: when (method) {
@@ -199,6 +213,7 @@ fun PaymentDialog(
     fun confirm() {
         if (confirmed) return
         confirmed = true
+        onDepositLeftoverChange(hasLeftover && leftoverRefund == true)
         onTransferAccountChange(
             if (transferBase > 0.004) transferAccountId.ifEmpty { transferAccounts.singleOrNull()?.id.orEmpty() } else ""
         )
@@ -417,12 +432,38 @@ fun PaymentDialog(
                 ExtraButton("Aplicar anticipo de cliente", Icons.Default.PersonOutline) { depositPickerOpen = true }
             } else {
                 AppliedExtra(
-                    title = "Anticipo ${d.folio} · ${d.customerName}",
-                    detail = if (d.remaining > depositApplied + 0.004)
-                        "Se aplican Q ${depositApplied.fmtMoney(2)}; le quedan Q ${(d.remaining - depositApplied).fmtMoney(2)}"
+                    title = (if (d.paidInFull) "Pagado ${d.folio}" else "Anticipo ${d.folio}") + " · ${d.customerName}",
+                    detail = if (hasLeftover)
+                        "Se aplican Q ${depositApplied.fmtMoney(2)}; sobran Q ${depositLeftover.fmtMoney(2)}"
                     else "Se aplican Q ${depositApplied.fmtMoney(2)}",
                     onRemove = { deposit = null; onDepositChange(null) }
                 )
+                if (paidInFullShort) {
+                    // Naranja de atención: relleno con su tinta, nunca texto naranja.
+                    Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.Accent, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "Dejó pagado Q ${depositApplied.fmtMoney(2)}, pero lo que se lleva vale Q ${saleTotal.fmtMoney(2)}: " +
+                                "se cobran Q ${total.fmtMoney(2)}. Explícaselo al cliente.",
+                            color = BrandColors.OnAccent, fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                if (hasLeftover) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.AccentSoft, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Sobran Q ${depositLeftover.fmtMoney(2)} de lo que dejó ${d.customerName}. ¿Qué se hace?",
+                                color = BrandColors.Primary, fontWeight = FontWeight.SemiBold)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = leftoverRefund == true, onClick = { leftoverRefund = true },
+                                    label = { Text("Devolver Q ${depositLeftover.fmtMoney(2)} en efectivo") })
+                                FilterChip(selected = leftoverRefund == false, onClick = { leftoverRefund = false },
+                                    label = { Text("Dejar a favor: recoge otra vez") })
+                            }
+                        }
+                    }
+                }
             }
         }
         if (isCash && !splitMode && discountAccounts.isNotEmpty() && employeeDiscount > 0.0) {

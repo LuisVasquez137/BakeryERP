@@ -218,6 +218,11 @@ data class POSUiState(
      * con este anticipo ya aplicado. Se suelta al cobrar o al vaciar el carrito.
      */
     val deliveringDeposit: com.bakery.erp.model.CustomerDeposit? = null,
+    /**
+     * El encargo ya está en el carrito y falta que la cajera diga si el cliente se lleva solo eso
+     * (se entrega o se cobra el saldo) o algo más (lo pagado queda como anticipo de la cuenta).
+     */
+    val askDeliveryScope: Boolean = false,
     /** Cuándo terminó de imprimirse el último ticket: el acuse muestra "Ticket impreso". */
     val printedAt: Long = 0L,
     /**
@@ -991,11 +996,31 @@ class POSViewModel(
     fun removeLine(key: String) {
         _uiState.update { s ->
             val cart = s.cart.filter { l -> l.key != key }
-            s.copy(cart = cart, deliveringDeposit = s.deliveringDeposit.takeIf { cart.isNotEmpty() })
+            // El encargo que se entrega sigue elegido aunque se vacíe el carrito (un encargo en
+            // texto empieza vacío): la franja de arriba lo muestra y lo quita.
+            s.copy(cart = cart)
         }
     }
 
-    fun clearCart() { _uiState.update { it.copy(cart = emptyList(), deliveringDeposit = null) } }
+    fun clearCart() { _uiState.update { it.copy(cart = emptyList(), deliveringDeposit = null, askDeliveryScope = false) } }
+
+    /** "Quitar" en la franja del encargo: deja de entregarlo; el carrito queda como está. */
+    fun stopDeliveringDeposit() { _uiState.update { it.copy(deliveringDeposit = null, askDeliveryScope = false) } }
+
+    /**
+     * Respuesta a "¿se lleva solo esto?". [onlyThis] = false: el cliente agrega más, lo pagado
+     * del encargo se descuenta al cobrar como anticipo y se cobra la diferencia.
+     */
+    fun answerDeliveryScope(onlyThis: Boolean) {
+        _uiState.update { s ->
+            val d = s.deliveringDeposit
+            s.copy(
+                askDeliveryScope = false,
+                notice = if (onlyThis || d == null) s.notice
+                else "Agrega lo demás al carrito. Los Q ${d.remaining.fmtMoney(2)} de ${d.folio} se descuentan al cobrar."
+            )
+        }
+    }
 
     /** Subtotal y total — sin descuento ni impuestos en MVP. */
     fun cartTotal(): Double = _uiState.value.cart.sumOf { it.subtotal }
@@ -1030,7 +1055,12 @@ class POSViewModel(
          */
         split: Map<String, Double> = emptyMap(),
         /** Cuenta de banco que recibió la transferencia (si el cobro lleva). Vacío = no se eligió. */
-        transferAccountId: String = ""
+        transferAccountId: String = "",
+        /**
+         * Lo que sobra del anticipo después de este cobro se devuelve en efectivo ahora (true) o
+         * queda a favor del cliente (false). Lo decide la cajera en el cobro.
+         */
+        refundDepositLeftover: Boolean = false
     ) {
         val state = _uiState.value
         // Doble toque: el segundo llega antes de que el diálogo se cierre y, con el carrito
@@ -1453,6 +1483,13 @@ class POSViewModel(
                         runCatching { depositRepository.linkSales(companyId, depositToApply.id, listOf(sale.id) + invoiceSaleIds) }
                     }
                 }
+                // Sobró del anticipo y la cajera eligió devolverlo: sale ya de esta gaveta, por el
+                // mismo camino que "Devolver" (revalida el saldo y el efectivo).
+                if (refundDepositLeftover && depositToApply != null && depositApplied > 0.004 &&
+                    depositToApply.remaining - depositApplied > 0.004
+                ) {
+                    refundDeposit(companyId, currentUser, depositToApply, "Sobrante al entregar el encargo")
+                }
                 // El ticket y el acuse muestran el COBRO completo, no solo la venta de pan.
                 val checkoutSale = sale.copy(subtotal = chargedTotal + discountAmount, discount = discountAmount,
                     total = chargedTotal, tenderedAmount = effectiveTendered, changeAmount = change,
@@ -1554,12 +1591,24 @@ class POSViewModel(
             val error = when {
                 deposit == null -> "Ese anticipo ya se entregó o se devolvió."
                 s.cart.isNotEmpty() -> "Hay otra cuenta en el carrito. Cóbrala o ponla en espera antes de entregar el encargo."
-                deposit.deliverableItems().isEmpty() ->
-                    "${deposit.folio} no trae productos del catálogo: marca lo que se lleva y aplica el anticipo al cobrar."
                 else -> null
             }
             if (error != null || deposit == null) {
                 _uiState.update { it.copy(isDepositBusy = false, openDeposits = open, error = error) }
+                return@launch
+            }
+            // Encargo en texto (no se anotó del catálogo, o es del restaurante): la caja no sabe
+            // qué es. Queda elegido con el carrito vacío; la cajera marca lo que se lleva y el
+            // cobro abre con el anticipo ya aplicado. Antes había que acordarse de buscar el folio.
+            if (deposit.deliverableItems().isEmpty()) {
+                declinedPortionPrompts.clear()
+                _uiState.update {
+                    it.copy(
+                        isDepositBusy = false, openDeposits = open, deliveringDeposit = deposit,
+                        notice = "Marca lo que se lleva ${deposit.customerName} (${deposit.description}). " +
+                            "Los Q ${deposit.remaining.fmtMoney(2)} de ${deposit.folio} se aplican al cobrar."
+                    )
+                }
                 return@launch
             }
             val missing = mutableListOf<String>()
@@ -1592,8 +1641,9 @@ class POSViewModel(
                     openDeposits = open,
                     cart = lines,
                     deliveringDeposit = deposit,
-                    notice = "Encargo ${deposit.folio} de ${deposit.customerName} en el carrito: cobra para entregarlo." +
-                        (if (missing.isEmpty()) "" else " Márcalos a mano: ${missing.joinToString()}.")
+                    askDeliveryScope = true,
+                    notice = if (missing.isEmpty()) null
+                        else "Ya no están en el catálogo de la caja, márcalos a mano: ${missing.joinToString()}."
                 )
             }
         }
@@ -1733,9 +1783,15 @@ class POSViewModel(
                     receivedByUserId = currentUser.id,
                     receivedByUserName = currentUser.displayName,
                     customerOrderId = input.orderId,
-                    customerOrderLabel = input.orderLabel
+                    customerOrderLabel = input.orderLabel,
+                    paidInFull = input.paidInFull
                 ))
-                // Tarjeta o transferencia no entran a la gaveta: quedan solo en el anticipo.
+                // Tarjeta o transferencia no son efectivo, pero el voucher queda en ESTA gaveta y
+                // el dinero llega hoy al banco: suman al cuadre de vouchers de este turno (no a
+                // ventas). Antes no sumaban a nada y el voucher del anticipo salía como sobrante.
+                com.bakery.erp.model.nonSaleReceiptField(input.method)?.let { field ->
+                    cashSessionRepository.applyTotalsDeltas(companyId, session.id, mapOf(field to saved.amount))
+                }
                 if (input.method == SalePaymentMethod.CASH) {
                     cashSessionRepository.addMovement(companyId, com.bakery.erp.model.CashMovement(
                         sessionId = session.id,
@@ -1778,7 +1834,8 @@ class POSViewModel(
                         depositToPrint = if (print) saved else null,
                         depositSavedAt = Clock.System.now().toEpochMilliseconds(),
                         openDeposits = listOf(saved) + it.openDeposits,
-                        notice = "Anticipo ${saved.folio} recibido: Q ${saved.amount.fmtMoney(2)}"
+                        notice = (if (saved.paidInFull) "Encargo ${saved.folio} pagado" else "Anticipo ${saved.folio} recibido") +
+                            ": Q ${saved.amount.fmtMoney(2)}"
                     )
                 }
             }.onFailure { e -> _uiState.update { it.copy(isDepositBusy = false, error = e.message) } }
@@ -1798,9 +1855,12 @@ class POSViewModel(
             runCatching {
                 val fresh = cashSessionRepository.getSession(companyId, session.id)
                     ?: throw IllegalStateException("La sesión de caja ya no existe.")
-                if (fresh.expectedCashNow + 0.004 < deposit.remaining) {
+                // El saldo recién leído: si se acaba de aplicar una parte, lo que se devuelve es el resto.
+                val toRefund = depositRepository.get(companyId, deposit.id)?.remaining ?: deposit.remaining
+                if (fresh.expectedCashNow + 0.004 < toRefund) {
                     throw IllegalStateException(
-                        "En esta caja hay Q ${fresh.expectedCashNow.fmtMoney(2)}: no alcanza para devolver Q ${deposit.remaining.fmtMoney(2)}."
+                        "En esta caja hay Q ${fresh.expectedCashNow.fmtMoney(2)}: no alcanza para devolver Q ${toRefund.fmtMoney(2)} " +
+                            "de ${deposit.folio}. Queda a favor del cliente."
                     )
                 }
                 val amount = depositRepository.refund(companyId, deposit.id, currentUser.displayName, reason)
@@ -1874,7 +1934,8 @@ class POSViewModel(
 
     /**
      * Cobra en ESTA caja un abono a una cuenta de crédito. El efectivo entra a la gaveta como
-     * ingreso (cuenta para el cuadre); tarjeta y transferencia solo bajan la deuda.
+     * ingreso (cuenta para el cuadre); tarjeta y transferencia suman al cuadre de vouchers del
+     * turno ([com.bakery.erp.model.CashSession.totalCardReceipts]), no a ventas.
      *
      * El abono se escribe antes que el movimiento de caja: si la caja fallara, la deuda ya
      * bajó y el error lo dice — al revés, la gaveta tendría dinero que no le baja a nadie.
@@ -1913,6 +1974,10 @@ class POSViewModel(
                     createdByUserName = currentUser.displayName,
                     createdByEmployeeId = currentUser.operatorEmployeeId
                 ))
+                // Como el anticipo: el voucher del abono queda en esta gaveta y va al banco hoy.
+                com.bakery.erp.model.nonSaleReceiptField(method)?.let { field ->
+                    cashSessionRepository.applyTotalsDeltas(companyId, session.id, mapOf(field to amount))
+                }
                 if (isCash) {
                     cashSessionRepository.addMovement(companyId, com.bakery.erp.model.CashMovement(
                         sessionId = session.id,

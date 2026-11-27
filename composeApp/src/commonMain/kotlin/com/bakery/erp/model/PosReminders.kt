@@ -38,7 +38,7 @@ data class PickupReminder(
     val leftAtBranchName: String = "",
     /** Anticipo del que sale; vacío = pedido sin anticipo. */
     val depositId: String = "",
-    /** El anticipo trae productos del catálogo: se puede "Entregar" (llena el carrito). */
+    /** Se puede "Entregar": con productos del catálogo llena el carrito; en texto deja el anticipo elegido. */
     val canDeliver: Boolean = false
 )
 
@@ -133,7 +133,8 @@ fun buildPickupReminders(
             depositRemaining = d.remaining,
             leftAtBranchName = if (d.picksUpElsewhere) d.branchName else "",
             depositId = d.id,
-            canDeliver = d.deliverableItems().isNotEmpty()
+            // También en texto: la caja lo deja elegido y la cajera marca lo que se lleva.
+            canDeliver = true
         )
     }
     val withDeposit = open.map { it.customerOrderId }.filter { it.isNotBlank() }.toSet()

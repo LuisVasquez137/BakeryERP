@@ -151,7 +151,8 @@ class FirebaseCustomerDepositRepository(
         "refundReason" to refundReason,
         "notes" to notes,
         "customerOrderId" to customerOrderId,
-        "customerOrderLabel" to customerOrderLabel
+        "customerOrderLabel" to customerOrderLabel,
+        "paidInFull" to paidInFull
     )
 
     private fun DocumentSnapshot.toDeposit(): CustomerDeposit {
@@ -198,6 +199,7 @@ class FirebaseCustomerDepositRepository(
             lastAppliedAt = num("lastAppliedAt").toLong(),
             lastAppliedBranchName = str("lastAppliedBranchName"),
             refundedAmount = num("refundedAmount"),
+            paidInFull = runCatching { get<Boolean?>("paidInFull") }.getOrNull() ?: false,
             refundedAt = num("refundedAt").toLong(),
             refundedByUserName = str("refundedByUserName"),
             refundReason = str("refundReason"),

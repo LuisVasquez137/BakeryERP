@@ -32,13 +32,13 @@ fun shiftHandover(session: CashSession, countedCash: Double, withdrawal: Double)
 
 /**
  * Vouchers de tarjeta que debería haber en la gaveta ahora: los recibidos del turno anterior más
- * los cobrados en éste. Las ventas anuladas siguen adentro: su voucher se queda y se devuelve por
+ * los cobrados en éste (ventas, anticipos y abonos a crédito). Las ventas anuladas siguen adentro: su voucher se queda y se devuelve por
  * el banco ([CashSession.totalVoidedNonCash]).
  */
-val CashSession.expectedCardNow: Double get() = money(carriedInCard + totalCardSales)
+val CashSession.expectedCardNow: Double get() = money(carriedInCard + totalCardSales + totalCardReceipts)
 
 /** Comprobantes de transferencia que debería haber: los recibidos del turno anterior más los de éste. */
-val CashSession.expectedTransferNow: Double get() = money(carriedInTransfer + totalTransferSales)
+val CashSession.expectedTransferNow: Double get() = money(carriedInTransfer + totalTransferSales + totalTransferReceipts)
 
 /**
  * Lo que se contó al cerrar de lo que no es efectivo. Null = no se ingresó (distinto de cero).

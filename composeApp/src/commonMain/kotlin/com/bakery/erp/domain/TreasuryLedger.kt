@@ -5,6 +5,8 @@ import com.bakery.erp.model.BankDeposit
 import com.bakery.erp.model.BankDepositStatus
 import com.bakery.erp.model.CashSession
 import com.bakery.erp.model.CashSessionStatus
+import com.bakery.erp.model.cardMoneyIn
+import com.bakery.erp.model.transferMoneyIn
 import com.bakery.erp.model.CostCenter
 import com.bakery.erp.model.DrawerGeneralCash
 import com.bakery.erp.model.Expense
@@ -103,17 +105,17 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
                 TreasuryMovementType.DRAWER_PICKUP, where, "Cierre de ${ses.closedByUserName}")
         }
 
-        if (ses.totalCardSales > 0.009) {
+        if (ses.cardMoneyIn > 0.009) {
             val terminal = s.terminals.terminalFor(ses.branchId, ses.registerId)
             if (terminal == null || terminal.bankAccountId.isEmpty()) {
-                unassignedCard += ses.totalCardSales
+                unassignedCard += ses.cardMoneyIn
                 unassignedCardWhere += where
             } else {
                 val rate = terminal.rateAt(date)
-                out += auto("tarjeta_${ses.id}", terminal.bankAccountId, ses.totalCardSales, date,
+                out += auto("tarjeta_${ses.id}", terminal.bankAccountId, ses.cardMoneyIn, date,
                     TreasuryMovementType.CARD_SALES, where, terminal.name, ses.id)
                 // Lo que dice la boleta del banco: comisión, IVA de la comisión y retención.
-                val st = posSettlement(ses.totalCardSales, rate)
+                val st = posSettlement(ses.cardMoneyIn, rate)
                 if (st.commission > 0.0) out += auto("comision_${ses.id}", terminal.bankAccountId, -st.commission, date,
                     TreasuryMovementType.POS_COMMISSION, where, "${terminal.name} · ${rate.percent} %", ses.id)
                 if (st.vat > 0.0) out += auto("comision_iva_${ses.id}", terminal.bankAccountId, -st.vat, date,
@@ -123,7 +125,7 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
             }
         }
 
-        if (ses.totalTransferSales > 0.009) {
+        if (ses.transferMoneyIn > 0.009) {
             // Lo que la cajera eligió al cobrar va a esa cuenta; el total sigue siendo el de la caja
             // (una venta anulada o corregida ya lo ajustó ahí).
             val byAccount = s.transferSales
@@ -131,7 +133,7 @@ fun treasuryLedger(s: TreasurySources): TreasuryLedger {
                 .groupBy { it.transferAccountId }
                 .mapValues { (_, sales) -> sales.sumOf { it.effectivePaymentBreakdown[SalePaymentMethod.TRANSFER] ?: 0.0 } }
                 .filterValues { it > 0.009 }
-            var remaining = ses.totalTransferSales
+            var remaining = ses.transferMoneyIn
             byAccount.entries.sortedBy { it.key }.forEach { (account, amount) ->
                 val part = minOf(amount, remaining)
                 if (part > 0.009) out += auto("transferencia_${ses.id}_$account", account, part, date,
@@ -282,11 +284,11 @@ fun posFeeExpenses(
     monthEnd: Long
 ): List<Expense> {
     val fees = HashMap<Pair<String, String>, Double>()   // (sucursal, nombre de sucursal) → comisión
-    sessions.filter { it.openedAt in monthStart until monthEnd && it.totalCardSales > 0.009 }.forEach { ses ->
+    sessions.filter { it.openedAt in monthStart until monthEnd && it.cardMoneyIn > 0.009 }.forEach { ses ->
         val t = terminals.terminalFor(ses.branchId, ses.registerId) ?: return@forEach
         // Comisión con su IVA: para un pequeño contribuyente los dos son costo. La retención no
         // (es impuesto adelantado).
-        val st = posSettlement(ses.totalCardSales, t.rateAt(ses.closedAt ?: ses.openedAt))
+        val st = posSettlement(ses.cardMoneyIn, t.rateAt(ses.closedAt ?: ses.openedAt))
         val fee = st.commission + st.vat
         val key = ses.branchId to ses.branchName
         fees[key] = (fees[key] ?: 0.0) + fee

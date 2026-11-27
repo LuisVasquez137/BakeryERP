@@ -48,4 +48,12 @@ class CustomerDepositPrintTest {
         val thermal = doc.escPosByWidthMm.getValue(58).decodeToString()
         assertTrue(thermal.contains("ANT-0042") && thermal.contains("Q1250.00"))
     }
+
+    @Test
+    fun `pagado completo dice PAGADO y no anticipo`() {
+        val text = depositEscPos(deposit.copy(paidInFull = true), "Sabro Pan", "28/09/2026 10:15", 80)
+            .map { (it.toInt() and 0xFF).toChar() }.joinToString("")
+        assertTrue("ENCARGO PAGADO" in text)
+        assertTrue("ANTICIPO" !in text)
+    }
 }

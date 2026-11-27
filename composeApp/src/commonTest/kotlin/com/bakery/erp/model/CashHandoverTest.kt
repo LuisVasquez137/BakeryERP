@@ -48,6 +48,19 @@ class CashHandoverTest {
     }
 
     @Test
+    fun `anticipos y abonos con tarjeta o transferencia cuentan en vouchers, no en ventas`() {
+        val conAnticipo = turno.copy(totalCardReceipts = 120.0, totalTransferReceipts = 30.0)
+        assertEquals(620.0, conAnticipo.expectedCardNow)      // 200 + 300 + 120 del anticipo
+        assertEquals(230.0, conAnticipo.expectedTransferNow)  // 50 + 150 + 30
+        assertEquals(420.0, conAnticipo.cardMoneyIn)          // lo que manda la terminal al banco
+        assertEquals(0.0, conAnticipo.totalSales)
+        assertEquals(620.0, shiftHandover(conAnticipo, 1690.0, 0.0).card)
+        assertEquals("totalCardReceipts", nonSaleReceiptField(SalePaymentMethod.CARD))
+        assertEquals("totalTransferReceipts", nonSaleReceiptField(SalePaymentMethod.TRANSFER))
+        assertNull(nonSaleReceiptField(SalePaymentMethod.CASH))
+    }
+
+    @Test
     fun `diferencia contra lo cobrado`() {
         assertEquals(-11.0, closeCountDifference(500.0, 489.0))
         assertEquals(0.0, closeCountDifference(500.0, 500.0))

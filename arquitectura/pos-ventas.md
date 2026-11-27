@@ -388,8 +388,13 @@ a una gaveta hoy pero **todavía no es venta** (si cancela, se devuelve):
 - **Recibir** (menú de la caja abierta → "Anticipo de cliente"): `companies/{c}/customerDeposits`
   con folio correlativo `ANT-0042` asignado en transacción (`counters/customerDeposits`). El
   efectivo entra como `CashMovement` DEPOSIT con `sourceDepositId` — el cuadre de ESA caja lo
-  explica — y **no suma a ventas**. Tarjeta/transferencia no tocan la gaveta (mismo criterio que
-  el abono de crédito). Se imprime el comprobante (`util/CustomerDepositPrint.kt`, por
+  explica — y **no suma a ventas**. Tarjeta/transferencia suman a `CashSession.totalCardReceipts`
+  / `totalTransferReceipts` de esa caja (27 nov 2026; mismo trato para el abono de crédito): el
+  voucher queda en la gaveta y el dinero llega hoy al banco, así que entran en `expectedCardNow` /
+  `expectedTransferNow` (cuadre de vouchers, entrega de turno) y en tesorería y comisión POS
+  (`cardMoneyIn`/`transferMoneyIn`), pero no en ventas. Antes no sumaban a nada: el voucher del
+  anticipo sobraba al cerrar y nunca llegaba al banco en Tesorería (caso: ANT-0024, Q170, Bombero
+  caja 2, 25 nov). Revisión: `functions/tools/inspect-noncash-deposits.js`. Se imprime el comprobante (`util/CustomerDepositPrint.kt`, por
   `DocumentPrinter`): folio grande y "no es factura".
 - **Aplicar** (cobro → "Aplicar anticipo de cliente", busca por folio/nombre/teléfono con
   `CustomerDeposit.matches`): la venta se registra por el TOTAL y el anticipo va en el desglose
@@ -448,6 +453,30 @@ a una gaveta hoy pero **todavía no es venta** (si cancela, se devuelve):
     diferencia.
   - La cajera puede ajustar cantidades antes de cobrar. Un encargo en texto (restaurante,
     anticipos viejos) no tiene botón: se marca a mano.
+- **"Pagado completo" (cancelado) vs "Deja anticipo"** (27 nov 2026, pedido de las encargadas,
+  sin probar en dispositivo). Al recibir se elige primero cuál es (`CustomerDeposit.paidInFull`).
+  Pagado completo con productos del catálogo: el monto ES el total del encargo y no se teclea
+  (no queda saldo de un centavo al entregar); restaurante o pedido sin productos: "Total pagado"
+  tecleado. El dinero se trata igual que un anticipo (misma colección, mismo cobro); cambia el
+  comprobante ("ENCARGO PAGADO"), el chip "Pagado" en las listas y el aviso.
+- **Al entregar se pregunta "¿Se lleva solo esto?"** (`DeliveryScopeDialog`, `askDeliveryScope`):
+  muestra el encargo y lo pagado. "Sí, entregar" (o "Sí, cobrar Q saldo") abre el cobro con el
+  anticipo aplicado —cubierto, el botón dice "Entregar (pagado con anticipo)" y la venta sale
+  del inventario—. "Va a llevar más" deja el carrito para agregar: lo pagado se descuenta como
+  anticipo y se cobra la diferencia. "Cancelar" vacía el carrito.
+- **Cuadre de lo pagado contra lo que se lleva** (27 nov 2026, sin probar en dispositivo):
+  - **"Entregar" también en anticipos en texto** (sin productos del catálogo, o restaurante): deja
+    el anticipo elegido con el carrito vacío y la cajera marca lo que se lleva; el cobro abre con
+    él aplicado. `PickupReminder.canDeliver` ya es siempre true.
+  - **Franja "Entregando ANT-… · cliente"** (`DeliveringDepositBanner`) arriba de la caja mientras
+    hay encargo elegido, con "Quitar" (`stopDeliveringDeposit`). Quitar la última línea del carrito
+    ya no suelta el encargo: la franja lo muestra, y así no se aplica a la compra del que sigue.
+  - **Pagado que no alcanza**: si el anticipo es `paidInFull` y la venta vale más, el cobro
+    muestra en naranja "Dejó pagado Q X, pero lo que se lleva vale Q Y: se cobran Q Z".
+  - **Sobrante**: si la venta vale menos que el saldo del anticipo, el cobro no se confirma hasta
+    elegir "Devolver Q … en efectivo" o "Dejar a favor". Devolver va por `refundDeposit` después de
+    la venta (ahora relee el saldo: devuelve solo el resto); si no alcanza el efectivo de la
+    gaveta, avisa y queda a favor. Antes el sobrante quedaba abierto sin que nadie lo viera.
 
 ### Recordatorios de la caja: encargos y traslados (31 oct 2026, función desplegada 1 nov, sin probar en dispositivo)
 

@@ -462,7 +462,9 @@ private fun SessionHeaderCard(session: CashSession) {
             Text("Efectivo: Q ${session.totalCashSales.fmtMoney(2)} · " +
                  "Tarjeta: Q ${session.totalCardSales.fmtMoney(2)} · " +
                  "Transf: Q ${session.totalTransferSales.fmtMoney(2)}" +
-                 (if (session.totalPedidosYaSales > 0.004) " · PedidosYa: Q ${session.totalPedidosYaSales.fmtMoney(2)}" else ""),
+                 (if (session.totalPedidosYaSales > 0.004) " · PedidosYa: Q ${session.totalPedidosYaSales.fmtMoney(2)}" else "") +
+                 (if (session.totalCardReceipts + session.totalTransferReceipts > 0.004)
+                     " · Anticipos/abonos tarjeta-transf.: Q ${(session.totalCardReceipts + session.totalTransferReceipts).fmtMoney(2)}" else ""),
                  style = MaterialTheme.typography.labelSmall,
                  color = MaterialTheme.colorScheme.outline)
             if (session.voidedSaleCount > 0) {

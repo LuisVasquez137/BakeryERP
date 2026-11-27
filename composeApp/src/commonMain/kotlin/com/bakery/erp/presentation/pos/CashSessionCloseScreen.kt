@@ -543,6 +543,15 @@ private fun NonCashCloseSection(session: CashSession, rows: List<NonCashRow>) {
                 )
                 CardDifferenceRow(com.bakery.erp.model.closeCountDifference(row.expected, row.entered))
             }
+            // Anticipos y abonos a crédito: no son venta, pero su voucher está en la gaveta.
+            if (session.totalCardReceipts > 0.004 || session.totalTransferReceipts > 0.004) {
+                Text("Incluye anticipos y abonos a crédito (no son venta): " +
+                    listOfNotNull(
+                        session.totalCardReceipts.takeIf { it > 0.004 }?.let { "tarjeta Q ${it.fmtMoney(2)}" },
+                        session.totalTransferReceipts.takeIf { it > 0.004 }?.let { "transferencia Q ${it.fmtMoney(2)}" }
+                    ).joinToString(" · ") + ".",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (session.carriedInCard > 0.004) {
                 Text("La tarjeta incluye Q ${session.carriedInCard.fmtMoney(2)} en vouchers recibidos del turno anterior.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -622,6 +631,12 @@ private fun SessionSummaryCard(session: CashSession, expectedCash: Double) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Ventas transferencia"); Text("Q ${session.totalTransferSales.fmtMoney(2)}")
+            }
+            if (session.totalCardReceipts > 0.004 || session.totalTransferReceipts > 0.004) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Anticipos y abonos (tarjeta/transf.)")
+                    Text("Q ${(session.totalCardReceipts + session.totalTransferReceipts).fmtMoney(2)}")
+                }
             }
             // Como el fiado: venta sin dinero en la gaveta, para que nadie lo busque al contar.
             if (session.totalPedidosYaSales > 0.004) {

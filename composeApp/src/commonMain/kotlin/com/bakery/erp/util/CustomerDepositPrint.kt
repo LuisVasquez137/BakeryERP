@@ -37,7 +37,7 @@ internal fun depositEscPos(deposit: CustomerDeposit, companyName: String, receiv
     raw(0x1B, 0x40)
     center(); bold(true)
     wrapped(companyName)
-    line("ANTICIPO DE ENCARGO")
+    line(if (deposit.paidInFull) "ENCARGO PAGADO" else "ANTICIPO DE ENCARGO")
     big(true); line(deposit.folio); big(false)
     bold(false)
     line("Conserve este comprobante")
@@ -53,7 +53,7 @@ internal fun depositEscPos(deposit: CustomerDeposit, companyName: String, receiv
     sep()
     // A doble ancho cada carácter ocupa dos columnas: el monto va solo y centrado.
     center(); bold(true)
-    line("ANTICIPO")
+    line(deposit.kindLabel)
     big(true); line("Q${deposit.amount.fmt(2)}"); big(false)
     bold(false); left()
     line("Pago: ${SalePaymentMethod.label(deposit.method)}")
@@ -62,7 +62,7 @@ internal fun depositEscPos(deposit: CustomerDeposit, companyName: String, receiv
     wrapped("${deposit.branchName} · ${deposit.registerName} · ${deposit.receivedByUserName}")
     sep()
     center()
-    wrapped("Este comprobante no es una factura ni un documento fiscal. Preséntelo al recoger su encargo: demuestra el anticipo que dejó.")
+    wrapped("Este comprobante no es una factura ni un documento fiscal. Preséntelo al recoger su encargo: demuestra ${if (deposit.paidInFull) "que ya pagó su encargo" else "el anticipo que dejó"}.")
     left()
     raw(0x1B, 0x64, 0x04)
     raw(0x1D, 0x56, 0x00)
@@ -85,7 +85,7 @@ private fun depositHtml(d: CustomerDeposit, companyName: String, receivedAtLabel
       .small { font-size: 10px; }
     </style></head><body>
       <div class="c b">${esc(companyName)}</div>
-      <div class="c b">ANTICIPO DE ENCARGO</div>
+      <div class="c b">${if (d.paidInFull) "ENCARGO PAGADO" else "ANTICIPO DE ENCARGO"}</div>
       <div class="c folio">${esc(d.folio)}</div>
       <div class="c small">Conserve este comprobante</div>
       <div class="sep"></div>
@@ -97,12 +97,12 @@ private fun depositHtml(d: CustomerDeposit, companyName: String, receivedAtLabel
       <div>Anticipo en: ${esc(d.branchName)}</div>
       <div class="b">Recoge en: ${esc(d.effectivePickupBranchName)}</div>
       <div class="sep"></div>
-      <div class="row amount"><span>ANTICIPO</span><span>Q${d.amount.fmt(2)}</span></div>
+      <div class="row amount"><span>${d.kindLabel}</span><span>Q${d.amount.fmt(2)}</span></div>
       <div>Pago: ${esc(SalePaymentMethod.label(d.method))}</div>
       <div class="sep"></div>
       <div class="small">Recibido: ${esc(receivedAtLabel)}<br>${esc(d.branchName)} · ${esc(d.registerName)} · ${esc(d.receivedByUserName)}</div>
       <div class="sep"></div>
-      <div class="c small">Este comprobante no es una factura ni un documento fiscal. Preséntelo al recoger su encargo: demuestra el anticipo que dejó.</div>
+      <div class="c small">Este comprobante no es una factura ni un documento fiscal. Preséntelo al recoger su encargo: demuestra ${if (d.paidInFull) "que ya pagó su encargo" else "el anticipo que dejó"}.</div>
     </body></html>
     """.trimIndent()
 }
