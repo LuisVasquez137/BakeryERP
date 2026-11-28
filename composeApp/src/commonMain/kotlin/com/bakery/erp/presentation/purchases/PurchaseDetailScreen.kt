@@ -121,7 +121,10 @@ fun PurchaseDetailScreen(
     LaunchedEffect(state.isDeleted) {
         if (state.isDeleted) { viewModel.clearDeleted(); onNavigateBack() }
     }
+    // Si se sale a mitad de la celebración (atrás), no queda colgada para la lista.
+    DisposableEffect(Unit) { onDispose { viewModel.finishSettledCelebration() } }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             BrandTopAppBar(
@@ -193,6 +196,21 @@ fun PurchaseDetailScreen(
                 )
             }
         }
+    }
+
+    com.bakery.erp.ui.LoadingOverlay(
+        visible = state.isProcessing && state.settledCelebration == null,
+        message = "Registrando…"
+    )
+    state.settledCelebration?.takeIf { it.purchaseId == purchaseId }?.let { c ->
+        PaymentSettledCelebration(
+            celebration = c,
+            onFinished = {
+                viewModel.finishSettledCelebration()
+                onNavigateBack()
+            }
+        )
+    }
     }
 
     if (showDeleteConfirm) {

@@ -565,3 +565,17 @@ reiniciar para ver lo de otro aparato.
 - Al 16 nov había 29 compras Pagadas sin origen ni abonos (Q55,716, casi todas antes de noviembre); se corrigen abriéndolas y guardando con el origen.
 - Detalle: Abonar a la izquierda, Saldar a la derecha.
 - `Supplier.bankName/bankAccountNumber/bankAccountType (MONETARY|SAVINGS)/bankAccountHolder`; `SupplierBankCard` en Abonar/Saldar cuando el método es Transferencia (texto seleccionable), y en la ficha del proveedor. El form del proveedor ahora arrastra `createdAt` (set() lo reiniciaba).
+
+## Lista plegable y celebración al saldar (nov 2026)
+
+- **Filtros plegables**: sucursal, proveedor, KPIs/resumen, período y estados viven en un panel
+  (`PurchaseFiltersToggleBar` + `AnimatedVisibility`) plegado de entrada. Plegado muestra una
+  línea con lo filtrado y "Por pagar"/"Se debe" (solo con `VIEW_PURCHASE_TOTALS`). Búsqueda,
+  pestañas y avisos de vencidas/fuera de período siguen siempre a la vista.
+- **Saldar = celebración + regreso**: cuando un abono deja la factura en cero (por "Saldar" o
+  por un abono que cubre el resto), `addPayment` pone `settledCelebration` en vez del mensaje.
+  `PaymentSettledCelebration` (≈2.4 s, un toque la salta) y al terminar
+  `finishSettledCelebration()` deja "Factura de X saldada" para el snackbar de la lista y el
+  detalle hace `onNavigateBack()`. Guarda contra doble regreso (toque + fin). En pantalla ancha
+  (panel lateral) la celebración la pinta la lista y no navega. Salir a mitad (atrás) la limpia
+  en el `onDispose` del detalle.

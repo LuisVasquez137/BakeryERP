@@ -126,6 +126,10 @@ fun PurchaseListScreen(
     // se revisan por preguntas distintas ("¿a quién le debo?" vs "¿en qué se fue la semana?"),
     // y mezcladas en una sola lista los KPIs de cuentas por pagar dejan de significar algo.
     var showQuickPurchases by rememberSaveable { mutableStateOf(false) }
+    // Plegado de entrada: lo primero que se busca es la factura, no los filtros.
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    // El panel lateral (pantalla ancha) cobra la celebración aquí; en teléfono la da el detalle.
+    var wideLayout by remember { mutableStateOf(false) }
 
     // Escucha en vivo mientras la lista está en pantalla; al salir se suelta.
     DisposableEffect(companyId, currentUser) {
@@ -319,53 +323,79 @@ fun PurchaseListScreen(
                 )
             }
 
-            PurchaseScopeSelectors(
-                branches = uniqueBranches,
-                suppliers = uniqueSuppliers,
-                filters = state.filters,
-                onBranchSelected = { viewModel.setBranchFilter(it) },
-                onSupplierSelected = { viewModel.setSupplierFilter(it) }
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            // Con sucursal, proveedor o búsqueda puestos, la suma de lo filtrado y la deuda
-            // total sin tener que ir abriendo meses y sumando a mano.
+            // Sucursal, proveedor, números y período en un panel que se pliega: abiertos
+            // ocupaban media pantalla y la lista de facturas quedaba en tres filas. Plegado
+            // queda una sola línea que dice qué está filtrado y cuánto se debe.
             val hasScope = state.filters.branchIds.isNotEmpty() ||
                 state.filters.supplierIds.isNotEmpty() || state.filters.query.isNotBlank()
-            if (hasScope && canSeeTotals) {
-                PurchaseFilterSummaryCard(
-                    title = listOfNotNull(
-                        supplierLabel,
-                        branchLabel,
-                        state.filters.query.trim().takeIf { it.isNotEmpty() }?.let { "\"$it\"" }
-                    ).joinToString(" · "),
-                    periodLabel = state.filters.periodLabel(),
-                    shownCount = kpis.invoiceCount,
-                    shownTotal = kpis.total,
-                    shownPaid = kpis.paid,
-                    debt = debt,
-                    // Las compras rápidas se pagan al momento; el bloque de deuda solo sale ahí
-                    // si de verdad quedó algo pendiente.
-                    showDebt = !showQuickPurchases || debt.openCount > 0,
-                    onShowOutstanding = { viewModel.showOutstanding() }
-                )
-            } else {
-                PurchaseKpiRow(
-                    kpis = kpis,
-                    canSeeAmounts = canSeeTotals,
-                    onOverdueClick = { viewModel.showOverdue() },
-                    onPendingReceiptClick = { viewModel.toggleStatusFilter(PurchaseDisplayStatus.PENDING_RECEIPT) },
-                    onOutstandingClick = { showDebtSheet = true }.takeIf { canSeeTotals }
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-
-            PurchaseQuickFilters(
-                filters = state.filters,
-                onPeriodSelected = { period, from, until -> viewModel.setPeriod(period, from, until) },
-                onToggleStatus = { viewModel.toggleStatusFilter(it) }
+            PurchaseFiltersToggleBar(
+                expanded = filtersExpanded,
+                summary = listOfNotNull(
+                    state.filters.periodLabel(),
+                    branchLabel,
+                    supplierLabel,
+                    state.filters.statuses.takeIf { it.isNotEmpty() }
+                        ?.joinToString(", ") { it.shortLabel }
+                ).joinToString(" · "),
+                activeCount = state.filters.activeCount,
+                outstanding = (if (hasScope) debt.outstanding else kpis.outstanding).takeIf { canSeeTotals },
+                outstandingLabel = if (hasScope) "Se debe" else "Por pagar",
+                onToggle = { filtersExpanded = !filtersExpanded }
             )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = filtersExpanded,
+                enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+            ) {
+                Column {
+                    PurchaseScopeSelectors(
+                        branches = uniqueBranches,
+                        suppliers = uniqueSuppliers,
+                        filters = state.filters,
+                        onBranchSelected = { viewModel.setBranchFilter(it) },
+                        onSupplierSelected = { viewModel.setSupplierFilter(it) }
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Con sucursal, proveedor o búsqueda puestos, la suma de lo filtrado y la deuda
+                    // total sin tener que ir abriendo meses y sumando a mano.
+                    if (hasScope && canSeeTotals) {
+                        PurchaseFilterSummaryCard(
+                            title = listOfNotNull(
+                                supplierLabel,
+                                branchLabel,
+                                state.filters.query.trim().takeIf { it.isNotEmpty() }?.let { "\"$it\"" }
+                            ).joinToString(" · "),
+                            periodLabel = state.filters.periodLabel(),
+                            shownCount = kpis.invoiceCount,
+                            shownTotal = kpis.total,
+                            shownPaid = kpis.paid,
+                            debt = debt,
+                            // Las compras rápidas se pagan al momento; el bloque de deuda solo sale ahí
+                            // si de verdad quedó algo pendiente.
+                            showDebt = !showQuickPurchases || debt.openCount > 0,
+                            onShowOutstanding = { viewModel.showOutstanding() }
+                        )
+                    } else {
+                        PurchaseKpiRow(
+                            kpis = kpis,
+                            canSeeAmounts = canSeeTotals,
+                            onOverdueClick = { viewModel.showOverdue() },
+                            onPendingReceiptClick = { viewModel.toggleStatusFilter(PurchaseDisplayStatus.PENDING_RECEIPT) },
+                            onOutstandingClick = { showDebtSheet = true }.takeIf { canSeeTotals }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    PurchaseQuickFilters(
+                        filters = state.filters,
+                        onPeriodSelected = { period, from, until -> viewModel.setPeriod(period, from, until) },
+                        onToggleStatus = { viewModel.toggleStatusFilter(it) }
+                    )
+
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
 
@@ -407,6 +437,7 @@ fun PurchaseListScreen(
             // ── Contenido adaptativo ──────────────────────────────────────────
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideScreen = maxWidth >= 900.dp
+                androidx.compose.runtime.SideEffect { wideLayout = isWideScreen }
                 val isTablet = maxWidth >= 600.dp
                 val hasFilters = state.filters.hasAny
 
@@ -546,6 +577,11 @@ fun PurchaseListScreen(
         }
     }
     LoadingOverlay(visible = state.isLoading && state.purchases.isNotEmpty())
+    if (wideLayout) {
+        state.settledCelebration?.let { c ->
+            PaymentSettledCelebration(celebration = c, onFinished = { viewModel.finishSettledCelebration() })
+        }
+    }
     }
 
     photoPreview?.takeIf { it.isNotEmpty() }?.let { url ->

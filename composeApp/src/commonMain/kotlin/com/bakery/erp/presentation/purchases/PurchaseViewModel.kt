@@ -105,6 +105,12 @@ data class PurchaseUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val message: String? = null,
+    /**
+     * La factura acaba de quedar en cero (por "Saldar" o por un abono que cubrió el resto).
+     * La pantalla muestra la celebración y, al terminar, regresa a la lista: sin esto había
+     * que darle atrás a mano para enterarse de que el pago sí entró.
+     */
+    val settledCelebration: PurchaseSettledCelebration? = null,
     val isSaved: Boolean = false,
     // Detalle
     val selectedPurchase: Purchase? = null,
@@ -2488,7 +2494,22 @@ class PurchaseViewModel(
                 purchaseRepository.getPayments(companyId, purchaseId)
             }.onSuccess { payments ->
                 refreshHeaderAfterPayments(companyId, purchaseId, payments)
-                _uiState.update { it.copy(isProcessing = false, message = "Abono registrado") }
+                _uiState.update { s ->
+                    val after = s.selectedPurchase?.takeIf { it.id == purchaseId }
+                    if (after != null && after.balanceDue <= PURCHASE_BALANCE_EPSILON) {
+                        s.copy(
+                            isProcessing = false,
+                            settledCelebration = PurchaseSettledCelebration(
+                                purchaseId = purchaseId,
+                                supplierName = after.supplierName.trim(),
+                                invoiceNumber = after.invoiceNumber.orEmpty(),
+                                amountPaid = amount
+                            )
+                        )
+                    } else {
+                        s.copy(isProcessing = false, message = "Abono registrado")
+                    }
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isProcessing = false, error = err.message ?: "No se pudo registrar el abono") }
             }
@@ -2625,4 +2646,23 @@ class PurchaseViewModel(
     fun clearError() { _uiState.update { it.copy(error = null) } }
 
     fun clearMessage() { _uiState.update { it.copy(message = null) } }
+
+    /**
+     * Fin de la celebración. Deja el aviso para la lista, que es a donde se regresa: la
+     * confirmación queda escrita aunque la animación se haya saltado con un toque.
+     */
+    fun finishSettledCelebration() {
+        _uiState.update { s ->
+            val c = s.settledCelebration ?: return@update s
+            val who = c.supplierName.ifEmpty { "el proveedor" }
+            s.copy(settledCelebration = null, message = "Factura de $who saldada")
+        }
+    }
 }
+
+data class PurchaseSettledCelebration(
+    val purchaseId: String,
+    val supplierName: String,
+    val invoiceNumber: String,
+    val amountPaid: Double
+)

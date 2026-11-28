@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -398,3 +402,95 @@ internal fun FilterIconWithBadge(count: Int, content: @Composable () -> Unit) {
     }
 }
 
+
+// ── Barra que pliega/despliega filtros y números ─────────────────────────────
+
+/**
+ * Una sola línea en lugar de sucursal + proveedor + KPIs + período + estados: dice qué está
+ * filtrado y cuánto se debe, y al tocarla despliega todo. Así la lista de facturas, que es lo
+ * que se viene a ver, se queda con la pantalla.
+ */
+@Composable
+internal fun PurchaseFiltersToggleBar(
+    expanded: Boolean,
+    summary: String,
+    activeCount: Int,
+    outstanding: Double?,
+    outstandingLabel: String,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "filtersChevron"
+    )
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(12.dp),
+        color = BrandColors.PrimaryContainer,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                androidx.compose.material.icons.Icons.Default.FilterList,
+                contentDescription = null,
+                tint = BrandColors.Primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (expanded) "Ocultar filtros" else "Filtros y resumen",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandColors.Primary
+                    )
+                    if (activeCount > 0) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(shape = RoundedCornerShape(50), color = BrandColors.Accent) {
+                            Text(
+                                activeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = BrandColors.OnAccent,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+            if (outstanding != null) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        outstandingLabel.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Q${outstanding.fmtMoney()}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandColors.AccentDeep
+                    )
+                }
+            }
+            Icon(
+                androidx.compose.material.icons.Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Ocultar filtros" else "Mostrar filtros",
+                tint = BrandColors.Primary,
+                modifier = Modifier.graphicsLayer { rotationZ = rotation }
+            )
+        }
+    }
+}
