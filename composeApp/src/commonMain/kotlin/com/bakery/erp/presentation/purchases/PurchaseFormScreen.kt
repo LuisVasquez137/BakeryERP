@@ -1593,7 +1593,14 @@ private fun IngredientTableRow(
                 ) {
                     OutlinedTextField(
                         value = packageCostStr,
-                        onValueChange = { packageCostStr = it },
+                        // Se manda a la línea con cada tecla, como en la fila de teléfono. Antes
+                        // solo el ✓ lo mandaba: el subtotal de la fila ya mostraba el precio
+                        // nuevo pero el total y lo guardado seguían con el viejo (huevos en
+                        // Bombero, 2 dic 2026: 4 medias cajas a Q160 en vez de Q155).
+                        onValueChange = { raw ->
+                            packageCostStr = raw
+                            if (existingLine != null) onLineChanged(buildLine(currentQty, priceStr = raw))
+                        },
                         prefix = { Text("Q", style = MaterialTheme.typography.labelSmall) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
@@ -2508,7 +2515,12 @@ private fun ResaleProductRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            (formats.map { it.id to it.description } + ("" to "Por $saleUnit")).forEach { (id, label) ->
+                            // El chip dice cuántas trae: "vasito" con 3 adentro metió 6 yogures
+                            // por 2 vasitos (Dos Pinos, 1 dic 2026) y solo el nombre no lo delata.
+                            (formats.map { f ->
+                                f.id to if (f.unitsPerPackage != 1.0)
+                                    "${f.description} ×${formatPurchaseQty(f.unitsPerPackage)}" else f.description
+                            } + ("" to "Por $saleUnit")).forEach { (id, label) ->
                                 FilterChip(
                                     selected = formatId == id,
                                     onClick = {

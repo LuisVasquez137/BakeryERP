@@ -2164,9 +2164,10 @@ class PurchaseViewModel(
      * verdad de esa lista y las dos puntas tienen que quedar de acuerdo, o el POS cobra una y
      * el resto del sistema muestra la otra.
      *
-     * Usa `updateProduct` (escritura completa) sobre el producto del catálogo en memoria, que
-     * es el que se acaba de actualizar con el costo nuevo — releerlo sería una consulta de más
-     * para volver a tener lo mismo.
+     * Escribe SOLO `salePrice` (`updateSalePrice`). Antes hacía `updateProduct` —escritura
+     * completa— con el producto del catálogo en memoria, que todavía traía el costo viejo de la
+     * presentación: deshacía lo que `syncResaleFormatPrices` acababa de guardar. Caso real:
+     * compra de Dos Pinos del 1 dic 2026, 9 productos volvieron al costo anterior.
      */
     fun applyRepricing(companyId: String, pricesByProductId: Map<String, Double>) {
         val accepted = pricesByProductId.filterValues { it > 0.0 }
@@ -2176,12 +2177,10 @@ class PurchaseViewModel(
             val retail = runCatching {
                 priceListRepository.getDefaultList(companyId, PriceListType.RETAIL)
             }.getOrNull()
-            val catalog = _uiState.value.let { it.supplierResaleProducts + it.allResaleProducts }
             var applied = 0
             accepted.forEach { (productId, price) ->
-                val product = catalog.firstOrNull { it.id == productId } ?: return@forEach
                 runCatching {
-                    productRepository.updateProduct(companyId, product.copy(salePrice = price))
+                    productRepository.updateSalePrice(companyId, productId, price)
                     if (retail != null) {
                         priceListRepository.upsertPrice(
                             companyId,

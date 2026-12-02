@@ -42,6 +42,15 @@ interface ProductRepository {
     suspend fun updatePurchaseFormats(companyId: String, product: Product)
 
     /**
+     * Cambia solo el precio de venta. Escritura parcial: la llama el diálogo "¿Subir el
+     * precio?" que sale después de la factura, cuando `syncResaleFormatPrices` acaba de
+     * escribir el costo nuevo de la presentación. Un `updateProduct` completo desde ahí
+     * escribía el producto del catálogo en memoria —con el costo VIEJO— y deshacía la
+     * actualización (caso Dos Pinos, 1 dic 2026: 9 productos quedaron con el costo anterior).
+     */
+    suspend fun updateSalePrice(companyId: String, productId: String, salePrice: Double)
+
+    /**
      * Le pone código de barras al producto (el de la unidad suelta) sin reescribirlo: lo usa
      * el escaneo de factura al ligar un código nuevo a un producto que ya existía.
      */

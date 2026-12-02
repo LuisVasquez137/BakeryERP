@@ -14,6 +14,7 @@ class NoOpProductRepository : ProductRepository {
         unit: String
     ) = Unit
     override suspend fun updatePurchaseFormats(companyId: String, product: Product) = Unit
+    override suspend fun updateSalePrice(companyId: String, productId: String, salePrice: Double) = Unit
     override suspend fun updateProductBarcode(companyId: String, productId: String, barcode: String) = Unit
     override suspend fun uploadImage(imageBytes: ByteArray, productId: String): String = ""
 }

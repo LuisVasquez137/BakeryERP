@@ -82,6 +82,14 @@ class FirebaseProductRepositoryJs(
         )
     }
 
+    override suspend fun updateSalePrice(companyId: String, productId: String, salePrice: Double) {
+        productsCol(companyId).document(productId).update(
+            "salePrice" to salePrice,
+            // Web: Firestore JS no acepta el Long de Kotlin/JS.
+            "updatedAt" to Clock.System.now().toEpochMilliseconds().toDouble()
+        )
+    }
+
     override suspend fun updateProductBarcode(companyId: String, productId: String, barcode: String) {
         productsCol(companyId).document(productId).update("barcode" to barcode.trim())
     }

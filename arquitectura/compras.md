@@ -579,3 +579,13 @@ reiniciar para ver lo de otro aparato.
   detalle hace `onNavigateBack()`. Guarda contra doble regreso (toque + fin). En pantalla ancha
   (panel lateral) la celebración la pinta la lista y no navega. Salir a mitad (atrás) la limpia
   en el `onDispose` del detalle.
+
+## Auditoría compra Dos Pinos Democracia (2 dic 2026)
+
+Compra `a70400cd…` del 1 dic. Tres causas distintas, ninguna en el cálculo del inventario (las 14 líneas entraron exactamente con su `quantityReceived`):
+
+- **Bug: "¿Subir precio de venta?" deshacía el costo nuevo.** `applyRepricing` hacía `updateProduct` (escritura completa) con el producto del catálogo en memoria, que traía el costo VIEJO de la presentación, y pisaba lo que `syncResaleFormatPrices` acababa de escribir. 9 productos volvieron al costo anterior (margen y costo de venta del POS mal). Arreglado con `ProductRepository.updateSalePrice` (escritura parcial). Misma regla de siempre: nada que no edite un campo hace `set()` del documento.
+- **Dato: presentación con unidades de más.** Yogurt manzana/melocotón 125 g tenían "vasito" = 3 unidades: 2 vasitos entraron como 6 a Q1.03 c/u. La fila ya mostraba "= 6 unidad al inventario"; ahora además el chip dice "vasito ×3".
+- **Dato: producto duplicado.** "queso craft" (con presentación Dos Pinos ×3) y "Queso Craft La Granja 12 Rebanadas" (el que vende la caja, sin presentación, así que no aparece en la factura de Dos Pinos). Toda compra entra al duplicado y el conteo de la noche la da por merma "no aparece en físico" — en Bombero desde el 28 oct.
+- Reparación aplicada 2 dic 2026 con `functions/tools/fix-dos-pinos-democracia-2026-12-02.js` (respaldo `backup_dos_pinos_2026-12-02T17-51-41-154Z.json`): yogurt 125 g a 2, costos al precio pagado, presentación Dos Pinos pasada al queso real, duplicado desactivado y en 0 en Democracia y Bombero (decisión del dueño).
+- **Bug (2 dic 2026, huevos Bombero): en la vista ancha (≥600 dp, tableta) el precio editado solo llegaba a la línea al tocar ✓.** El subtotal de la fila ya leía el campo y mostraba el precio nuevo, pero el total y lo guardado seguían con el viejo. `IngredientTableRow` ahora manda la línea con cada tecla, como `IngredientPurchaseRow`. Compra `82787488…`: 4 medias cajas a Q160 (Q640) cuando la factura de Don Justo decía 2 cajas a Q310 (Q620).

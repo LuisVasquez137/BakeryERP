@@ -74,6 +74,13 @@ class FirebaseProductRepository(
         )
     }
 
+    override suspend fun updateSalePrice(companyId: String, productId: String, salePrice: Double) {
+        productsCol(companyId).document(productId).update(
+            "salePrice" to salePrice,
+            "updatedAt" to System.currentTimeMillis()
+        )
+    }
+
     override suspend fun updateProductBarcode(companyId: String, productId: String, barcode: String) {
         productsCol(companyId).document(productId).update("barcode" to barcode.trim())
     }
