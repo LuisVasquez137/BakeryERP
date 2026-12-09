@@ -12,7 +12,9 @@ import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
 import dev.gitlive.firebase.firestore.toMilliseconds
 import kotlin.time.Clock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
@@ -32,10 +34,15 @@ class FirebaseEmployeeRepository(
         )
 
     override suspend fun getEmployees(companyId: String, privateParts: Set<PrivatePart>): List<Employee> {
-        val visible = col(companyId).get().documents
-            .map { it.toEmployee() }
-            .filter { it.status != EmployeeStatus.FIRED && it.status != EmployeeStatus.RESIGNED }
-            .sortedBy { it.name }
+        val documents = col(companyId).get().documents
+        // Convertir toda la planilla toma ~0.4 s en un teléfono de gama media: fuera del hilo
+        // principal para no congelar la pantalla.
+        val visible = withContext(Dispatchers.Default) {
+            documents
+                .map { it.toEmployee() }
+                .filter { it.status != EmployeeStatus.FIRED && it.status != EmployeeStatus.RESIGNED }
+                .sortedBy { it.name }
+        }
         if (privateParts.isEmpty()) return visible
         val settings = if (PrivatePart.PAY in privateParts) getPayrollSettings(companyId) else null
         return coroutineScope {

@@ -794,7 +794,8 @@ fun AppNavigation(
     }
     androidx.compose.runtime.CompositionLocalProvider(
         com.bakery.erp.ui.theme.LocalPitaColors provides rememberPitaColors(productViewModel, state.user?.orgId),
-        com.bakery.erp.ui.LocalAppTopStrip provides pendingReceptionsStrip
+        com.bakery.erp.ui.LocalAppTopStrip provides pendingReceptionsStrip,
+        com.bakery.erp.presentation.splash.LocalSplashVisible provides showSplash
     ) {
     NavHost(
         navController = navController,

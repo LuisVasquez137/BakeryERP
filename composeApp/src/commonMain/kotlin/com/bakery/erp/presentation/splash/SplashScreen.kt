@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,8 +22,19 @@ import com.bakery.erp.ui.StatusBarIcons
 import com.bakery.erp.ui.brand.BrandWordmark
 import kotlinx.coroutines.delay
 
-/** Tiempo que el logo queda quieto después de animarse, antes de entrar a la app. */
-private const val SPLASH_HOLD_MS = 450L
+/**
+ * Tiempo que el logo queda quieto después de animarse, antes de entrar a la app. Corto: al
+ * quitar el splash el Home se dibuja por primera vez (ver [LocalSplashVisible]) y ese
+ * cuadro también deja el logo completo en pantalla.
+ */
+private const val SPLASH_HOLD_MS = 200L
+
+/**
+ * true mientras el splash tapa la app. Las pantallas pesadas que quedan debajo (el Home) no
+ * dibujan su lista hasta que se quita: dibujarla congela el teléfono ~0.6 s y trababa la
+ * animación del logo. Sus datos sí se cargan desde el principio.
+ */
+val LocalSplashVisible = compositionLocalOf { false }
 
 /** Red: si la animación nunca terminara (pestaña en segundo plano, etc.), se entra igual. */
 private const val SPLASH_MAX_MS = 6_000L

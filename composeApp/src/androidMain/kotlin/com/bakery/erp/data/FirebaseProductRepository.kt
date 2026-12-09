@@ -1,7 +1,10 @@
 package com.bakery.erp.data
 
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import com.bakery.erp.domain.ProductRepository
 import com.bakery.erp.model.ProductionArea
 import com.bakery.erp.model.BakingTechnicalSheet
@@ -28,11 +31,17 @@ class FirebaseProductRepository(
     private fun productsCol(companyId: String) =
         firestore.collection("companies/$companyId/products")
 
-    override suspend fun getProducts(companyId: String): List<Product> =
-        productsCol(companyId).get().documents.map { it.toProduct() }
+    // Leer el catálogo entero son ~2 s de CPU en un teléfono de gama media: fuera del hilo
+    // principal, o congela la pantalla (se notaba en el splash al abrir la app).
+    override suspend fun getProducts(companyId: String): List<Product> {
+        val documents = productsCol(companyId).get().documents
+        return withContext(Dispatchers.Default) { documents.map { it.toProduct() } }
+    }
 
     override fun observeProducts(companyId: String): Flow<List<Product>> =
-        productsCol(companyId).snapshots.map { snap -> snap.documents.map { it.toProduct() } }
+        productsCol(companyId).snapshots
+            .map { snap -> snap.documents.map { it.toProduct() } }
+            .flowOn(Dispatchers.Default)
 
     override suspend fun addProduct(companyId: String, product: Product) {
         val docRef = if (product.id.isEmpty()) productsCol(companyId).document

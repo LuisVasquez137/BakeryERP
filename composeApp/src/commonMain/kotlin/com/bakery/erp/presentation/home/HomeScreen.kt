@@ -628,6 +628,13 @@ fun HomeScreen(
     // Atrás desde otra pestaña regresa a Inicio en vez de cerrar la app.
     BackHandler(enabled = tab != HomeTab.INICIO) { homeTab = HomeTab.INICIO.name }
 
+    // Tapado por el splash: la pantalla se dibuja al quitarlo (ver LocalSplashVisible). Los
+    // datos de arriba ya se están pidiendo.
+    if (com.bakery.erp.presentation.splash.LocalSplashVisible.current) {
+        Box(Modifier.fillMaxSize().background(BrandColors.Ivory))
+        return
+    }
+
     Scaffold(
         containerColor = BrandColors.Ivory,
         topBar = {
