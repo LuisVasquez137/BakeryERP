@@ -1,13 +1,15 @@
 package com.bakery.erp.ui.brand
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -27,6 +29,13 @@ import com.bakery.erp.ui.theme.BrandColors
 
 /** Duración de la animación de entrada del logo (splash). */
 const val BRAND_WORDMARK_ANIMATION_MS = 1350
+
+/**
+ * Lo más que avanza la animación en un cuadro. Al abrir la app el teléfono está ocupado armando
+ * el Home y se salta cuadros (hasta ~1 s); con el reloj real la animación brincaba al final o se
+ * quedaba a medias. Con este tope, una trabada solo la pausa y sigue donde iba.
+ */
+private const val MAX_FRAME_STEP_MS = 34f
 
 // Recorte del lienzo del SVG (480×480) al contenido del logo, con 2 unidades de aire.
 private const val VIEW_X = 83f
@@ -67,7 +76,8 @@ private val shapes: WordmarkShapes by lazy {
  *
  * - Fondo claro: colores por defecto (letras azules).
  * - Barra azul de marca: `letterColor = Color.White` (la espiga sigue naranja).
- * - `animated = true`: entrada del splash, dura [BRAND_WORDMARK_ANIMATION_MS].
+ * - `animated = true`: entrada del splash, dura [BRAND_WORDMARK_ANIMATION_MS] de cuadros
+ *   dibujados (no de reloj); [onFinished] avisa cuando el logo quedó completo.
  */
 @Composable
 fun BrandWordmark(
@@ -75,11 +85,21 @@ fun BrandWordmark(
     letterColor: Color = BrandColors.LogoBlue,
     accentColor: Color = BrandColors.LogoOrange,
     animated: Boolean = false,
+    onFinished: (() -> Unit)? = null,
 ) {
-    val progress = remember { Animatable(if (animated) 0f else 1f) }
+    val total = BRAND_WORDMARK_ANIMATION_MS.toFloat()
+    var elapsedMs by remember { mutableFloatStateOf(if (animated) 0f else total) }
     if (animated) {
+        val finished by rememberUpdatedState(onFinished)
         LaunchedEffect(Unit) {
-            progress.animateTo(1f, tween(BRAND_WORDMARK_ANIMATION_MS, easing = LinearEasing))
+            var last = withFrameNanos { it }
+            while (elapsedMs < total) {
+                val now = withFrameNanos { it }
+                val stepMs = ((now - last) / 1_000_000f).coerceIn(0f, MAX_FRAME_STEP_MS)
+                last = now
+                elapsedMs = (elapsedMs + stepMs).coerceAtMost(total)
+            }
+            finished?.invoke()
         }
     }
     Canvas(
@@ -90,7 +110,7 @@ fun BrandWordmark(
                 role = Role.Image
             }
     ) {
-        val elapsed = progress.value * BRAND_WORDMARK_ANIMATION_MS
+        val elapsed = elapsedMs
         val s = size.width / VIEW_W
         withTransform({
             scale(s, s, pivot = Offset.Zero)
