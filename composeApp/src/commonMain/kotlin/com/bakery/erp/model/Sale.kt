@@ -59,6 +59,8 @@ data class Sale(
     val externalUserName: String = "",
     /** "Mesa 4", "Para llevar" — para que quien está en caja identifique la orden. */
     val externalTableLabel: String = "",
+    /** "BAKEOS" = orden del restaurante tomada en una caja de BakeOS (se cancela desde acá). Vacío = la tomó un mesero. */
+    val externalOrigin: String = "",
     /**
      * Número de orden tal como lo muestra ComandaYa. Es por lo que el mesero y la cajera se
      * refieren a la cuenta en voz alta ("la 47"), así que sin él la lista obliga a adivinar

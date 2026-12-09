@@ -198,10 +198,11 @@ service cloud.firestore {
 
     // Configuración que solo se edita desde su pantalla de administración, y con permiso.
     // `employees` tiene sus reglas propias (abajo); `felProfiles` lo escribe solo la
-    // Cloud Function de facturación.
+    // Cloud Function de facturación; `restaurantMenu` es el espejo del menú de ComandaYa y lo
+    // escribe solo `ingestRestaurantMenu` (lo editan en ComandaYa, nunca acá).
     function canWriteCollection(companyId, collection) {
       return isApprovedMemberOf(companyId)
-        && !(collection in ['employees', 'felProfiles'])
+        && !(collection in ['employees', 'felProfiles', 'restaurantMenu'])
         // packagingItems: el precio de la bolsa lo cobran todas las cajas. paymentRules: el
         // mínimo y el recargo de tarjeta, igual. restaurantDishes: el pan que lleva cada platillo
         // descuenta inventario de todas las sucursales (el servidor crea los documentos).

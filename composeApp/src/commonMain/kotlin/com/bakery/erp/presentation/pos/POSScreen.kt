@@ -1,5 +1,6 @@
 package com.bakery.erp.presentation.pos
 
+import com.bakery.erp.model.isRestaurantOrderFromPos
 import com.bakery.erp.model.priceFor
 import com.bakery.erp.model.bagsAtCounter
 import com.bakery.erp.ui.BrandTopAppBar
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.TakeoutDining
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -124,6 +126,8 @@ fun POSScreen(
     counterRemovalViewModel: CounterRemovalViewModel? = null,
     /** Recordatorios: encargos por entregar y traslados por recibir en esta sucursal. */
     remindersViewModel: PosRemindersViewModel? = null,
+    /** Órdenes del restaurante para llevar (solo empresas conectadas a ComandaYa). */
+    restaurantOrderViewModel: RestaurantOrderViewModel? = null,
     /** Abre el traslado para recibirlo. */
     onOpenTransfer: (transferId: String) -> Unit = {},
     /**
@@ -337,6 +341,47 @@ fun POSScreen(
     }
     // Fuera de la caja no se escucha (cuándo se avisó se conserva: volver no repite el aviso).
     DisposableEffect(remindersViewModel) { onDispose { remindersViewModel?.stop() } }
+
+    // ── Restaurante para llevar (ComandaYa) ──────────────────────────────────
+    // El menú se escucha en el ViewModel compartido (un documento, una lectura al abrir).
+    // Lo enviado a cocina regresa por el puente como cuenta del restaurante y entra solo al
+    // carrito: se cobra con el cobro de siempre, junto con el pan si el cliente lleva.
+    val restaurantOrder = restaurantOrderViewModel?.uiState?.collectAsState()?.value
+    var restaurantOrderOpen by remember { mutableStateOf(false) }
+    val posBranchId = state.session?.branchId.orEmpty()
+    LaunchedEffect(companyId, posBranchId) {
+        if (posBranchId.isNotEmpty()) restaurantOrderViewModel?.start(companyId, posBranchId)
+    }
+    // Errores de cancelar (el de enviar se muestra dentro de su diálogo).
+    LaunchedEffect(restaurantOrder?.error, restaurantOrderOpen) {
+        val e = restaurantOrder?.error
+        if (e != null && !restaurantOrderOpen) {
+            restaurantOrderViewModel?.dismissError()
+            snackbar.showSnackbar(e)
+        }
+    }
+    val awaitingRestaurant = restaurantOrder?.awaiting.orEmpty()
+    LaunchedEffect(state.pendingCollections, awaitingRestaurant.keys) {
+        awaitingRestaurant.values.forEach { sent ->
+            val sale = state.pendingCollections.firstOrNull { it.id == sent.saleId } ?: return@forEach
+            viewModel.addPendingToCart(sale)
+            restaurantOrderViewModel?.markArrived(sent.saleId)
+            snackbar.showSnackbar("La cuenta de la orden #${sent.orderNumber} ya está en el carrito.")
+        }
+    }
+    // Normalmente llega en segundos. Si tarda, se avisa una vez y se sigue esperando: entra sola
+    // al carrito cuando llegue, o se toma de "Cuentas del restaurante".
+    LaunchedEffect(awaitingRestaurant.keys) {
+        if (awaitingRestaurant.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(90_000)
+        val late = restaurantOrderViewModel?.uiState?.value?.awaiting?.values.orEmpty()
+        if (late.isNotEmpty()) {
+            snackbar.showSnackbar(
+                "La cuenta de la orden #${late.joinToString { it.orderNumber }} todavía no llega. " +
+                    "Cuando llegue entra al carrito sola; también aparece en Cuentas del restaurante."
+            )
+        }
+    }
     // No se cierra el turno con cuentas en espera ni con depósitos sin boleta (decisión del dueño).
     // Los encargos atrasados solo se avisan: puede que el cliente venga mañana.
     fun goToClose(sessionId: String, overdueChecked: Boolean = false) {
@@ -571,6 +616,11 @@ fun POSScreen(
                         // el menú, igual en teléfono y en tablet para encontrarlo siempre en el
                         // mismo lugar. Revendedor no se pierde: su franja sale sobre el catálogo.
                         state.session?.let { sess ->
+                            if (!compact && restaurantOrder?.canTakeOrders == true) {
+                                IconButton(onClick = { restaurantOrderOpen = true }) {
+                                    Icon(Icons.Default.TakeoutDining, "Restaurante para llevar")
+                                }
+                            }
                             IconButton(onClick = {
                                 viewModel.loadRecentCheckouts(companyId)
                                 lastCheckoutOpen = true
@@ -588,6 +638,14 @@ fun POSScreen(
                                     expanded = overflowOpen,
                                     onDismissRequest = { overflowOpen = false }
                                 ) {
+                                    if (compact && restaurantOrder?.canTakeOrders == true) {
+                                        DropdownMenuItem(
+                                            text = { Text("Restaurante para llevar") },
+                                            onClick = { overflowOpen = false; restaurantOrderOpen = true },
+                                            leadingIcon = { Icon(Icons.Default.TakeoutDining, null) }
+                                        )
+                                        HorizontalDivider()
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Ventas de esta caja") },
                                         onClick = { overflowOpen = false; onNavigateToRegisterSales(sess.branchId, sess.registerId) },
@@ -1281,6 +1339,29 @@ fun POSScreen(
         }
     }
 
+    if (restaurantOrderOpen && restaurantOrderViewModel != null && restaurantOrder != null) {
+        RestaurantOrderDialog(
+            state = restaurantOrder,
+            onAddDish = restaurantOrderViewModel::addDish,
+            onChangeQuantity = restaurantOrderViewModel::changeQuantity,
+            onRemoveLine = restaurantOrderViewModel::removeLine,
+            onCustomerName = restaurantOrderViewModel::setCustomerName,
+            onSend = {
+                restaurantOrderViewModel.send(companyId, user?.displayName.orEmpty()) { sent ->
+                    restaurantOrderOpen = false
+                    scope.launch {
+                        snackbar.showSnackbar(
+                            "Orden #${sent.orderNumber} en cocina. La cuenta entra al carrito en unos segundos."
+                        )
+                    }
+                }
+            },
+            onClearDraft = restaurantOrderViewModel::clearDraft,
+            onDismissError = restaurantOrderViewModel::dismissError,
+            onDismiss = { restaurantOrderOpen = false }
+        )
+    }
+
     if (pendingSheetOpen) {
         PendingCollectionsSheet(
             pending = state.pendingCollections,
@@ -1297,6 +1378,18 @@ fun POSScreen(
             onChargeNow = { sale ->
                 pendingSheetOpen = false
                 if (viewModel.chargePendingNow(sale)) paymentOpen = true
+            },
+            // Solo las que tomó una caja (no las de un mesero) y mientras no se cobran.
+            canCancel = { sale -> restaurantOrderViewModel != null && sale.isRestaurantOrderFromPos },
+            isCancelling = restaurantOrder?.isCancelling == true,
+            onCancelOrder = { sale, reason ->
+                val orderId = sale.id.removePrefix("comandaya_")
+                // Fuera del carrito ANTES: al cancelarse deja de estar pendiente y el listener la
+                // sacaría avisando que "otra caja la recibió", que no es lo que pasó.
+                viewModel.removeLine("rest_${sale.id}")
+                restaurantOrderViewModel?.cancel(companyId, orderId, reason, user?.displayName.orEmpty()) {
+                    scope.launch { snackbar.showSnackbar("Orden #${sale.externalOrderNumber} cancelada. Cocina ya lo ve.") }
+                }
             }
         )
     }

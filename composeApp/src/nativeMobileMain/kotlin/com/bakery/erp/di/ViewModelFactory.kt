@@ -39,6 +39,7 @@ actual fun createAppViewModels(): AppViewModels {
         promotion = koin.get(),
         stockTransfer = koin.get(),
         posReminders = koin.get(),
+        restaurantOrder = koin.get(),
         cashRegisterAdmin = koin.get(),
         posCategoryAdmin = koin.get(),
         packagingAdmin = koin.get(),

@@ -789,7 +789,7 @@ class POSViewModel(
                             pendingCollections = list,
                             cart = st.cart - gone.toSet(),
                             error = if (gone.isNotEmpty())
-                                "Otra caja ya recibió ${gone.joinToString { it.productName }}; se quitó del carrito."
+                                "${gone.joinToString { it.productName }} ya no está por cobrar (la recibió otra caja o se canceló); se quitó del carrito."
                             else st.error
                         )
                     }

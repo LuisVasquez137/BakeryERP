@@ -1444,6 +1444,7 @@ fun AppNavigation(
                     documentPrinter = vms.documentPrinter,
                     counterRemovalViewModel = vms.counterRemoval,
                     remindersViewModel = vms.posReminders,
+                    restaurantOrderViewModel = vms.restaurantOrder,
                     onOpenTransfer = { id -> navController.navigate(Screen.StockTransferDetail.route(id)) }
                 )
             }

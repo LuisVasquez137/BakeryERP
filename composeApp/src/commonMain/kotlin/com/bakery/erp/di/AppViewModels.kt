@@ -84,6 +84,8 @@ data class AppViewModels(
     val stockTransfer: com.bakery.erp.presentation.transfers.StockTransferViewModel,
     /** Recordatorios de la caja: encargos por entregar y traslados por recibir. */
     val posReminders: com.bakery.erp.presentation.pos.PosRemindersViewModel,
+    /** Órdenes del restaurante (ComandaYa) para llevar tomadas desde la caja. */
+    val restaurantOrder: com.bakery.erp.presentation.pos.RestaurantOrderViewModel,
     val cashRegisterAdmin: CashRegisterAdminViewModel,
     val posCategoryAdmin: POSCategoryAdminViewModel,
     /** Empaques que se cobran en caja (la bolsa). */

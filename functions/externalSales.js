@@ -341,6 +341,9 @@ exports.ingestExternalSale = onRequest(
       externalTableLabel: payload.tableLabel || "",
       externalOrderNumber: String(payload.orderNumber || ""),
       externalOrderAt: Number(payload.orderCreatedAt) || 0,
+      // "BAKEOS" = la tomó una caja de BakeOS (restaurantOrders.js): se cobra acá y solo se
+      // cancela desde acá. Vacío = la tomó un mesero en ComandaYa.
+      externalOrigin: String(payload.origin || ""),
       // El cargo de domicilio no viaja como línea: la factura lo agrega aparte, o saldría
       // por menos de lo que se cobró.
       externalDeliveryFee: Number(payload.deliveryFee) || 0,

@@ -1082,3 +1082,57 @@ Reporte: "se pone lento" al abrir Cobrar, al tocar productos, y fotos que tardan
 - **Vuelto inmediato (19 nov 2026)**: `CONFIRM_WAIT_MS` = 0 (el paquete ya está aplicado en el equipo; un rechazo sale por `failedSales`) y `commit()` arranca `UNDISPATCHED` para quedar en la cola local antes de devolver. `QUICK_READ_MS` 2 s → 600 ms (solo para un producto sin documento de existencia).
 - **Cuadrícula (19 nov 2026)**: el toque de producto es una lambda recordada (`rememberUpdatedState` del carrito) en vez de `::fun` local, que hacía rearmar todas las fichas en cada toque; `ImageRequest` recordado por URL; `CartFlightState` guarda `LayoutCoordinates` y calcula el rectángulo solo al tocar.
 - **R8 activado (19 nov 2026)**: `isMinifyEnabled = true` + `composeApp/proguard-rules.pro` (modelos, kotlinx.serialization, GitLive, googleid). Probar la app completa con el release antes de publicar; el mapping va a Play junto con el AAB.
+
+### Restaurante para llevar desde la caja (27 nov 2026, sin desplegar ni probar)
+
+La caja de una sucursal con restaurante toma órdenes de ComandaYa (para llevar) y llegan a cocina
+como si las hubiera tomado un mesero. Solo Sabreopan (mismo `config/comandayaIntegration` y misma
+clave que el puente; en ComandaYa, id del restaurante literal).
+
+**Decisión del dueño: enviar y luego cobrar.** "Enviar a cocina" crea la orden en ComandaYa y la
+cuenta regresa sola por el puente en segundos, como cualquier cuenta del restaurante
+(`PENDING_COLLECTION`). La caja la mete sola al carrito y se cobra con **el cobro de siempre**
+(pan junto, pago dividido, factura única, cuadre, pan de los platillos, resumen del día). Cero lógica
+de dinero nueva. A cambio, mandar a cocina necesita internet. Se descartó cobrar primero y mandar
+por buzón, porque obligaba a duplicar en el POS el resumen del día, el pan y el cuadre.
+
+Las piezas:
+- **Menú espejo** `companies/{c}/restaurantMenu/current`: un documento, con `dishesJson` y
+  `categoriesJson` como texto JSON (GitLive no lee listas de objetos) y `bakeosBranchMap`
+  (sucursal BakeOS → ComandaYa). Solo lo escribe `ingestRestaurantMenu` (la regla lo excluye de
+  `canWriteCollection`). En ComandaYa, `syncSabreopanMenuDish/Category` avisan solo si cambia lo
+  que el menú muestra (la huella ignora `batchInfoByBranch`, que se reescribe con cada venta de
+  lote). Carga inicial: `OrderApp/functions/tools/backfill-bakeos-menu.js` (290 platillos, ~100 KB).
+  Abrir la caja cuesta una lectura.
+- **Enviar** `enviarOrdenRestaurante` (callable, `OPERATE_POS`) → `crearOrdenExterna` (ComandaYa).
+  **El id de la orden lo genera la caja** (`newRestaurantOrderId`) y se conserva en los reintentos:
+  la creación es `tx.create` y, si ya existe, contesta la misma orden. **El precio lo pone
+  ComandaYa** con sus platillos (`priceByBranch`); la caja solo manda qué, cuántos, opciones y nota.
+  La orden nace `Pendiente`, `TAKEAWAY`, con las instancias pagadas y el pago `"Caja BakeOS"` (el
+  puente lo traduce a CASH, que es lo que deja sumarla al carrito), `origin = "BAKEOS"`,
+  `billed = false` (factura BakeOS) e `inventoryPending = true`. El número sale del mismo
+  correlativo de los meseros (`order_counters/{branchId}`).
+- **Inventario de cocina**: lo descuenta la tablet de cocina (Android), no el servidor
+  (`ExternalOrderInventoryWorker`, en `KitchenViewModel`). Reclama la orden en una transacción que
+  apaga `inventoryPending` y solo quien la apagó la encola en `InventoryPostProcessor` (mismos
+  recibos de Kardex `{orderId}`). Así no hay una segunda versión de la lógica de recetas y lotes.
+- **La cuenta de vuelta**: `ingestExternalSale` guarda `externalOrigin = "BAKEOS"`. La caja espera
+  la cuenta (`RestaurantOrderUiState.awaiting`) y la mete al carrito cuando aparece en
+  `pendingCollections`. A los 90 s avisa si no llegó.
+- **Cancelar** (el cliente se fue sin pagar): desde "Cuentas del restaurante", solo las de
+  `externalOrigin = BAKEOS` y mientras estén `PENDING_COLLECTION` (`cannotCancel`). La función pone
+  la venta en `CANCELLING` **antes** de llamar a ComandaYa (otra caja no la puede cobrar mientras
+  tanto, porque `collectPendingSale` exige `PENDING_COLLECTION`). Si falla, vuelve a la lista. Si la
+  cuenta todavía no llega, pide esperar: cancelar antes dejaría que el aviso de "creada" llegue
+  después del de "cancelada". En ComandaYa: si cocina no la había descontado, no hay nada que
+  devolver. Si ya la descontó, `inventoryReturnPending` y cocina la devuelve (`{orderId}_cancel`).
+  Si cocina ya la terminó, la comida se hizo y no se devuelve.
+- **En ComandaYa** la orden muestra "Tomada en la caja de BakeOS" en lugar de cobrar, facturar,
+  editar y eliminar (`Order.isFromBakeos()`).
+
+Arreglo de paso en el puente: `isPrepaidSettled` leía `inst.isPaid`, pero Kotlin guarda `paid`
+(`@PropertyName`). Toda orden con cobro anticipado salía como no firme y no llegaba a BakeOS hasta
+que cocina la cerraba.
+
+Pruebas: `functions/restaurantOrderRules.test.js`, `OrderApp/functions/bakeosOrderBuilder.test.js`,
+`RestaurantMenuTest`, regla en `rules-tests`.

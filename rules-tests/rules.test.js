@@ -535,6 +535,12 @@ describe('fase 4', () => {
     await assertFails(setDoc(doc(as('ownerA'), 'companies/orgA/felProfiles/p1'), { nit: '123' }));
     await assertSucceeds(getDoc(doc(as('ownerA'), 'companies/orgA/felProfiles/p1')));
   });
+
+  test('menú espejo de ComandaYa: lo leen las cajas, solo lo escribe la función', async () => {
+    await assertFails(setDoc(doc(as('ownerA'), 'companies/orgA/restaurantMenu/current'), { dishesJson: '[]' }));
+    await assertFails(setDoc(doc(as('cajeraA'), 'companies/orgA/restaurantMenu/current'), { dishesJson: '[]' }));
+    await assertSucceeds(getDoc(doc(as('cajeraA'), 'companies/orgA/restaurantMenu/current')));
+  });
 });
 
 // ── Storage ────────────────────────────────────────────────────────────────

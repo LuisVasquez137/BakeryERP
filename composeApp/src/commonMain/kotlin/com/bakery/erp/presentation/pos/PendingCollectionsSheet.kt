@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.Sale
 import com.bakery.erp.model.SalePaymentMethod
 import com.bakery.erp.model.effectivePaymentBreakdown
+import com.bakery.erp.model.isRestaurantOrderFromPos
 import com.bakery.erp.ui.theme.BrandChip
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.ui.theme.ChipTone
@@ -71,10 +72,15 @@ fun PendingCollectionsSheet(
      */
     onAddToCart: (Sale) -> Unit = {},
     /** Se cobra por el diálogo de pago (ver `POSViewModel.chargePendingNow`). */
-    onChargeNow: (Sale) -> Unit = onCollect
+    onChargeNow: (Sale) -> Unit = onCollect,
+    /** Orden para llevar tomada en una caja: se puede cancelar mientras no se cobra. */
+    canCancel: (Sale) -> Boolean = { false },
+    isCancelling: Boolean = false,
+    onCancelOrder: (Sale, reason: String) -> Unit = { _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirming by remember { mutableStateOf<Sale?>(null) }
+    var cancelling by remember { mutableStateOf<Sale?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
@@ -147,7 +153,14 @@ fun PendingCollectionsSheet(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (sale.externalUserName.isNotEmpty()) {
+                    if (sale.isRestaurantOrderFromPos) {
+                        Text(
+                            "Para llevar, tomada en caja${sale.externalUserName.takeIf { it.isNotEmpty() }?.let { " por $it" } ?: ""}. " +
+                                "El cliente todavía no paga.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = BrandColors.MutedSlate
+                        )
+                    } else if (sale.externalUserName.isNotEmpty()) {
                         Text(
                             "Atendió ${sale.externalUserName}",
                             style = MaterialTheme.typography.bodyMedium,
@@ -155,7 +168,7 @@ fun PendingCollectionsSheet(
                         )
                     }
                     Spacer(Modifier.size(10.dp))
-                    sale.effectivePaymentBreakdown.forEach { (method, amount) ->
+                    if (!sale.isRestaurantOrderFromPos) sale.effectivePaymentBreakdown.forEach { (method, amount) ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(SalePaymentMethod.label(method), style = MaterialTheme.typography.bodyMedium)
                             Text("Q ${amount.fmt(2)}", style = MaterialTheme.typography.bodyMedium)
@@ -198,13 +211,80 @@ fun PendingCollectionsSheet(
                     ) {
                         Text(if (alreadyInCart) "Ya está en el carrito" else "Agregar al carrito")
                     }
+                    if (canCancel(sale)) {
+                        TextButton(
+                            onClick = { cancelling = sale; confirming = null },
+                            enabled = !isCollecting && !isCancelling
+                        ) { Text("Cancelar la orden", color = BrandColors.Danger) }
+                    }
                     TextButton(onClick = { confirming = null }, enabled = !isCollecting) {
-                        Text("Cancelar")
+                        Text("Cerrar")
                     }
                 }
             }
         )
     }
+
+    cancelling?.let { sale ->
+        CancelRestaurantOrderDialog(
+            sale = sale,
+            isCancelling = isCancelling,
+            onConfirm = { reason -> onCancelOrder(sale, reason); cancelling = null },
+            onDismiss = { cancelling = null }
+        )
+    }
+}
+
+/**
+ * Cancelar una orden para llevar que tomó la caja: el cliente se fue sin pagar o se tomó mal.
+ * Cocina la ve cancelada y, si ya se descontó, el inventario de cocina vuelve.
+ */
+@Composable
+private fun CancelRestaurantOrderDialog(
+    sale: Sale,
+    isCancelling: Boolean,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val reasons = listOf("El cliente se fue sin pagar", "Se tomó mal la orden", "El cliente cambió de opinión")
+    var reason by remember { mutableStateOf(reasons.first()) }
+    AlertDialog(
+        onDismissRequest = { if (!isCancelling) onDismiss() },
+        title = { Text("¿Cancelar la orden #${sale.externalOrderNumber}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Cocina la verá cancelada. Si ya la terminaron, la comida se queda hecha.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.size(6.dp))
+                reasons.forEach { r ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { reason = r }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = reason == r, onClick = null)
+                        Spacer(Modifier.size(8.dp))
+                        Text(r)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(reason) },
+                enabled = !isCancelling,
+                colors = ButtonDefaults.buttonColors(containerColor = BrandColors.Danger)
+            ) {
+                if (isCancelling) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                }
+                Text("Cancelar orden")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !isCancelling) { Text("No") } }
+    )
 }
 
 @Composable
@@ -260,7 +340,8 @@ private fun PendingRow(sale: Sale, inCart: Boolean, onClick: () -> Unit) {
                 Spacer(Modifier.size(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (inCart) BrandChip(text = "En el carrito", tone = ChipTone.ATTENTION)
-                    sale.effectivePaymentBreakdown.keys.forEach { method ->
+                    if (sale.isRestaurantOrderFromPos) BrandChip(text = "Para llevar · por cobrar", tone = ChipTone.PROGRESS)
+                    else sale.effectivePaymentBreakdown.keys.forEach { method ->
                         BrandChip(
                             text = SalePaymentMethod.label(method),
                             tone = if (method == SalePaymentMethod.CASH) ChipTone.SUCCESS else ChipTone.INFO

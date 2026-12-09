@@ -245,6 +245,8 @@ val appModule = module {
     single { com.bakery.erp.presentation.pos.PromotionViewModel(get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.transfers.StockTransferViewModel(get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.PosRemindersViewModel(get(), get(), get()) }
+    single<com.bakery.erp.domain.RestaurantOrderRepository> { com.bakery.erp.data.FirebaseRestaurantOrderRepository(get()) }
+    single { com.bakery.erp.presentation.pos.RestaurantOrderViewModel(get()) }
     single { CashRegisterAdminViewModel(get(), get(), get()) }
     single { POSCategoryAdminViewModel(get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.admin.PackagingAdminViewModel(get()) }

@@ -131,6 +131,12 @@ exports.sendNotificationPush = onDocumentCreated(
 // desplegarlo solo (`firebase deploy --only functions:ingestExternalSale`).
 exports.ingestExternalSale = require("./externalSales").ingestExternalSale;
 
+// Órdenes para llevar del restaurante tomadas en la caja + menú espejo de ComandaYa.
+const restaurantOrders = require("./restaurantOrders");
+exports.ingestRestaurantMenu = restaurantOrders.ingestRestaurantMenu;
+exports.enviarOrdenRestaurante = restaurantOrders.enviarOrdenRestaurante;
+exports.cancelarOrdenRestaurante = restaurantOrders.cancelarOrdenRestaurante;
+
 // Pan asignado a un platillo después de venderse: pone al día las cuentas de hoy.
 exports.applyDishBreadToToday = require("./restaurantDishSync").applyDishBreadToToday;
 
