@@ -39,7 +39,7 @@ fun buildEscPosReceipt(data: ReceiptData, paperWidthMm: Int): ByteArray {
     raw(0x1B, 0x40)
 
     // Encabezado: nombre comercial grande y centrado. Con factura manda el EMISOR: la SAT pide
-    // su nombre, NIT y dirección, y pueden no ser los de la empresa en BakeOS.
+    // su nombre, NIT y dirección, y pueden no ser los de la empresa en Migando.
     center()
     bold(true); bigSize(true)
     wrapToWidth(invoice?.emisorTradeName ?: data.companyName, cols / 2).forEach { line(it) }

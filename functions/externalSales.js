@@ -1,8 +1,8 @@
 /**
  * Recepción de ventas externas — hoy solo el restaurante de Sabreopan en ComandaYa.
  *
- * ComandaYa manda una orden ya cobrada; acá se convierte en una venta de BakeOS y se suma
- * al resumen del día. **BakeOS es quien escribe**, a propósito: su modelo `Sale` todavía
+ * ComandaYa manda una orden ya cobrada; acá se convierte en una venta de Migando y se suma
+ * al resumen del día. **Migando es quien escribe**, a propósito: su modelo `Sale` todavía
  * está cambiando, y si esta lógica viviera en ComandaYa cada ajuste de esquema obligaría a
  * redesplegar la app que le factura a 40 restaurantes que pagan.
  *
@@ -11,7 +11,7 @@
  * alguien la recibe desde el POS. Cada sucursal tiene dos cajas y cualquiera puede recibir,
  * así que no hay forma de deducirlo: solo lo sabe quien recibe el dinero.
  *
- * Los platos no son productos de BakeOS, pero algunos llevan pan del mostrador (el chicken
+ * Los platos no son productos de Migando, pero algunos llevan pan del mostrador (el chicken
  * sandwich lleva un pirujo): ese pan sí se descuenta de `finishedStocks` con su Kardex, según
  * lo configurado en `restaurantDishes`. Ver restaurantBread.js.
  */
@@ -32,9 +32,9 @@ const PENDING_COLLECTION = "PENDING_COLLECTION";
 const CANCELLED_STATUS = "CANCELLED";
 const COMPLETED_STATUS = "COMPLETED";
 
-/** La cuenta ya se facturó en ComandaYa: BakeOS no la vuelve a facturar. */
+/** La cuenta ya se facturó en ComandaYa: Migando no la vuelve a facturar. */
 const INVOICE_EXTERNAL = "EXTERNA";
-/** Estados de una factura emitida (o en camino) por BakeOS. */
+/** Estados de una factura emitida (o en camino) por Migando. */
 const BAKEOS_INVOICE_STATES = ["SOLICITADA", "CERTIFICANDO", "CERTIFICADO", "PENDIENTE"];
 
 // La config cambia casi nunca y la instancia se reutiliza entre invocaciones: cachearla
@@ -302,7 +302,7 @@ exports.ingestExternalSale = onRequest(
     const dominantMethod = payments.reduce((a, b) => (b.amount > a.amount ? b : a)).method;
 
     // ComandaYa manda `billed`/`dteId` en cada envío, y reenvía la orden cuando la factura
-    // después de cobrarla: así BakeOS se entera y no la factura otra vez.
+    // después de cobrarla: así Migando se entera y no la factura otra vez.
     const billedExternally = payload.billed === true;
 
     const sale = {
@@ -341,7 +341,7 @@ exports.ingestExternalSale = onRequest(
       externalTableLabel: payload.tableLabel || "",
       externalOrderNumber: String(payload.orderNumber || ""),
       externalOrderAt: Number(payload.orderCreatedAt) || 0,
-      // "BAKEOS" = la tomó una caja de BakeOS (restaurantOrders.js): se cobra acá y solo se
+      // "BAKEOS" = la tomó una caja de Migando (restaurantOrders.js): se cobra acá y solo se
       // cancela desde acá. Vacío = la tomó un mesero en ComandaYa.
       externalOrigin: String(payload.origin || ""),
       // El cargo de domicilio no viaja como línea: la factura lo agrega aparte, o saldría
@@ -394,12 +394,12 @@ exports.ingestExternalSale = onRequest(
           const patch = {};
           if (billedExternally && prev.invoiceStatus !== INVOICE_EXTERNAL) {
             const bakeosInvoiced = BAKEOS_INVOICE_STATES.includes(prev.invoiceStatus);
-            // Facturada en los dos lados: no se pisa la de BakeOS, se deja la marca para que
+            // Facturada en los dos lados: no se pisa la de Migando, se deja la marca para que
             // alguien anule una de las dos.
             if (bakeosInvoiced) patch.invoiceConflict = true;
             else patch.invoiceStatus = INVOICE_EXTERNAL;
             patch.externalDteId = String(payload.dteId || "");
-            if (bakeosInvoiced) console.error(`ingestExternalSale: ${externalId} facturada en BakeOS Y en ComandaYa`);
+            if (bakeosInvoiced) console.error(`ingestExternalSale: ${externalId} facturada en Migando Y en ComandaYa`);
           }
 
           if (isCancelled) {
@@ -510,7 +510,7 @@ exports.ingestExternalSale = onRequest(
     }
 
     // Catálogo de platillos: el que llega por primera vez (o renombrado) queda listo para que
-    // en BakeOS se le diga qué pan lleva. Merge: nunca toca el pan ya configurado. Si falla no
+    // en Migando se le diga qué pan lleva. Merge: nunca toca el pan ya configurado. Si falla no
     // importa: se vuelve a intentar con la siguiente orden que lo traiga.
     try {
       const seen = db.batch();

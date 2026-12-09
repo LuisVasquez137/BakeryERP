@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Reglas de Firestore de BakeOS. Se publican desde aquí con
+// Reglas de Firestore de Migando. Se publican desde aquí con
 //   firebase deploy --only firestore:rules
 // (antes vivían solo en la consola y este archivo estaba desactualizado).
 // Pruebas: rules-tests/ (npm test, levanta el emulador).

@@ -4,7 +4,7 @@
  * El cliente paga y al rato pide un postre: el mesero reabre la misma orden, la agrega y la
  * vuelve a poner "Pagado". La cuenta original ya está en una gaveta y no se toca (reescribirla
  * descuadraba esa caja), así que la diferencia entra como una cuenta ADICIONAL, pendiente de
- * cobrar, con solo lo nuevo. Sin esto, lo agregado nunca aparecía en BakeOS: ni se cobraba ni
+ * cobrar, con solo lo nuevo. Sin esto, lo agregado nunca aparecía en Migando: ni se cobraba ni
  * se facturaba, y nadie se enteraba.
  *
  * Lógica pura, con tests en externalAddendum.test.js.

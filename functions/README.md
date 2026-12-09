@@ -1,4 +1,4 @@
-# Push de BakeOS
+# Push de Migando
 
 La función `sendNotificationPush` **ya está desplegada** en `bakery-erp-saas`
 (us-central1, Node 22, 2ª gen). Se dispara sola cada vez que se crea un documento

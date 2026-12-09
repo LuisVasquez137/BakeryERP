@@ -12,7 +12,7 @@ import com.bakery.erp.util.fmtTrim
  *
  * Firestore `companies/{c}/restaurantDishes/{externalItemId}`. El id es el del platillo en
  * ComandaYa, no el nombre: renombrarlo allá no rompe el vínculo. El servidor crea el documento
- * la primera vez que llega el platillo ([dishName], [lastSeenAt]) y BakeOS solo escribe el pan,
+ * la primera vez que llega el platillo ([dishName], [lastSeenAt]) y Migando solo escribe el pan,
  * en arreglos paralelos (GitLive no guarda listas de objetos).
  */
 data class RestaurantDish(

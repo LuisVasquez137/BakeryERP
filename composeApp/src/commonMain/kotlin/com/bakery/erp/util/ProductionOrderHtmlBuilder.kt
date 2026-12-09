@@ -106,7 +106,7 @@ fun buildProductionOrderHtml(data: ProductionOrderPrintData): String {
   $groups
   $specialLegend
 
-  <footer>BakeOS · Orden de producción impresa el ${esc(data.printedAtLabel)}</footer>
+  <footer>${com.bakery.erp.AppBrand.NAME} · Orden de producción impresa el ${esc(data.printedAtLabel)}</footer>
 </body>
 </html>
 """.trimIndent()

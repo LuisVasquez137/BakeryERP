@@ -3,7 +3,7 @@
  *
  * El chicken sandwich lleva un pirujo con punta: la cocina lo toma del mostrador y, sin esto,
  * el conteo de cierre lo ve como faltante (merma o, en el pan por grupo, venta sin dinero).
- * En BakeOS se configura una vez qué pan lleva cada platillo de ComandaYa
+ * En Migando se configura una vez qué pan lleva cada platillo de ComandaYa
  * (`companies/{c}/restaurantDishes/{externalItemId}`), y al llegar la cuenta se descuenta del
  * inventario de tienda de la sucursal como `CONSUMO_RESTAURANTE`, a costo.
  *

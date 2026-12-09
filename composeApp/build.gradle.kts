@@ -9,6 +9,14 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) load(keystorePropsFile.inputStream())
 }
 
+// Nombre comercial: se lee de AppBrand.kt para no repetirlo (ver ese archivo). Si la línea
+// cambia de forma, el build falla aquí en vez de publicar una app sin nombre.
+val appBrandName: String = run {
+    val src = file("src/commonMain/kotlin/com/bakery/erp/AppBrand.kt").readText()
+    Regex("""^\s*const val NAME = "([^"]+)"""", RegexOption.MULTILINE).find(src)?.groupValues?.get(1)
+        ?: error("No se encontró `const val NAME = \"...\"` en AppBrand.kt")
+}
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidApplication)
@@ -150,6 +158,8 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 55
         versionName = "55"
+        // Nombre bajo el ícono (@string/app_name del manifest), desde AppBrand.NAME.
+        resValue("string", "app_name", appBrandName)
     }
     packaging {
         resources {
@@ -196,5 +206,14 @@ android {
 
 dependencies {
     debugImplementation(libs.compose.uiTooling)
+}
+
+// Web: `@APP_NAME@` en index.html y en el service worker de push se cambia por AppBrand.NAME.
+tasks.named<ProcessResources>("jsProcessResources") {
+    val tokens = mapOf("APP_NAME" to appBrandName)
+    inputs.property("appBrandName", appBrandName)
+    filesMatching(listOf("index.html", "firebase-messaging-sw.js")) {
+        filter(mapOf("tokens" to tokens), org.apache.tools.ant.filters.ReplaceTokens::class.java)
+    }
 }
 

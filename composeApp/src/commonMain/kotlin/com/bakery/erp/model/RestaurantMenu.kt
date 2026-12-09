@@ -53,7 +53,7 @@ data class RestaurantMenuCategory(
 data class RestaurantMenu(
     val dishes: List<RestaurantMenuDish> = emptyList(),
     val categories: List<RestaurantMenuCategory> = emptyList(),
-    /** Sucursal de BakeOS → sucursal de ComandaYa. Solo las que tienen restaurante. */
+    /** Sucursal de Migando → sucursal de ComandaYa. Solo las que tienen restaurante. */
     val branchMap: Map<String, String> = emptyMap(),
     val takeOrdersEnabled: Boolean = true,
     val version: Long = 0
@@ -152,4 +152,5 @@ fun newRestaurantOrderId(random: kotlin.random.Random = kotlin.random.Random.Def
 /** La venta del restaurante tomada en esta caja (y no por un mesero): se puede cancelar desde acá. */
 val Sale.isRestaurantOrderFromPos: Boolean get() = externalOrigin == RESTAURANT_ORIGIN_BAKEOS
 
+/** Valor guardado en Firestore y leído por functions: se queda "BAKEOS" aunque la app ahora sea Migando. */
 const val RESTAURANT_ORIGIN_BAKEOS = "BAKEOS"

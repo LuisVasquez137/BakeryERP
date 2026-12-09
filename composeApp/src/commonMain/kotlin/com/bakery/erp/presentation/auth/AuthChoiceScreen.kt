@@ -52,7 +52,7 @@ fun AuthChoiceScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = if (isOnboarding && !name.isNullOrBlank()) "¡Hola, $name!" else "BakeOS",
+            text = if (isOnboarding && !name.isNullOrBlank()) "¡Hola, $name!" else com.bakery.erp.AppBrand.NAME,
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.primary,
             textAlign = TextAlign.Center

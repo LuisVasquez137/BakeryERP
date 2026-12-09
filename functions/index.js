@@ -1,5 +1,5 @@
 /**
- * Cloud Functions de BakeOS — entrega de push.
+ * Cloud Functions de Migando — entrega de push.
  *
  * La app escribe los avisos en `companies/{companyId}/notifications/{id}`; esa
  * colección es la fuente de verdad y la campana in-app la lee directo. Esta
@@ -11,6 +11,7 @@
  */
 
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { APP_NAME } = require("./brand");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
@@ -88,7 +89,7 @@ exports.sendNotificationPush = onDocumentCreated(
     const response = await getMessaging().sendEachForMulticast({
       tokens,
       notification: {
-        title: notification.title || "BakeOS",
+        title: notification.title || APP_NAME,
         body: notification.body || "",
       },
       data: {

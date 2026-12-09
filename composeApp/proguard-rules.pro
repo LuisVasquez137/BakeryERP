@@ -1,4 +1,4 @@
-# Reglas de R8 para el release de BakeOS (activado 19 nov 2026, ver arquitectura/pos-ventas.md
+# Reglas de R8 para el release de Migando (activado 19 nov 2026, ver arquitectura/pos-ventas.md
 # "Rendimiento del POS"). Conservadoras a propósito: la meta es la velocidad de Compose, no
 # exprimir el tamaño del APK.
 

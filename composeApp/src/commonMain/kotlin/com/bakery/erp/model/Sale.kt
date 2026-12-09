@@ -45,7 +45,7 @@ data class Sale(
      */
     val salesChannel: String = SalesChannel.BAKERY,
     /**
-     * Id de la venta en el sistema de origen (vacío si nació en BakeOS). Es la clave de
+     * Id de la venta en el sistema de origen (vacío si nació en Migando). Es la clave de
      * idempotencia de lo que entra de afuera: reprocesar la misma orden sobreescribe en vez
      * de duplicarla.
      */
@@ -59,7 +59,7 @@ data class Sale(
     val externalUserName: String = "",
     /** "Mesa 4", "Para llevar" — para que quien está en caja identifique la orden. */
     val externalTableLabel: String = "",
-    /** "BAKEOS" = orden del restaurante tomada en una caja de BakeOS (se cancela desde acá). Vacío = la tomó un mesero. */
+    /** "BAKEOS" (valor guardado, nombre viejo de la app) = orden del restaurante tomada en una caja de Migando (se cancela desde acá). Vacío = la tomó un mesero. */
     val externalOrigin: String = "",
     /**
      * Número de orden tal como lo muestra ComandaYa. Es por lo que el mesero y la cajera se
@@ -188,7 +188,7 @@ data class Sale(
     /** Factura que ComandaYa emitió para esta cuenta ([FelInvoiceStatus.EXTERNA]). */
     val externalDteId: String = "",
     /**
-     * Facturada en BakeOS Y en ComandaYa: el mismo consumo tiene dos facturas y hay que anular
+     * Facturada en Migando Y en ComandaYa: el mismo consumo tiene dos facturas y hay que anular
      * una. Lo marca el servidor al enterarse; no se corrige solo.
      */
     val invoiceConflict: Boolean = false,

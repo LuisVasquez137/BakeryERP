@@ -10,6 +10,7 @@ import android.content.SharedPreferences
  */
 actual object LocalPreferences {
 
+    // Nombre viejo de la app a propósito: cambiarlo borra las preferencias guardadas en cada teléfono.
     private const val FILE_NAME = "bakeos_ui_prefs"
 
     @Volatile

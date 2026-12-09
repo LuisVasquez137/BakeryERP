@@ -1,8 +1,8 @@
 // functions/fel/comandayaDteReport.js
 //
-// Avisa a ComandaYa cada factura que BakeOS certifica con un NIT de Sabreopan, para que su
+// Avisa a ComandaYa cada factura que Migando certifica con un NIT de Sabreopan, para que su
 // contador por NIT (`FelProfiles.dtesConsumidos`) cuadre con lo que Digifact descuenta. En
-// Sabreopan se cobra y se factura en BakeOS, pero el saldo de DTEs de cada NIT se vigila desde
+// Sabreopan se cobra y se factura en Migando, pero el saldo de DTEs de cada NIT se vigila desde
 // ComandaYa, que es donde se cargan los paquetes.
 //
 // ComandaYa es idempotente por número de autorización, así que reintentar es seguro. El aviso
@@ -12,7 +12,7 @@
 const { defineSecret } = require("firebase-functions/params");
 const { getFirestore } = require("firebase-admin/firestore");
 
-/** La misma clave del puente ComandaYa → BakeOS, usada en la dirección contraria. */
+/** La misma clave del puente ComandaYa → Migando, usada en la dirección contraria. */
 const INGEST_KEY = defineSecret("COMANDAYA_INGEST_KEY");
 
 const CONFIG_PATH = "config/comandayaIntegration";

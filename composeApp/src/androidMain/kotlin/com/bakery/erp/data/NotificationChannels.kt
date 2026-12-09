@@ -13,6 +13,8 @@ import android.os.Build
  * tiene que coincidir con el `channelId` que manda `functions/index.js` y con el
  * `default_notification_channel_id` del manifest.
  */
+// Se queda "bakeos_pedidos" (nombre viejo de la app): cambiar el id crea un canal nuevo y el
+// teléfono pierde el sonido/importancia que la persona ya configuró. El nombre visible es el de abajo.
 const val ORDERS_NOTIFICATION_CHANNEL_ID = "bakeos_pedidos"
 
 fun createNotificationChannels(context: Context) {

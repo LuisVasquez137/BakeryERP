@@ -8,7 +8,7 @@ const CONFIG = {
   branchMap: { CY_DEMO: "bk_demo", CY_BOMB: "bk_bomb" },
 };
 
-test("sucursal de ComandaYa a partir de la de BakeOS", () => {
+test("sucursal de ComandaYa a partir de la de Migando", () => {
   assert.strictEqual(r.externalBranchFor(CONFIG, "bk_bomb"), "CY_BOMB");
   assert.strictEqual(r.externalBranchFor(CONFIG, "bk_pacaja"), null);
   assert.strictEqual(r.externalBranchFor(null, "bk_bomb"), null);

@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-      Tema del splash nativo (Android 12+). Solo muestra el fondo ivory un instante para evitar el
-      flash blanco; NO usa windowSplashScreenAnimatedIcon porque el logo es horizontal y el splash
-      nativo enmascara el icono a un círculo (lo cortaría). El logo completo lo enseña el
-      SplashScreen de Compose. postSplashScreenTheme apunta al tema normal de la app.
+      Tema del splash nativo (Android 12+). Fondo blanco, el mismo del SplashScreen de Compose,
+      para que el paso de uno a otro no se note. El sistema muestra ahí el ícono de la app
+      ("Mi"); el logo completo animado lo enseña el SplashScreen de Compose.
+      postSplashScreenTheme apunta al tema normal de la app.
+      Nombre genérico (Theme.App) a propósito: no depende del nombre comercial.
     -->
-    <style name="Theme.BakeOS.Splash" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#FDFBF7</item>
+    <style name="Theme.App.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#FFFFFF</item>
         <item name="postSplashScreenTheme">@android:style/Theme.Material.Light.NoActionBar</item>
     </style>
 </resources>

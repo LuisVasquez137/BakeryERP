@@ -83,6 +83,32 @@ HomeScreen: saludo dinámico, gráfica de ventas (mock), carrusel de accesos, gr
 
 ---
 
+### Migando: nombre y logo (dic 2026)
+
+La app pasó de **BakeOS** a **Migando** antes de salir a producción (BakeOS ya tenía dominio y
+otras empresas con el nombre). Logos fuente en `D:\MIGANDO\MIGANDO LOGOS` (01 completo, 02 "Mi",
+03/04 en blanco para fondo azul).
+
+- **Nombre en un solo lugar**: `AppBrand.NAME` (`commonMain/com/bakery/erp/AppBrand.kt`).
+  `composeApp/build.gradle.kts` lee esa línea (regex anclada al inicio de línea) y la usa para
+  `@string/app_name` (`resValue`, ya no hay `strings.xml`) y para `@APP_NAME@` en
+  `jsMain/resources` (`index.html`, `firebase-messaging-sw.js`, con `ReplaceTokens`, compatible
+  con la caché de configuración). Copias inevitables: `functions/brand.js`,
+  `iosApp/iosApp/Info.plist` (`CFBundleDisplayName`), `docs/` y la ficha de Play.
+- **Logo dibujado en código**: `ui/brand/BrandWordmark` pinta los trazos del SVG
+  (`BrandLogoPaths`), nítido a cualquier tamaño. Splash = letras azules sobre blanco, animado
+  (letras suben con rebote, punto de la i cae, tallo de la espiga se traza, cabeza brota;
+  `BRAND_WORDMARK_ANIMATION_MS` + 450 ms quieto). Home = `letterColor = Color.White` sobre la barra
+  azul. Colores exactos del logo en `BrandColors.LogoBlue/LogoOrange`; la paleta de la app NO cambió.
+- **Ícono**: frente adaptable en vector (`res/drawable/ic_launcher_foreground.xml`, "Mi" en la zona
+  segura) sobre blanco; los webp/PNG (legacy, Play 512, iOS 1024, favicon web, feature graphic)
+  se generan de los PNG de 2000 px con PIL.
+- **Se quedan con "bakeos" a propósito** (no se ven y cambiarlos cuesta datos o rompe el puente):
+  `applicationId com.bakery.erp`, canal `bakeos_pedidos`, prefs `bakeos_ui_prefs`,
+  `externalOrigin "BAKEOS"`, `bakeosBranchMap`, `bakeosUserId`, `bakeosShrunk`, cabecera
+  `x-bakeos-key`, `registrarDteBakeos` (ComandaYa) y el prefijo `BKOS-` de la referencia FEL
+  (cambiarlo cambia la referencia de un reintento → riesgo de doble certificación).
+
 ## Notas y Decisiones de Diseño (el "porqué")
 
 ### Masa Concha NO va dentro de la receta de Gusanito

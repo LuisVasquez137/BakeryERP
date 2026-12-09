@@ -20,7 +20,7 @@ object FelInvoiceStatus {
     /** Digifact/SAT rechazó el contenido o falta configuración: reintentar no sirve. */
     const val RECHAZADO = "RECHAZADO"
     const val ANULADO = "ANULADO"
-    /** Cuenta del restaurante que ya facturó ComandaYa. BakeOS no la vuelve a facturar. */
+    /** Cuenta del restaurante que ya facturó ComandaYa. Migando no la vuelve a facturar. */
     const val EXTERNA = "EXTERNA"
 
     fun label(status: String): String = when (status) {

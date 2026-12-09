@@ -5,7 +5,7 @@
 // Portado de ComandaYa (OrderApp/functions/fel/nucXmlBuilder.js), donde se certificó en
 // vivo. La diferencia de fondo: ComandaYa arma los items desde platillos de una orden y
 // NUNCA manda descuentos, así que una orden con promoción se facturaba por más de lo que
-// se cobró. BakeOS trabaja con líneas genéricas de venta, cada una con su descuento, y lo
+// se cobró. Migando trabaja con líneas genéricas de venta, cada una con su descuento, y lo
 // declara en `<Discounts>` como exige el esquema: la factura dice exactamente lo cobrado.
 //
 // Matemática (ejemplo oficial "NUC 1 - FACT mas 1 item.xml"):
@@ -392,7 +392,7 @@ function idReceptorParaXml(valor) {
 }
 
 /**
- * Referencia interna estable ante reintentos y única por documento: prefijo de BakeOS +
+ * Referencia interna estable ante reintentos y única por documento: prefijo de Migando +
  * empresa + huella de las ventas que cubre. El prefijo evita chocar con ComandaYa, que
  * factura con el mismo NIT y también valida referencias.
  */
@@ -403,6 +403,8 @@ function referenciaInterna(companyId, saleIds, version = 0) {
   const huella = crypto.createHash("sha1")
     .update([...saleIds].map(String).sort().join("|") + (version > 0 ? `|v${version}` : ""))
     .digest("hex").slice(0, 12).toUpperCase();
+  // "BKOS" viene del nombre viejo (BakeOS) y se queda: cambiarlo cambia la referencia de un
+  // reintento y Digifact podría certificar dos veces el mismo cobro.
   return `BKOS-${String(companyId).slice(0, 12)}-${huella}`.slice(0, 60);
 }
 

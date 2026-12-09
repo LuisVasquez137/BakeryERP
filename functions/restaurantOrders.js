@@ -1,5 +1,5 @@
 /**
- * Órdenes del restaurante (para llevar) tomadas desde la caja de BakeOS. Hoy solo Sabreopan.
+ * Órdenes del restaurante (para llevar) tomadas desde la caja de Migando. Hoy solo Sabreopan.
  *
  * El flujo, de punta a punta:
  *   1. La caja arma la orden con el menú espejo (`restaurantMenu/current`) y llama a
@@ -18,6 +18,7 @@
  */
 
 const { onRequest, onCall, HttpsError } = require("firebase-functions/v2/https");
+const { APP_NAME } = require("./brand");
 const { defineSecret } = require("firebase-functions/params");
 const { getFirestore } = require("firebase-admin/firestore");
 
@@ -43,7 +44,7 @@ async function loadConfig() {
   return configCache;
 }
 
-// ── Menú espejo (ComandaYa → BakeOS) ─────────────────────────────────────────
+// ── Menú espejo (ComandaYa → Migando) ─────────────────────────────────────────
 
 exports.ingestRestaurantMenu = onRequest(
   { secrets: [INGEST_KEY], region: REGION, cors: false },
@@ -197,7 +198,7 @@ exports.cancelarOrdenRestaurante = onCall(
     let r;
     try {
       r = await postComandaYa(config, "/cancelarOrdenExterna", {
-        orderId, reason: String(d.reason || "").slice(0, 200), by: by ? `${by} (caja BakeOS)` : "Caja BakeOS",
+        orderId, reason: String(d.reason || "").slice(0, 200), by: by ? `${by} (caja ${APP_NAME})` : `Caja ${APP_NAME}`,
       });
     } catch (e) {
       r = { status: 0, data: { error: e.message } };

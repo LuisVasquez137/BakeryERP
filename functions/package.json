@@ -1,6 +1,6 @@
 {
   "name": "bakeos-functions",
-  "description": "Entrega de push para los avisos de BakeOS",
+  "description": "Entrega de push para los avisos de Migando",
   "main": "index.js",
   "engines": {
     "node": "22"

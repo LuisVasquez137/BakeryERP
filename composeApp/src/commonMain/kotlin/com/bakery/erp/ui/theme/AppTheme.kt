@@ -12,7 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// BakeOS — Helvetia Blue palette.
+// Migando — Helvetia Blue palette (nombre en com.bakery.erp.AppBrand).
 // Fuente única de verdad de la marca. El código nuevo/editado debe importar `BrandColors`
 // en vez de re-declarar literales `Color(0xFF...)` por pantalla (ver memoria
 // feedback_ui_responsive_palette). La app SIEMPRE usa tema claro: no se define darkColorScheme.
@@ -40,8 +40,14 @@ object BrandColors {
     // en una tablet enharinada. NO usar como texto: para eso está AccentDeep.
     val AccentIcon = Color(0xFFDE6E01) // 3.0:1 sobre AccentSoft
 
+    // ── Logo ─────────────────────────────────────────────────────────────────
+    // Colores EXACTOS del archivo del logo (D:\MIGANDO). Solo para dibujar el logo
+    // (ui/brand/BrandLogo.kt); el resto de la app sigue con Primary/Accent, que son casi iguales.
+    val LogoBlue   = Color(0xFF0065A3)
+    val LogoOrange = Color(0xFFFE7B06)
+
     // ── Neutros ──────────────────────────────────────────────────────────────
-    val Ivory     = Color(0xFFFDFBF7) // fondo cálido
+    val Ivory    = Color(0xFFFDFBF7) // fondo cálido
     val Sand      = Color(0xFFF5EFE6) // cards beige
     val TextSlate = Color(0xFF1A2B38) // texto principal
     val MutedSlate = Color(0xFF5E6E7A) // texto secundario

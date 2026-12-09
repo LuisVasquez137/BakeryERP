@@ -1,5 +1,5 @@
 """
-Enmarca capturas reales de la app con un marco de marca BakeOS + título.
+Enmarca capturas reales de la app con un marco de marca Migando + título.
 
 USO:
   1. Toma capturas en el emulador/dispositivo (relación 9:16, ej. 1080x1920).

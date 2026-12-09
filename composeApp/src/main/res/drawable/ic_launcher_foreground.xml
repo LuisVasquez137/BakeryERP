@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frente del ícono adaptable: la marca "Mi" (D:\MIGANDO\MIGANDO LOGOS\Migando -02.svg),
+     centrada en la zona segura de 66dp. Fondo blanco en values/ic_launcher_background.xml. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.20971"
+        android:scaleY="0.20971"
+        android:translateX="4.0440"
+        android:translateY="8.3222">
+        <path android:fillColor="#0065A3" android:pathData="M290.25,152.86v151.22h-36.83v-90.69l-33.82,90.69h-29.72l-34.03-90.9v90.9H119V152.86h43.51l42.43,104.69l42-104.69H290.25z" />
+        <path android:fillColor="#0065A3" android:pathData="M316.75,183.88h36.83v120.2h-36.83z" />
+        <path android:fillColor="#FE7B06" android:pathData="M319.44,165.68c-4.09-3.8-6.14-8.51-6.14-14.11c0-5.74,2.05-10.52,6.14-14.32c4.09-3.8,9.37-5.71,15.83-5.71c6.32,0,11.52,1.9,15.62,5.71c4.09,3.81,6.14,8.58,6.14,14.32c0,5.6-2.05,10.31-6.14,14.11c-4.09,3.81-9.3,5.71-15.62,5.71C328.81,171.39,323.53,169.49,319.44,165.68z" />
+    </group>
+</vector>

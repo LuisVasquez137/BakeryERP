@@ -8,7 +8,7 @@ Contexto del proyecto para sesiones futuras. Actualizar cuando se agreguen módu
 
 SaaS ERP para panaderías artesanales (multi-empresa con `companyId`). Gestión de recetas, insumos, productos terminados, proveedores, producción, despacho, reparto e inventario de tienda. Usuario final: dueño o encargado de la panadería.
 
-**Dev:** Fernando / luisvasquez1307@gmail.com — **Nombre comercial:** Bagueto
+**Dev:** Fernando / luisvasquez1307@gmail.com — **Nombre comercial:** Migando (antes BakeOS; el nombre vive en `AppBrand.NAME`, ver más abajo)
 
 ---
 
@@ -162,6 +162,7 @@ nonWasmMain/  data/ (impls compartidas), di/AppModule.kt
 - Barras inferiores fijas llevan `navigationBarsPadding()` (edge-to-edge Android 15).
 - Esperas largas contra Firestore muestran `LoadingOverlay` (evita doble toque = doble registro).
 - Scripts admin (firebase-admin + ADC) en `functions/tools/`.
+- **Nombre de la app solo en `AppBrand.NAME`** (`commonMain/.../AppBrand.kt`); gradle lo lee para Android y web, `functions/brand.js` es la copia de Node. Logo dibujado en código: `ui/brand/BrandWordmark` (nada de PNG). Los ids con "bakeos" (canal, prefs, `BAKEOS`, `x-bakeos-key`, `BKOS-` de FEL) se quedan. Ver `arquitectura/decisiones-y-paleta.md`, "Migando".
 
 ### Auth
 Email/password + Google. Multi-empresa: al registrarse crea Organization; `JoinOrgScreen` para unirse por código. Roles: OWNER, ADMIN, MANAGER, EMPLOYEE.

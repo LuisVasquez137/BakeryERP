@@ -4,9 +4,9 @@
 //
 // Portado de ComandaYa (OrderApp/functions/fel/digifactClient.js), que es donde se
 // validó en vivo contra Digifact. Cambios al portarlo:
-//   - `fetch` nativo de Node 22 en vez de axios: BakeOS no suma dependencias.
-//   - firebase-admin modular (`getFirestore`), que es lo que usa el resto de BakeOS.
-//   - Sin respaldo en `.env`: en BakeOS cada NIT trae sus credenciales o no factura.
+//   - `fetch` nativo de Node 22 en vez de axios: Migando no suma dependencias.
+//   - firebase-admin modular (`getFirestore`), que es lo que usa el resto de Migando.
+//   - Sin respaldo en `.env`: en Migando cada NIT trae sus credenciales o no factura.
 //
 // Operaciones (GT):
 //   - Login:      POST {base}/login/get_token       body JSON { Username, Password }

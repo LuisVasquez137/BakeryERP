@@ -13,6 +13,7 @@
  * antes de que salga.
  */
 
+const { APP_NAME } = require("./brand");
 const OVERDUE_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
 
 /** Desde cuándo se espera que lo reciban. 0 = sin fecha (no se avisa). */
@@ -65,7 +66,7 @@ function overdueNotification(transferId, transfer, now) {
     targetScreen: "STOCK_TRANSFER_DETAIL",
     targetId: transferId,
     createdByUserId: "",
-    createdByUserName: "BakeOS",
+    createdByUserName: APP_NAME,
     readByUserIds: [],
     createdAt: now,
   };

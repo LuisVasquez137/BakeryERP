@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.bakery.erp.ui.theme.BrandColors
 
 /**
- * Overlay de carga a pantalla completa con la identidad de BakeOS.
+ * Overlay de carga a pantalla completa con la identidad de Migando.
  *
  * Cubre toda la pantalla con un velo ivory casi opaco, un loader animado (dos arcos
  * girando en sentidos opuestos — azul Helvetia y dorado Honey — con un halo que late)

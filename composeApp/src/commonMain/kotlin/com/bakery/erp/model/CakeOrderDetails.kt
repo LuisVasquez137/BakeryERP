@@ -4,7 +4,7 @@ package com.bakery.erp.model
  * Datos específicos de un pedido de pastel. Se serializa plano dentro del doc
  * de [CustomerOrder] (no es subcolección).
  *
- * Mapea 1-a-1 los campos del formato físico "Encargos Pasteles" de BakeOS.
+ * Mapea 1-a-1 los campos del formato físico "Encargos Pasteles" de Migando.
  */
 data class CakeOrderDetails(
     /** FONDANT | CREAM | OTHER. */

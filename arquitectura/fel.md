@@ -4,12 +4,12 @@
 
 ### Facturación electrónica (FEL Guatemala, Digifact) — en construcción
 
-Réplica en BakeOS de lo que ComandaYa ya factura (mismo certificador, mismo NIT, mismos
+Réplica en Migando de lo que ComandaYa ya factura (mismo certificador, mismo NIT, mismos
 códigos de establecimiento). Sucursales con el NIT 59325216: **Bombero (1), Pacaja (2),
 Democracia (3)**; Calvario y Salida tienen otro NIT (después). Decisiones: facturar es
 opcional con switch "por defecto" por sucursal; si Digifact falla se cobra igual y la factura
 queda PENDIENTE con reintento automático; la cuenta del restaurante agregada al carrito se
-factura JUNTO con el pan en un solo DTE y BakeOS le avisa a ComandaYa (que no la vuelva a
+factura JUNTO con el pan en un solo DTE y Migando le avisa a ComandaYa (que no la vuelva a
 facturar y descuente el crédito del paquete compartido de DTEs).
 
 **Fase 1 (hecha, sin desplegar): servidor** — `functions/fel/`:
@@ -142,12 +142,12 @@ venta**: no devuelve dinero ni inventario, y el diálogo lo dice. Para eso está
   `OPERATE_POS`, el mismo permiso que facturar al cobrar. Se emite con la fecha de hoy.
 
 **Fase 4 mínima (hecha): el restaurante en la misma factura, sin avisarle nada a ComandaYa.**
-Se descartó la fase 4 completa (BakeOS → ComandaYa y el saldo compartido de DTEs): dos
+Se descartó la fase 4 completa (Migando → ComandaYa y el saldo compartido de DTEs): dos
 proyectos Firebase, despliegues en las dos apps, ~2 días para una sola empresa. Regla de
 operación: **donde paga el cliente, ahí se factura** — en la mesa, ComandaYa; en el mostrador
-junto con el pan, BakeOS.
+junto con el pan, Migando.
 - **El puente de ComandaYa ya mandaba `billed`/`dteId`** y reenvía la orden cuando la factura
-  después de cobrarla; BakeOS los ignoraba. Ahora `ingestExternalSale` escribe
+  después de cobrarla; Migando los ignoraba. Ahora `ingestExternalSale` escribe
   `invoiceStatus = "EXTERNA"` + `externalDteId`, y el servidor deja fuera de la factura las
   cuentas EXTERNA (no rechaza el documento entero: facturarla en la mesa mientras está en el
   carrito dejaría sin factura también el pan, y cada reintento chocaría con ella).
@@ -155,7 +155,7 @@ junto con el pan, BakeOS.
   facturar en ComandaYa una orden ya cobrada) devolvía a PENDING_COLLECTION una cuenta ya
   recibida en caja —reaparecía en el POS para cobrarse dos veces— y le borraba gaveta, cobro y
   factura. Ahora una cuenta COMPLETED no se reescribe: de un reenvío solo se acepta enterarse de
-  que ComandaYa la facturó. Si BakeOS ya la había facturado queda `invoiceConflict = true` (chip
+  que ComandaYa la facturó. Si Migando ya la había facturado queda `invoiceConflict = true` (chip
   rojo "Doble factura: anular una") en vez de pisar nada. Una cancelación posterior a recibirla
   solo se registra en el log: el dinero ya está en una gaveta.
 - `externalDeliveryFee`: el domicilio no viaja como línea; `lineasDeVenta` lo agrega como
@@ -178,7 +178,7 @@ junto con el pan, BakeOS.
 - La cuenta del restaurante queda SOLICITADA al recibirse en el cobro
   (`CheckoutPayment.invoiceReceptorId/Name` → `collectPendingSale`), igual que el pan.
 - **Operación decidida (2026-09-27)**: en Sabreopan todo se marca "Pagado" en ComandaYa y **se
-  cobra y factura en BakeOS**. Para que nadie facture allá por error basta con dejar en 0 el
+  cobra y factura en Migando**. Para que nadie facture allá por error basta con dejar en 0 el
   `dteCreditsBalance` del restaurante: ComandaYa ya bloquea la facturación sin saldo.
 - **Cuenta adicional** (`functions/externalAddendum.js`, tests en `externalAddendum.test.js`): si
   ComandaYa reenvía con más monto una cuenta ya recibida en caja (reabrieron la orden para un

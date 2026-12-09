@@ -1,4 +1,4 @@
-# Análisis: Compras vs. Gastos en BakeOS
+# Análisis: Compras vs. Gastos en Migando
 
 > **Estado — 9 sep 2026.** Ya se aplicó la primera tanda de cambios. Lo hecho está marcado
 > con ✅ a lo largo del documento; lo que sigue pendiente, con ⬜. Ver
@@ -255,7 +255,7 @@ panadería — no aparecen en ningún reporte de dinero.
 
 Contablemente es defendible: es inventario hasta que se vende, y su costo entra
 al resultado vía costo de venta. Pero el dueño que pregunta *"¿en qué se me fue
-el mes?"* no obtiene respuesta ni en Gastos ni en Financiero. Y como BakeOS
+el mes?"* no obtiene respuesta ni en Gastos ni en Financiero. Y como Migando
 todavía no tiene módulo de costo de producto, ese costo de venta no lo está
 recogiendo nadie.
 

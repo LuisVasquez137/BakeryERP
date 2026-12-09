@@ -39,7 +39,7 @@ data class CustomerDeposit(
     val deliveryLabel: String = "",
     /**
      * Qué encargó, del catálogo. Vacío en un encargo del restaurante: los platillos viven en
-     * ComandaYa y BakeOS no los conoce, así que ahí el encargo es [description] en texto.
+     * ComandaYa y Migando no los conoce, así que ahí el encargo es [description] en texto.
      */
     val items: List<CustomerDepositItem> = emptyList(),
     /** Encargo del restaurante (comida): se describe en texto, no con el catálogo. */

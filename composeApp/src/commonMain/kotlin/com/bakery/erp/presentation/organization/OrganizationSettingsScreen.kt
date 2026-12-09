@@ -199,7 +199,7 @@ fun OrganizationSettingsScreen(
                                     androidx.compose.material3.Button(
                                         onClick = {
                                             shareText(
-                                                text = "Únete a ${org.name} en BakeOS con este código: ${org.inviteCode}",
+                                                text = "Únete a ${org.name} en ${com.bakery.erp.AppBrand.NAME} con este código: ${org.inviteCode}",
                                                 subject = "Código de invitación"
                                             )
                                         },

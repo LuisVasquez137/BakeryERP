@@ -1,5 +1,5 @@
 /**
- * Service Worker de push para BakeOS web.
+ * Service Worker de push para la app web (@APP_NAME@ lo pone el build con AppBrand.NAME).
  *
  * Es lo que permite que llegue el aviso con la pestaña cerrada: el navegador lo
  * mantiene vivo aparte de la página. Corre en su propio contexto — no ve nada
@@ -38,10 +38,10 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage((payload) => {
   const notification = payload.notification || {};
   const data = payload.data || {};
-  self.registration.showNotification(notification.title || 'BakeOS', {
+  self.registration.showNotification(notification.title || '@APP_NAME@', {
     body: notification.body || '',
-    icon: '/favicon.ico',
-    badge: '/favicon.ico',
+    icon: '/favicon.png',
+    badge: '/favicon.png',
     // Un aviso por pedido: si llegan dos del mismo, el segundo reemplaza al
     // primero en vez de apilar notificaciones repetidas.
     tag: data.notificationId || undefined,
@@ -50,7 +50,7 @@ messaging.onBackgroundMessage((payload) => {
 });
 
 /**
- * Clic sobre el aviso: enfoca la pestaña de BakeOS si ya está abierta, y si no
+ * Clic sobre el aviso: enfoca la pestaña de la app si ya está abierta, y si no
  * la abre.
  *
  * Nota: la app web es una sola página con navegación en memoria (sin rutas en

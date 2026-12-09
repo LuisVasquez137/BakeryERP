@@ -3,7 +3,7 @@
  * Sin Firebase: se prueban con `node --test`.
  */
 
-/** Sucursal de BakeOS → sucursal de ComandaYa, invirtiendo el `branchMap` del puente. */
+/** Sucursal de Migando → sucursal de ComandaYa, invirtiendo el `branchMap` del puente. */
 function externalBranchFor(config, branchId) {
   const map = (config && config.branchMap) || {};
   const found = Object.entries(map).find(([, bakeos]) => bakeos === branchId);

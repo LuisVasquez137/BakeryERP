@@ -411,7 +411,7 @@ a una gaveta hoy pero **todavía no es venta** (si cancela, se devuelve):
   `sourceDepositId` no se corrigen desde "Movimientos de caja".
 - **La factura sale al entregar, por el total** de la venta. El comprobante del anticipo no es
   factura.
-- Restaurante: el encargo se anota en ComandaYa (la cocina lo necesita), el anticipo en BakeOS; al
+- Restaurante: el encargo se anota en ComandaYa (la cocina lo necesita), el anticipo en Migando; al
   entregar, la orden llega como cuenta pendiente, se agrega al carrito y se le aplica el anticipo.
   Regla de operación: anotar el folio en la nota de la orden de ComandaYa.
 - El ticket de la venta muestra "Anticipo ANT-0042 −Q" y "Pagado hoy". Lógica pura con tests en
@@ -1099,7 +1099,7 @@ por buzón, porque obligaba a duplicar en el POS el resumen del día, el pan y e
 Las piezas:
 - **Menú espejo** `companies/{c}/restaurantMenu/current`: un documento, con `dishesJson` y
   `categoriesJson` como texto JSON (GitLive no lee listas de objetos) y `bakeosBranchMap`
-  (sucursal BakeOS → ComandaYa). Solo lo escribe `ingestRestaurantMenu` (la regla lo excluye de
+  (sucursal Migando → ComandaYa). Solo lo escribe `ingestRestaurantMenu` (la regla lo excluye de
   `canWriteCollection`). En ComandaYa, `syncSabreopanMenuDish/Category` avisan solo si cambia lo
   que el menú muestra (la huella ignora `batchInfoByBranch`, que se reescribe con cada venta de
   lote). Carga inicial: `OrderApp/functions/tools/backfill-bakeos-menu.js` (290 platillos, ~100 KB).
@@ -1108,9 +1108,9 @@ Las piezas:
   **El id de la orden lo genera la caja** (`newRestaurantOrderId`) y se conserva en los reintentos:
   la creación es `tx.create` y, si ya existe, contesta la misma orden. **El precio lo pone
   ComandaYa** con sus platillos (`priceByBranch`); la caja solo manda qué, cuántos, opciones y nota.
-  La orden nace `Pendiente`, `TAKEAWAY`, con las instancias pagadas y el pago `"Caja BakeOS"` (el
+  La orden nace `Pendiente`, `TAKEAWAY`, con las instancias pagadas y el pago `"Caja Migando"` (el
   puente lo traduce a CASH, que es lo que deja sumarla al carrito), `origin = "BAKEOS"`,
-  `billed = false` (factura BakeOS) e `inventoryPending = true`. El número sale del mismo
+  `billed = false` (factura Migando) e `inventoryPending = true`. El número sale del mismo
   correlativo de los meseros (`order_counters/{branchId}`).
 - **Inventario de cocina**: lo descuenta la tablet de cocina (Android), no el servidor
   (`ExternalOrderInventoryWorker`, en `KitchenViewModel`). Reclama la orden en una transacción que
@@ -1127,11 +1127,11 @@ Las piezas:
   después del de "cancelada". En ComandaYa: si cocina no la había descontado, no hay nada que
   devolver. Si ya la descontó, `inventoryReturnPending` y cocina la devuelve (`{orderId}_cancel`).
   Si cocina ya la terminó, la comida se hizo y no se devuelve.
-- **En ComandaYa** la orden muestra "Tomada en la caja de BakeOS" en lugar de cobrar, facturar,
+- **En ComandaYa** la orden muestra "Tomada en la caja de Migando" en lugar de cobrar, facturar,
   editar y eliminar (`Order.isFromBakeos()`).
 
 Arreglo de paso en el puente: `isPrepaidSettled` leía `inst.isPaid`, pero Kotlin guarda `paid`
-(`@PropertyName`). Toda orden con cobro anticipado salía como no firme y no llegaba a BakeOS hasta
+(`@PropertyName`). Toda orden con cobro anticipado salía como no firme y no llegaba a Migando hasta
 que cocina la cerraba.
 
 Pruebas: `functions/restaurantOrderRules.test.js`, `OrderApp/functions/bakeosOrderBuilder.test.js`,

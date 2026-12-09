@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Reglas de Firebase Storage de BakeOS. Se publican con
+// Reglas de Firebase Storage de Migando. Se publican con
 //   firebase deploy --only storage
 // Antes cualquier cuenta de Firebase (de cualquier empresa, o recién creada desde
 // la app pública) podía leer, subir y BORRAR cualquier archivo, incluidos los

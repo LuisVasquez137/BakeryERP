@@ -8,6 +8,7 @@
  * del dueño, 7 nov 2026), una sola vez por conteo.
  */
 
+const { APP_NAME } = require("./brand");
 const UNCLOSED_AFTER_MS = 30 * 60 * 1000;
 /** Uno abandonado de hace días no avisa: ya lo anula solo el conteo siguiente. */
 const IGNORE_OLDER_THAN_MS = 18 * 60 * 60 * 1000;
@@ -57,7 +58,7 @@ function unclosedNotification(countId, count, now) {
     targetScreen: "BREAD_COUNT",
     targetId: countId,
     createdByUserId: "",
-    createdByUserName: "BakeOS",
+    createdByUserName: APP_NAME,
     readByUserIds: [],
     createdAt: now,
   };

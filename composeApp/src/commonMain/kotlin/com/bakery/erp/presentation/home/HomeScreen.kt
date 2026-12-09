@@ -3,13 +3,8 @@ package com.bakery.erp.presentation.home
 import com.bakery.erp.ui.BrandTopAppBar
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.ui.layout.ContentScale
-import org.jetbrains.compose.resources.painterResource
-import bakeryerp.composeapp.generated.resources.Res
-import bakeryerp.composeapp.generated.resources.bakeos_logo_light
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -638,14 +633,11 @@ fun HomeScreen(
         topBar = {
             BrandTopAppBar(
                 title = {
-                    // Variante invertida del wordmark: el azul va en blanco para resaltar sobre el
-                    // header azul, pero el naranja del croissant se conserva. Un ColorFilter.tint
-                    // sobre el logo normal teñía TODO de blanco y se perdía ese acento.
-                    Image(
-                        painter = painterResource(Res.drawable.bakeos_logo_light),
-                        contentDescription = "BakeOS",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(32.dp)
+                    // Variante invertida del logo: letras blancas sobre el header azul; la
+                    // espiga y el punto de la i conservan el naranja.
+                    com.bakery.erp.ui.brand.BrandWordmark(
+                        letterColor = Color.White,
+                        modifier = Modifier.height(34.dp)
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PrimaryBlue)
@@ -1341,7 +1333,7 @@ private fun InviteCodeDialog(code: String?, onDismiss: () -> Unit) {
                 enabled = !code.isNullOrEmpty(),
                 onClick = {
                     shareText(
-                        text = "Únete a mi panadería en BakeOS con este código: $code",
+                        text = "Únete a mi panadería en ${com.bakery.erp.AppBrand.NAME} con este código: $code",
                         subject = "Código de invitación"
                     )
                 }

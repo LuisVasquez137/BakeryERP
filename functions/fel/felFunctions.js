@@ -1,6 +1,6 @@
 // functions/fel/felFunctions.js
 //
-// Facturación electrónica (FEL Guatemala) de BakeOS, certificada con Digifact.
+// Facturación electrónica (FEL Guatemala) de Migando, certificada con Digifact.
 //
 // Callables que usa la app:
 //   felCertificarVenta   — factura una o varias ventas de UN cobro (pan + cuenta del restaurante)
