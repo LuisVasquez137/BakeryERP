@@ -111,6 +111,15 @@ otras empresas con el nombre). Logos fuente en `D:\MIGANDO\MIGANDO LOGOS` (01 co
 
 ## Notas y Decisiones de Diseño (el "porqué")
 
+**Splash sin trabas (9 dic 2026).** En el teléfono el arranque congelaba el hilo principal (2.2 s
+convirtiendo el catálogo, 0.65 s dibujando el Home debajo) y el logo se quedaba a medias. Reglas:
+la animación avanza por cuadro con tope de 34 ms (una trabada la pausa, no la brinca); el splash
+sale cuando el logo terminó + 200 ms (red de 6 s); el Home no se dibuja mientras
+`LocalSplashVisible` es true (sus datos sí se piden); y las conversiones grandes de documentos
+(`getProducts`/`observeProducts`, `getEmployees`) van en `Dispatchers.Default`. Para medir: un
+hilo que muestrea `Looper.getMainLooper().thread.stackTrace` cuando el principal no responde en
+150 ms.
+
 ### Masa Concha NO va dentro de la receta de Gusanito
 La Masa Concha se prepara por separado (otro horario) y sirve para varios panes. La asociación "este pan lleva concha" pertenece al **producto terminado** (`Product.decorations`), no a la receta de masa.
 
