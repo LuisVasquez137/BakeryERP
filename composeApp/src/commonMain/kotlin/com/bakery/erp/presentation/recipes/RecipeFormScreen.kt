@@ -4,6 +4,7 @@ import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
 import com.bakery.erp.util.fmt
+import com.bakery.erp.util.fmtTrim
 import com.bakery.erp.util.formatBakerWeight
 import com.bakery.erp.presentation.ingredients.IngredientPickerDialog
 import com.bakery.erp.model.usableInRecipes
@@ -466,6 +467,14 @@ private fun RecipeFormContent(
     var batchUnitName by rememberSaveable { mutableStateOf(existing?.batchUnitName ?: "") }
     var batchProportional by rememberSaveable { mutableStateOf(existing?.batchProportional ?: false) }
     var orderByBatch by rememberSaveable { mutableStateOf(existing?.orderByBatch ?: false) }
+    var kneadInParts by rememberSaveable { mutableStateOf(existing?.kneadInParts ?: false) }
+    // Harina máxima por amasada, en libras. Vacío = toda la masa de una vez.
+    var maxKneadFlourLb by rememberSaveable {
+        mutableStateOf(
+            existing?.maxKneadFlourGrams?.takeIf { it > 0.0 }
+                ?.let { (it / GRAMS_PER_LB_RECIPE).fmt(2).trimEnd('0').trimEnd('.') } ?: ""
+        )
+    }
     var showProductComponentPicker by remember { mutableStateOf(false) }
     var active by rememberSaveable { mutableStateOf(existing?.active ?: true) }
     // Mínimo de la amasadora, en libras (internamente gramos). Vacío = sin mínimo.
@@ -589,6 +598,11 @@ private fun RecipeFormContent(
             batchUnitName = if (inputMode == RECIPE_MODE_BATCH) batchUnitName.trim() else "",
             batchProportional = inputMode == RECIPE_MODE_BATCH && batchProportional,
             orderByBatch = inputMode == RECIPE_MODE_BATCH && !batchProportional && orderByBatch,
+            kneadInParts = inputMode == RECIPE_MODE_BATCH && kneadInParts,
+            maxKneadFlourGrams = maxKneadFlourLb.toDecimalOrNull()
+                ?.takeIf { it > 0.0 && inputMode != RECIPE_MODE_BATCH }
+                ?.let { it * GRAMS_PER_LB_RECIPE }
+                ?: 0.0,
             active = active,
             components = builtComponents,
             steps = builtSteps,
@@ -955,7 +969,9 @@ private fun RecipeFormContent(
                     proportional = batchProportional,
                     onProportionalChange = { batchProportional = it },
                     orderByBatch = orderByBatch,
-                    onOrderByBatchChange = { orderByBatch = it }
+                    onOrderByBatchChange = { orderByBatch = it },
+                    kneadInParts = kneadInParts,
+                    onKneadInPartsChange = { kneadInParts = it }
                 )
             }
 
@@ -1042,6 +1058,42 @@ private fun RecipeFormContent(
                 },
                 colors = recipeFieldColors()
             )
+
+            SectionDivider()
+
+            SectionHeader("Preparar por partes")
+
+            Text(
+                "Harina máxima que se amasa de una vez. Si un día toca más, el panadero ve la " +
+                    "receta de cada amasada y no la de todo junto: con 100 lb de máximo, 250 lb " +
+                    "salen en 100, 100 y 50. Déjalo vacío para amasar todo de una vez.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            val minLb = minBatchFlourLb.toDecimalOrNull() ?: 0.0
+            val maxLb = maxKneadFlourLb.toDecimalOrNull() ?: 0.0
+            val maxTooLow = maxLb > 0.0 && maxLb < minLb
+            OutlinedTextField(
+                value = maxKneadFlourLb,
+                onValueChange = { txt ->
+                    if (txt.isEmpty() || txt.matches(Regex("^\\d*[.,]?\\d*$"))) maxKneadFlourLb = txt
+                },
+                label = { Text("Harina máxima por amasada (lb)") },
+                placeholder = { Text("Ej. 100") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                isError = maxTooLow,
+                modifier = Modifier.fillMaxWidth(),
+                supportingText = {
+                    Text(
+                        if (maxTooLow) "No puede ser menor que el mínimo de la amasadora"
+                        else if (maxLb > 0.0) "Se amasa de ${maxLb.fmtTrim(2)} en ${maxLb.fmtTrim(2)} lb"
+                        else "Sin máximo: se amasa todo de una vez"
+                    )
+                },
+                colors = recipeFieldColors()
+            )
             }
 
             SectionDivider()
@@ -1108,6 +1160,13 @@ private fun RecipeFormContent(
                     if (yields.isEmpty()) {
                         formError = "Agrega al menos un producto que genera la receta"
                         hasError = true
+                    }
+                    if (inputMode != RECIPE_MODE_BATCH) {
+                        val maxLb = maxKneadFlourLb.toDecimalOrNull() ?: 0.0
+                        if (maxLb > 0.0 && maxLb < (minBatchFlourLb.toDecimalOrNull() ?: 0.0)) {
+                            formError = "La harina máxima por amasada no puede ser menor que el mínimo de la amasadora"
+                            hasError = true
+                        }
                     }
                     if (hasError) return@Button
                     val stepPhotos: Map<String, ByteArray> =
@@ -1490,7 +1549,9 @@ private fun BatchYieldSection(
     proportional: Boolean,
     onProportionalChange: (Boolean) -> Unit,
     orderByBatch: Boolean,
-    onOrderByBatchChange: (Boolean) -> Unit
+    onOrderByBatchChange: (Boolean) -> Unit,
+    kneadInParts: Boolean,
+    onKneadInPartsChange: (Boolean) -> Unit
 ) {
     val decimal = Regex("^\\d*[.,]?\\d*$")
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1547,6 +1608,21 @@ private fun BatchYieldSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable { onKneadInPartsChange(!kneadInParts) },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = kneadInParts, onCheckedChange = onKneadInPartsChange)
+            Column(Modifier.weight(1f)) {
+                Text("Preparar de una en una", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Si piden 3, el panadero ve la receta de 1 $unit y la hace 3 veces, marcando " +
+                        "cada una. Sin marcar, ve las cantidades de las 3 juntas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
         Text(

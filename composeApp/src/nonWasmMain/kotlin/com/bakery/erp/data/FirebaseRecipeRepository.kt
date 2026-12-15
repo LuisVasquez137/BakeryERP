@@ -214,6 +214,8 @@ class FirebaseRecipeRepository(
         "batchUnitName" to batchUnitName,
         "batchProportional" to batchProportional,
         "orderByBatch" to orderByBatch,
+        "kneadInParts" to kneadInParts,
+        "maxKneadFlourGrams" to maxKneadFlourGrams,
         "active" to active,
         "createdAt" to if (createdAt == 0L) Clock.System.now().toEpochMilliseconds() else createdAt,
         "updatedAt" to Clock.System.now().toEpochMilliseconds()
@@ -284,6 +286,8 @@ class FirebaseRecipeRepository(
         batchUnitName = runCatching { get<String?>("batchUnitName") }.getOrNull() ?: "",
         batchProportional = runCatching { get<Boolean?>("batchProportional") }.getOrNull() ?: false,
         orderByBatch = runCatching { get<Boolean?>("orderByBatch") }.getOrNull() ?: false,
+        kneadInParts = runCatching { get<Boolean?>("kneadInParts") }.getOrNull() ?: false,
+        maxKneadFlourGrams = runCatching { get<Double?>("maxKneadFlourGrams") }.getOrNull() ?: 0.0,
         active = get<Boolean?>("active") ?: true,
         createdAt = readTimestampAsMillis("createdAt"),
         updatedAt = readTimestampAsMillis("updatedAt")

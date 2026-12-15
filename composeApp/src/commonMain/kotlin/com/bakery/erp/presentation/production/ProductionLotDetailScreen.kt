@@ -63,6 +63,8 @@ import com.bakery.erp.model.ProductionLotLine
 import com.bakery.erp.model.ProductionLotStatus
 import com.bakery.erp.model.ProductionOrder
 import com.bakery.erp.model.PrintMasaGroup
+import com.bakery.erp.model.KneadPart
+import com.bakery.erp.model.spongeUsesOf
 import com.bakery.erp.model.PrintProductLine
 import com.bakery.erp.model.ProductionOrderLine
 import com.bakery.erp.model.ProductionOrderPrintData
@@ -94,6 +96,7 @@ import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.startKneadingAlarmSound
 import com.bakery.erp.ui.stopKneadingAlarmSound
 import com.bakery.erp.util.fmt
+import com.bakery.erp.util.fmtTrim
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -400,6 +403,20 @@ fun ProductionLotDetailScreen(
         viewModel.extraUnitsInGroup(it.items, lines, it.key) { l -> l.wasteQuantity }
     } ?: 0.0) > 0.0
     val showScopeSelector = hasExtraToMake || hasWasteToReplace
+    // Masa que se prepara por partes (3 quintales de pan molde): se ve la receta de una.
+    // Sin elegir, la primera que falta, así al marcar una salta sola a la siguiente.
+    val allKneadParts = selectedGroup?.takeIf { selectedBatterId == null }?.let {
+        viewModel.kneadPartsForGroup(it.items, viewModel.extraDoughGramsForRecipe(lines, it.key), it.key)
+    }.orEmpty()
+    // "Solo lo extra" y "reponer" son otra amasada: no van por partes ni llevan esa esponja.
+    val kneadParts = if (recipeScope == RecipeScope.ALL) allKneadParts else emptyList()
+    val kneadDone = selectedGroup?.items?.firstOrNull()?.kneadPartsDone.orEmpty().toSet()
+    var pickedPart by remember(selectedGroupKey) { mutableStateOf<Int?>(null) }
+    var showKneadTotal by remember(selectedGroupKey) { mutableStateOf(false) }
+    val currentPart: KneadPart? = if (showKneadTotal) null else
+        kneadParts.getOrNull(pickedPart ?: -1)
+            ?: kneadParts.firstOrNull { it.index !in kneadDone }
+            ?: kneadParts.lastOrNull()
     val scaledView = selectedGroup?.takeIf { selectedBatterId == null }?.let {
         if (recipeScope == RecipeScope.EXTRA && hasExtraToMake) {
             viewModel.buildExtraOnlyRecipeForGroup(
@@ -420,7 +437,8 @@ fun ProductionLotDetailScreen(
                 it.items,
                 extraDoughGrams = viewModel.extraDoughGramsForRecipe(lines, it.key),
                 fallbackRecipeId = it.key,
-                fallbackRecipeName = it.title
+                fallbackRecipeName = it.title,
+                part = currentPart
             )
         }
     }
@@ -439,6 +457,60 @@ fun ProductionLotDetailScreen(
     var adjustSheetTarget by remember { mutableStateOf<String?>(null) }
     val canEditSponge = lot?.status == ProductionLotStatus.OPEN ||
         lot?.status == ProductionLotStatus.IN_PROGRESS
+
+    /** Controles encima de la receta: qué ver, qué amasada y su esponja. */
+    @Composable
+    fun RecipeHeaderExtra() {
+        val group = selectedGroup ?: return
+        val lotId = lot?.id ?: return
+        if (showScopeSelector) {
+            RecipeScopeSelector(
+                scope = recipeScope,
+                hasExtra = hasExtraToMake,
+                hasWaste = hasWasteToReplace,
+                onChange = { recipeScope = it }
+            )
+        }
+        if (kneadParts.isNotEmpty()) {
+            KneadPartsBar(
+                partName = viewModel.kneadPartName(group.key),
+                parts = kneadParts,
+                done = kneadDone,
+                current = currentPart,
+                sizeInFlour = !viewModel.isBatchRecipe(group.key),
+                canMark = canManage && canEditSponge && group.items.isNotEmpty(),
+                onSelect = { part ->
+                    showKneadTotal = part == null
+                    pickedPart = part?.index
+                },
+                onDone = { part, done ->
+                    viewModel.setKneadPartDone(companyId, lotId, group.items, part.index, done)
+                    // Hecha: a la siguiente que falte. Deshecha: se queda en ésa.
+                    pickedPart = if (done) null else part.index
+                }
+            )
+        }
+        // En "Ver total" no se declara esponja: cada amasada lleva la suya.
+        if (canEditSponge && (allKneadParts.isEmpty() || currentPart != null)) {
+            val uses = spongeUsesOf(group.items)
+                .filter { currentPart == null || it.isDeclaredIn(currentPart) }
+            SpongeControlsForMasa(
+                lines = group.items,
+                // El lote que ya se usó en otro quintal queda en 0: no se vuelve a ofrecer.
+                batches = state.availableSpongeBatches.filter { it.remainingWeightGrams > 0.5 },
+                spongeConsumed = uses.isNotEmpty(),
+                spongeBatchName = uses.map { it.batchName }.distinct().joinToString(", "),
+                spongeGramsUsedTotal = uses.sumOf { it.grams },
+                partLabel = currentPart?.let { "${viewModel.kneadPartName(group.key).lowercase()} ${it.index + 1}" },
+                usedInWholeDough = currentPart != null && uses.any { it.part < 0 },
+                usualGramsOf = { viewModel.spongeRecipeGrams(it) },
+                onConfirm = { batch, totalGrams ->
+                    viewModel.confirmSpongeForGroup(companyId, lotId, group.items, batch, totalGrams, currentPart)
+                },
+                onRemove = { viewModel.removeSpongeFromGroup(companyId, lotId, group.items, currentPart) }
+            )
+        }
+    }
 
     // Pedido tardío pendiente de confirmación (cuando lote está IN_PROGRESS).
     var pendingLateOrderConfirm by remember { mutableStateOf<ProductionOrder?>(null) }
@@ -745,6 +817,15 @@ fun ProductionLotDetailScreen(
                             missingRawWeight = viewModel.linesMissingRawWeight(group.items)
                                 .map { it.productId }.toSet(),
                             batchLabel = viewModel.batchLabelForGroup(group.items),
+                            kneadHeadline = viewModel.kneadHeadlineForGroup(
+                                group.items, viewModel.extraDoughGramsForRecipe(lines, group.key), group.key
+                            ),
+                            kneadProgress = viewModel.kneadPartsForGroup(
+                                group.items, viewModel.extraDoughGramsForRecipe(lines, group.key), group.key
+                            ).takeIf { it.isNotEmpty() && group.items.isNotEmpty() }?.let { parts ->
+                                val done = group.items.first().kneadPartsDone
+                                parts.count { it.index in done } to parts.size
+                            },
                             spongeGrams = viewModel.spongeGramsOfGroup(group.items),
                             extraDoughGrams = viewModel.extraDoughGramsForRecipe(lines, group.key),
                             extraDoughContributions = viewModel.extraDoughContributionsForRecipe(lines, group.key),
@@ -883,33 +964,7 @@ fun ProductionLotDetailScreen(
                                 view = scaledView,
                                 modifier = Modifier.fillMaxSize(),
                                 onClose = { selectedGroupKey = null },
-                                headerExtra = {
-                                    if (showScopeSelector) {
-                                        RecipeScopeSelector(
-                                            scope = recipeScope,
-                                            hasExtra = hasExtraToMake,
-                                            hasWaste = hasWasteToReplace,
-                                            onChange = { recipeScope = it }
-                                        )
-                                    }
-                                    if (canEditSponge && selectedGroup != null) {
-                                        SpongeControlsForMasa(
-                                            lines = selectedGroup.items,
-                                            batches = state.availableSpongeBatches,
-                                            spongeConsumed = viewModel.spongeConsumedOfGroup(selectedGroup.items),
-                                            spongeBatchName = viewModel.spongeBatchNameOfGroup(selectedGroup.items),
-                                            spongeGramsUsedTotal = viewModel.spongeGramsOfGroup(selectedGroup.items),
-                                            onConfirm = { batch, totalGrams ->
-                                                viewModel.confirmSpongeForGroup(
-                                                    companyId, lot.id, selectedGroup.items, batch, totalGrams
-                                                )
-                                            },
-                                            onRemove = {
-                                                viewModel.removeSpongeFromGroup(companyId, lot.id, selectedGroup.items)
-                                            }
-                                        )
-                                    }
-                                }
+                                headerExtra = { RecipeHeaderExtra() }
                             )
                             scaledIssue != null -> RecipeIssuePanel(
                                 issue = scaledIssue,
@@ -933,33 +988,7 @@ fun ProductionLotDetailScreen(
                             scaledView != null -> ScaledRecipePanel(
                                 view = scaledView,
                                 onClose = { selectedGroupKey = null },
-                                headerExtra = {
-                                    if (showScopeSelector) {
-                                        RecipeScopeSelector(
-                                            scope = recipeScope,
-                                            hasExtra = hasExtraToMake,
-                                            hasWaste = hasWasteToReplace,
-                                            onChange = { recipeScope = it }
-                                        )
-                                    }
-                                    if (canEditSponge && selectedGroup != null) {
-                                        SpongeControlsForMasa(
-                                            lines = selectedGroup.items,
-                                            batches = state.availableSpongeBatches,
-                                            spongeConsumed = viewModel.spongeConsumedOfGroup(selectedGroup.items),
-                                            spongeBatchName = viewModel.spongeBatchNameOfGroup(selectedGroup.items),
-                                            spongeGramsUsedTotal = viewModel.spongeGramsOfGroup(selectedGroup.items),
-                                            onConfirm = { batch, totalGrams ->
-                                                viewModel.confirmSpongeForGroup(
-                                                    companyId, lot.id, selectedGroup.items, batch, totalGrams
-                                                )
-                                            },
-                                            onRemove = {
-                                                viewModel.removeSpongeFromGroup(companyId, lot.id, selectedGroup.items)
-                                            }
-                                        )
-                                    }
-                                }
+                                headerExtra = { RecipeHeaderExtra() }
                             )
                             scaledIssue != null -> RecipeIssuePanel(
                                 issue = scaledIssue,
@@ -1140,6 +1169,7 @@ internal fun buildProductionOrderPrintData(
             extraDoughLb = extraDoughGrams.gramsToLbDetail(),
             extraDoughFor = extraContributions.joinToString(", ") { (name, _) -> name },
             isFillingOnly = group.items.isEmpty(),
+            kneadLabel = viewModel.kneadHeadlineForGroup(group.items, extraDoughGrams, group.key).orEmpty(),
             items = group.items.map { line ->
                 val qty = qtyToShow(line, showProduced).toInt()
                 PrintProductLine(
@@ -1310,12 +1340,18 @@ private fun SpongeControlsForMasa(
     spongeConsumed: Boolean,
     spongeBatchName: String,
     spongeGramsUsedTotal: Double,
+    /** "quintal 2" cuando la masa va por partes y la esponja es solo de ésa. */
+    partLabel: String? = null,
+    /** Se declaró para toda la masa antes de ir por partes: "Quitar" la quita de todas. */
+    usedInWholeDough: Boolean = false,
+    /** Lo que rinde una receta de esa esponja (null = no se sabe). */
+    usualGramsOf: (PreparationBatch) -> Double? = { null },
     onConfirm: (PreparationBatch, Double) -> Unit,
     onRemove: () -> Unit
 ) {
     val groupKey = lines.firstOrNull()?.recipeId.orEmpty()
-    var step by remember(groupKey) { mutableStateOf<SpongeDialogStep?>(null) }
-    var confirmRemove by remember(groupKey) { mutableStateOf(false) }
+    var step by remember(groupKey, partLabel) { mutableStateOf<SpongeDialogStep?>(null) }
+    var confirmRemove by remember(groupKey, partLabel) { mutableStateOf(false) }
 
     Surface(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
@@ -1330,7 +1366,11 @@ private fun SpongeControlsForMasa(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "✓ Esponja usada",
+                            when {
+                                usedInWholeDough -> "✓ Esponja usada en toda la masa"
+                                partLabel != null -> "✓ Esponja del $partLabel"
+                                else -> "✓ Esponja usada"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = BrandColors.Success
@@ -1354,13 +1394,14 @@ private fun SpongeControlsForMasa(
                     Spacer(Modifier.width(6.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "¿Esponja para esta masa?",
+                            if (partLabel != null) "¿Esponja para el $partLabel?" else "¿Esponja para esta masa?",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = BrandColors.AccentDeep
                         )
                         Text(
-                            "Se declara para toda la amasada; se reparte sola entre los productos.",
+                            if (partLabel != null) "Cada uno lleva su propia esponja: declárala en el que vas a hacer."
+                            else "Se declara para toda la amasada; se reparte sola entre los productos.",
                             style = MaterialTheme.typography.labelSmall,
                             color = BrandColors.AccentDeep
                         )
@@ -1385,6 +1426,7 @@ private fun SpongeControlsForMasa(
         )
         is SpongeDialogStep.PickAmount -> SpongeAmountDialog(
             batch = s.batch,
+            usualGrams = if (partLabel != null) usualGramsOf(s.batch) else null,
             onContinue = { totalGrams, isAll -> step = SpongeDialogStep.Confirm(s.batch, totalGrams, isAll) },
             onBack = { step = SpongeDialogStep.PickBatch },
             onDismiss = { step = null }
@@ -1469,12 +1511,20 @@ private fun SpongeBatchPickerDialog(
 @Composable
 private fun SpongeAmountDialog(
     batch: PreparationBatch,
+    /**
+     * Esponja normal de una amasada. Si el lote trae para varios quintales (se hizo junta), se
+     * propone solo lo de uno: "toda" le echaría las tres esponjas al primero.
+     */
+    usualGrams: Double? = null,
     onContinue: (totalGrams: Double, isAll: Boolean) -> Unit,
     onBack: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var useAll by remember { mutableStateOf(true) }
-    var libras by remember { mutableStateOf("") }
+    val suggestPart = usualGrams != null && batch.remainingWeightGrams > usualGrams * 1.05
+    var useAll by remember { mutableStateOf(!suggestPart) }
+    var libras by remember {
+        mutableStateOf(if (suggestPart) (usualGrams ?: 0.0).gramsToLbDetail().fmtTrim(2) else "")
+    }
     val saldoLb = batch.remainingWeightGrams.gramsToLbDetail()
     // El teclado numérico en español mete coma decimal, no punto.
     val partialLb = libras.toDecimalOrNull()
@@ -1942,6 +1992,10 @@ private fun MasaProductionCard(
     missingRawWeight: Set<String>,
     /** Receta por tanda (torta de leche): "2 bandejas". null = masa de pan. */
     batchLabel: String? = null,
+    /** Lo que hay que hacer, en grande: "3 quintales". Las unidades quedan como dato de apoyo. */
+    kneadHeadline: String? = null,
+    /** Amasadas hechas y totales, si la masa va por partes. */
+    kneadProgress: Pair<Int, Int>? = null,
     spongeGrams: Double,
     /** Masa extra que otros productos (de otra masa) necesitan como relleno de
      *  ESTA receta — ver [DoughFilling]. Ya sumada al total mostrado. */
@@ -2036,6 +2090,23 @@ private fun MasaProductionCard(
                         color = headerFg,
                         style = MaterialTheme.typography.titleMedium
                     )
+                    if (kneadHeadline != null) {
+                        Text(
+                            kneadHeadline.uppercase(),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = headerFg,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+                    if (kneadProgress != null && kneadProgress.first > 0) {
+                        Text(
+                            "Van ${kneadProgress.first} de ${kneadProgress.second}" +
+                                if (kneadProgress.first == kneadProgress.second) " ✓" else "",
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color.White else BrandColors.Success,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                     if (group.items.isEmpty()) {
                         // Masa sintética: nadie la pidió directamente, solo existe
                         // porque otro producto la lleva de relleno.
@@ -2056,8 +2127,9 @@ private fun MasaProductionCard(
                     } else {
                         Text(
                             buildString {
+                                if (kneadHeadline != null && batchLabel != null) append("Deben salir ")
                                 append("${totalUnits.toInt()} unidades")
-                                if (batchLabel != null) append(" · $batchLabel")
+                                if (batchLabel != null && kneadHeadline == null) append(" · $batchLabel")
                                 if (totalDough > 0) append(" · ${(totalDough / GRAMS_PER_LB_DETAIL).fmt(1)} lb de masa")
                                 if (spongeGrams > 0) append(" · con esponja")
                             },

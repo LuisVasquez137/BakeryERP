@@ -69,6 +69,14 @@ data class ProductionLotLine(
      * UI hasta que se use "Quitar esponja".
      */
     val spongeConsumed: Boolean = false,
+    /**
+     * Esponja por amasada y lote: cada quintal de pan molde lleva la suya. Los campos de
+     * arriba quedan como total; leer siempre por [allSpongeUses] y escribir con
+     * [withSpongeUses] (`model/KneadParts.kt`).
+     */
+    val spongeUses: List<SpongeUse> = emptyList(),
+    /** Amasadas (0-based) que el panadero ya marcó como hechas. Solo guía, no descuenta nada. */
+    val kneadPartsDone: List<Int> = emptyList(),
     // Snapshot de los adornos del producto al crear la línea, con el batch elegido.
     val decorationsSnapshot: List<ProductionLotDecoration> = emptyList(),
     /**

@@ -67,6 +67,7 @@ fun buildProductionOrderHtml(data: ProductionOrderPrintData): String {
           border: 2px solid #005B8D; border-radius: 10px; overflow: hidden; }
   .masa-head { background: #005B8D; color: #fff; padding: 9px 14px; }
   .masa-title { font-size: 23pt; font-weight: 800; text-transform: uppercase; }
+  .masa-knead { font-size: 19pt; font-weight: 800; }
   .masa-sub { font-size: 13pt; opacity: .92; }
   .masa-extra { font-size: 13pt; color: #FFE0A3; font-weight: 600; }
 
@@ -128,6 +129,8 @@ private fun groupHtml(group: PrintMasaGroup): String {
         """.trimIndent()
     }
 
+    val knead = if (group.kneadLabel.isNotBlank())
+        """<div class="masa-knead">${esc(group.kneadLabel)}</div>""" else ""
     val sub = buildString {
         append("${group.totalUnits} unidades")
         if (group.doughLb > 0.0) append(" · ${group.doughLb.fmt(1)} lb de masa")
@@ -159,6 +162,7 @@ private fun groupHtml(group: PrintMasaGroup): String {
     <div class="masa">
       <div class="masa-head">
         <div class="masa-title">${esc(group.title)}</div>
+        $knead
         <div class="masa-sub">${esc(sub)}</div>
         $extra
       </div>

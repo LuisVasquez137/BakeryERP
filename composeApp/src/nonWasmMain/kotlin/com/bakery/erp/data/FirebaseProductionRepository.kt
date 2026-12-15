@@ -11,6 +11,7 @@ import com.bakery.erp.model.DoughFilling
 import com.bakery.erp.model.OrderPattern
 import com.bakery.erp.model.User
 import com.bakery.erp.model.SourceOrderAllocation
+import com.bakery.erp.model.SpongeUse
 import com.bakery.erp.model.isoWeekdayOf
 import com.bakery.erp.model.orderPatternId
 import com.bakery.erp.model.withOrder
@@ -941,6 +942,10 @@ class FirebaseProductionRepository(
         docRef.set(line.copy(id = docRef.id).toLotLineMap())
     }
 
+    override suspend fun updateKneadPartsDone(companyId: String, lotId: String, lineId: String, done: List<Int>) {
+        lotLinesCol(companyId, lotId).document(lineId).update(mapOf("kneadPartsDone" to done.map { it.toDouble() }))
+    }
+
     override suspend fun deleteLotLine(companyId: String, lotId: String, lineId: String) {
         val lot = getLot(companyId, lotId) ?: return
         if (lot.status != ProductionLotStatus.OPEN) {
@@ -1304,6 +1309,11 @@ class FirebaseProductionRepository(
         "spongeBatchName" to spongeBatchName,
         "spongeGramsUsed" to spongeGramsUsed,
         "spongeConsumed" to spongeConsumed,
+        "spuParts" to spongeUses.map { it.part.toDouble() },
+        "spuBatchIds" to spongeUses.map { it.batchId },
+        "spuBatchNames" to spongeUses.map { it.batchName },
+        "spuGrams" to spongeUses.map { it.grams },
+        "kneadPartsDone" to kneadPartsDone.map { it.toDouble() },
         // Arreglos paralelos en vez de List<Map<String, Any?>>: GitLive no tiene
         // serializer para `Any` (ver feedback_gitlive_any_serializer) — con el
         // formato anterior decorationsSnapshot/customerSpecs siempre volvían
@@ -1391,6 +1401,22 @@ class FirebaseProductionRepository(
         spongeBatchName = get<String?>("spongeBatchName") ?: "",
         spongeGramsUsed = runCatching { get<Double?>("spongeGramsUsed") }.getOrNull() ?: 0.0,
         spongeConsumed = runCatching { get<Boolean?>("spongeConsumed") }.getOrNull() ?: false,
+        spongeUses = runCatching {
+            val parts = get<List<Double>?>("spuParts") ?: emptyList()
+            val batchIds = get<List<String>?>("spuBatchIds") ?: emptyList()
+            val batchNames = get<List<String>?>("spuBatchNames") ?: emptyList()
+            val grams = get<List<Double>?>("spuGrams") ?: emptyList()
+            batchIds.indices.map { i ->
+                SpongeUse(
+                    part = parts.getOrElse(i) { -1.0 }.toInt(),
+                    batchId = batchIds[i],
+                    batchName = batchNames.getOrElse(i) { "" },
+                    grams = grams.getOrElse(i) { 0.0 }
+                )
+            }
+        }.getOrElse { emptyList() },
+        kneadPartsDone = runCatching { get<List<Double>?>("kneadPartsDone") }.getOrNull()
+            ?.map { it.toInt() } ?: emptyList(),
         decorationsSnapshot = runCatching {
             val preparationIds = get<List<String>?>("decoPreparationIds") ?: emptyList()
             val preparationNames = get<List<String>?>("decoPreparationNames") ?: emptyList()

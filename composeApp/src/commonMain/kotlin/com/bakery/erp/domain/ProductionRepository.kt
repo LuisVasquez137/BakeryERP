@@ -306,6 +306,9 @@ interface ProductionRepository {
     /** [by]: quién hace el cambio; al pasar a IN_PROGRESS queda como quien lo inició. */
     suspend fun updateLotStatus(companyId: String, lotId: String, newStatus: String, by: User? = null)
     suspend fun saveLotLine(companyId: String, lotId: String, line: ProductionLotLine)
+
+    /** Solo las amasadas marcadas: parcial, para no pisar conteo ni esponja de otra tablet. */
+    suspend fun updateKneadPartsDone(companyId: String, lotId: String, lineId: String, done: List<Int>)
     /** Elimina una línea del lote. Falla si el lote no está OPEN. */
     suspend fun deleteLotLine(companyId: String, lotId: String, lineId: String)
     suspend fun completeLot(

@@ -132,6 +132,13 @@ class ProductionOrderPrintTest {
     }
 
     @Test
+    fun `los quintales salen en el papel y en la hoja`() {
+        val data = sample().let { d -> d.copy(groups = d.groups.map { it.copy(kneadLabel = "3 quintales") }) }
+        assertTrue(escPosLines(data, 58).any { it == "3 QUINTALES" })
+        assertTrue("3 quintales" in buildProductionOrderHtml(data))
+    }
+
+    @Test
     fun `el html lleva todos los productos y sus cantidades`() {
         val html = buildProductionOrderHtml(sample())
         assertTrue("Barcas" in html)

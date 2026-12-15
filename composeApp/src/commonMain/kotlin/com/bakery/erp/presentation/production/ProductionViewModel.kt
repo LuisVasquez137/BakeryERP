@@ -128,6 +128,15 @@ import com.bakery.erp.model.batchSpec
 import com.bakery.erp.model.batchUsage
 import com.bakery.erp.model.recipePiecesFor
 import com.bakery.erp.model.isBatch
+import com.bakery.erp.model.KneadPart
+import com.bakery.erp.model.SpongeUse
+import com.bakery.erp.model.allSpongeUses
+import com.bakery.erp.model.contributionGrams
+import com.bakery.erp.model.flourPartsLabel
+import com.bakery.erp.model.forKneadPart
+import com.bakery.erp.model.splitIntoKneadParts
+import com.bakery.erp.model.spongeUsesOf
+import com.bakery.erp.model.withSpongeUses
 import com.bakery.erp.model.orderBatchFor
 import com.bakery.erp.model.isProduct
 import com.bakery.erp.model.scaledBatchText
@@ -653,7 +662,8 @@ class ProductionViewModel(
                             spongeBatchId = prev.spongeBatchId,
                             spongeBatchName = prev.spongeBatchName,
                             spongeGramsUsed = prev.spongeGramsUsed,
-                            spongeConsumed = prev.spongeConsumed
+                            spongeConsumed = prev.spongeConsumed,
+                            spongeUses = prev.spongeUses
                         )
                     } else fresh
                 }.withLiveCakeBases(lot)
@@ -699,7 +709,7 @@ class ProductionViewModel(
             val prepUsageById = preparationsLight.associate { it.id to it.usage }
 
             val referencedBatchIds = (
-                lines.map { it.spongeBatchId } +
+                lines.flatMap { it.allSpongeUses }.map { it.batchId } +
                     lines.flatMap { it.decorationsSnapshot.map { d -> d.batchId } }
                 ).filter { it.isNotEmpty() }.distinct()
             val referencedBatches = referencedBatchIds.mapNotNull { batchId ->
@@ -983,7 +993,8 @@ class ProductionViewModel(
                 extraQuantity = 0.0,
                 spongeBatchId = "",
                 spongeGramsUsed = 0.0,
-                spongeConsumed = false
+                spongeConsumed = false,
+                spongeUses = emptyList()
             )
         }
         if (synthetic.isEmpty()) return null
@@ -1099,7 +1110,8 @@ class ProductionViewModel(
                 wasteQuantity = 0.0,
                 spongeBatchId = "",
                 spongeGramsUsed = 0.0,
-                spongeConsumed = false
+                spongeConsumed = false,
+                spongeUses = emptyList()
             )
         }
         // Masa que esta receta tiene que dar para los rellenos de los productos EXTRA de
@@ -1568,13 +1580,12 @@ class ProductionViewModel(
                         // La esponja se descuenta al confirmarla, no al cerrar el lote: si no se
                         // devuelve acá, esos gramos quedan consumidos por un lote que ya no existe.
                         productionRepository.getLotLines(companyId, lot.id)
-                            .filter {
-                                it.spongeConsumed && it.spongeGramsUsed > 0.0 && it.spongeBatchId.isNotEmpty()
-                            }
-                            .forEach { line ->
+                            .filter { it.spongeConsumed }
+                            .let(::spongeUsesOf)
+                            .forEach { use ->
                                 runCatching {
                                     preparationBatchRepository.returnToBatch(
-                                        companyId, line.spongeBatchId, line.spongeGramsUsed
+                                        companyId, use.batchId, use.grams
                                     )
                                 }
                             }
@@ -2658,20 +2669,23 @@ class ProductionViewModel(
      * armar el lote, ver `checkRecipeBatchMinimums`); lo contado se lleva a la bandeja más
      * cercana — si salieron 34 en vez de 35 sigue siendo una bandeja.
      */
-    private fun buildBatchRecipeView(recipe: Recipe, lines: List<ProductionLotLine>): ScaledRecipeView? {
+    private fun buildBatchRecipeView(
+        recipe: Recipe,
+        lines: List<ProductionLotLine>,
+        part: KneadPart? = null
+    ): ScaledRecipeView? {
         val spec = recipe.batchSpec ?: return null
-        val pieces = lines.sumOf { effectiveQuantity(it) }
+        val share = part?.share ?: 1.0
+        val pieces = lines.sumOf { effectiveQuantity(it) } * share
         // De la misma masa pueden salir paches de otro tamaño (espinazo): cada uno pesa lo suyo.
-        val batches = spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) })
+        val batches = part?.size
+            ?: spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) })
         if (batches <= 0.0) return null
         // Esponja (pan molde, rosca de panela): lo que trae se le quita a lo que hay que pesar,
         // con el mismo cálculo que descuenta el inventario al cerrar el lote.
-        val spongeGrams = spongeGramsOfGroup(lines)
-        val sponge: Preparation? = _uiState.value.availableSpongeBatches
-            .find { it.id == spongeBatchIdOfGroup(lines) }
-            ?.let { batch -> _uiState.value.preparationsCatalog.find { it.id == batch.preparationId } }
+        val spongeUses = spongeUsesOf(lines).forKneadPart(part)
         // Lo que queda de esponja por insumo: si el agua va en dos partes, se le quita primero a la primera.
-        val spongeLeft = sponge?.contributionGrams(spongeGrams)?.toMutableMap() ?: mutableMapOf()
+        val spongeLeft = spongeUses.contributionGrams(::spongePreparationOf).toMutableMap()
         val rows = recipe.allComponents.sortedBy { it.order }.map { c ->
             val unitWeight = c.pieceWeightGrams(_uiState.value.ingredientsById[c.ingredientId]?.countingWeightGrams ?: 0.0)
             val scaledQty = c.inputQuantity * batches
@@ -2707,10 +2721,9 @@ class ProductionViewModel(
             rawWeightGrams = 0.0,
             totalDoughGrams = 0.0,
             rows = rows,
-            sponge = sponge?.takeIf { spongeGrams > 0.0 }
-                ?.let { ScaledSpongeContribution(it.name, spongeGrams) },
+            sponge = scaledSpongeOf(spongeUses),
             // El relleno (carne del pache) es por producto, igual que en el pan.
-            decorations = scaledDecorationsOf(lines),
+            decorations = scaledDecorationsOf(lines, share),
             // Proporcional: salen exactamente los pedidos (con espinazo, las piezas "de la receta"
             // no son paches de verdad). Bandeja: lo que da la bandeja entera.
             batchLabel = "${spec.label(batches)} · salen " +
@@ -2724,10 +2737,10 @@ class ProductionViewModel(
      * ingredientName, todos los adornos comprados ya hechos (nombre de preparación vacío) se
      * agrupaban bajo la misma clave "" y se mezclaban en una sola fila.
      */
-    private fun scaledDecorationsOf(lines: List<ProductionLotLine>): List<ScaledDecoration> =
+    private fun scaledDecorationsOf(lines: List<ProductionLotLine>, share: Double = 1.0): List<ScaledDecoration> =
         lines
             .flatMap { line ->
-                line.decorationsSnapshot.map { d -> d to effectiveQuantity(line) }
+                line.decorationsSnapshot.map { d -> d to effectiveQuantity(line) * share }
             }
             .groupBy { it.first.preparationName.ifEmpty { it.first.ingredientName } }
             .map { (name, entries) ->
@@ -2777,16 +2790,94 @@ class ProductionViewModel(
     fun spongeGramsOfGroup(lines: List<ProductionLotLine>): Double =
         lines.sumOf { it.spongeGramsUsed }
 
-    fun spongeBatchIdOfGroup(lines: List<ProductionLotLine>): String =
-        lines.firstOrNull { it.spongeBatchId.isNotEmpty() }?.spongeBatchId.orEmpty()
+    /** Preparación (con ingredientes) del lote de esponja [batchId], si está cargada. */
+    private fun spongePreparationOf(batchId: String): Preparation? =
+        _uiState.value.availableSpongeBatches.find { it.id == batchId }
+            ?.let { b -> _uiState.value.preparationsCatalog.find { it.id == b.preparationId } }
 
-    fun spongeBatchNameOfGroup(lines: List<ProductionLotLine>): String =
-        lines.firstOrNull { it.spongeBatchName.isNotEmpty() }?.spongeBatchName.orEmpty()
+    /** Lo que rinde una receta de esa esponja: lo normal para una amasada. null = no se sabe. */
+    fun spongeRecipeGrams(batch: PreparationBatch): Double? =
+        _uiState.value.preparationsCatalog.find { it.id == batch.preparationId }
+            ?.batchWeightGrams?.takeIf { it > 0.0 }
 
-    /** true si la esponja de esta masa ya se confirmó (y por lo tanto ya se
-     *  descontó del batch) — ver [confirmSpongeForGroup]. */
-    fun spongeConsumedOfGroup(lines: List<ProductionLotLine>): Boolean =
-        lines.any { it.spongeConsumed }
+    private fun scaledSpongeOf(uses: List<SpongeUse>): ScaledSpongeContribution? {
+        val known = uses.filter { it.grams > 0.0 && spongePreparationOf(it.batchId) != null }
+        if (known.isEmpty()) return null
+        return ScaledSpongeContribution(
+            known.mapNotNull { spongePreparationOf(it.batchId)?.name }.distinct().joinToString(", "),
+            known.sumOf { it.grams }
+        )
+    }
+
+    // ── Masa por partes (3 quintales = la receta de 1, tres veces; `model/KneadParts.kt`) ─────
+
+    /** Amasadas en que se prepara esta masa. Vacío = de una sola vez. */
+    fun kneadPartsForGroup(
+        lines: List<ProductionLotLine>,
+        extraDoughGrams: Double = 0.0,
+        recipeId: String
+    ): List<KneadPart> {
+        val recipe = _uiState.value.recipesById[recipeId] ?: return emptyList()
+        if (recipe.isBatch) {
+            val spec = recipe.batchSpec
+            if (spec == null || !recipe.kneadInParts) return emptyList()
+            return splitIntoKneadParts(
+                spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) }),
+                max = 1.0
+            )
+        }
+        if (recipe.maxKneadFlourGrams <= 0.0) return emptyList()
+        val sumPercentages = recipe.allComponents.sumOf { it.percentage }
+        if (sumPercentages <= 0.0) return emptyList()
+        val dough = lines.sumOf { doughGramsOf(it) } + extraDoughGrams
+        return splitIntoKneadParts(
+            dough * 100.0 / sumPercentages, recipe.maxKneadFlourGrams, recipe.minBatchFlourGrams
+        )
+    }
+
+    /** Cuánto hay que hacer, en grande: "3 quintales". null = la masa se lee solo por unidades. */
+    fun kneadHeadlineForGroup(
+        lines: List<ProductionLotLine>,
+        extraDoughGrams: Double = 0.0,
+        recipeId: String
+    ): String? {
+        val recipe = _uiState.value.recipesById[recipeId] ?: return null
+        if (recipe.isBatch) {
+            return if (recipe.orderByBatch || recipe.kneadInParts) batchLabelForGroup(lines) else null
+        }
+        return kneadPartsForGroup(lines, extraDoughGrams, recipeId)
+            .takeIf { it.isNotEmpty() }?.let(::flourPartsLabel)
+    }
+
+    /** Cómo se llama una parte: "Quintal", "Receta"; "Amasada" en recetas por peso. */
+    fun kneadPartName(recipeId: String): String =
+        _uiState.value.recipesById[recipeId]?.takeIf { it.isBatch }?.batchUnitName?.trim()
+            .orEmpty().ifEmpty { "Amasada" }.replaceFirstChar { it.uppercase() }
+
+    /** Marca (o desmarca) una amasada como hecha. Solo guía al panadero: no descuenta nada. */
+    fun setKneadPartDone(
+        companyId: String,
+        lotId: String,
+        lines: List<ProductionLotLine>,
+        part: Int,
+        done: Boolean
+    ) {
+        if (lines.isEmpty()) return
+        val ids = lines.map { it.id }.toSet()
+        val updated = _uiState.value.editableLotLines.map { line ->
+            if (line.id !in ids) line
+            else line.copy(kneadPartsDone = if (done) (line.kneadPartsDone + part).distinct().sorted()
+                                            else line.kneadPartsDone - part)
+        }
+        _uiState.update { it.copy(editableLotLines = updated) }
+        viewModelScope.launch {
+            runCatching {
+                updated.filter { it.id in ids }.forEach {
+                    productionRepository.updateKneadPartsDone(companyId, lotId, it.id, it.kneadPartsDone)
+                }
+            }.onFailure { err -> _uiState.update { it.copy(error = err.message) } }
+        }
+    }
 
     /**
      * Reparte [totalGrams] de esponja entre [lines] en proporción a la masa
@@ -2820,7 +2911,9 @@ class ProductionViewModel(
         lotId: String,
         lines: List<ProductionLotLine>,
         batch: PreparationBatch,
-        totalGrams: Double
+        totalGrams: Double,
+        /** Amasada a la que va (cada quintal lleva la suya). null = toda la masa. */
+        part: KneadPart? = null
     ) {
         if (lines.isEmpty() || totalGrams <= 0.0) return
         viewModelScope.launch {
@@ -2829,11 +2922,13 @@ class ProductionViewModel(
                 val ids = lines.map { it.id }.toSet()
                 val updatedLines = _uiState.value.editableLotLines.map { line ->
                     if (line.id !in ids) return@map line
-                    line.copy(
-                        spongeBatchId = batch.id,
-                        spongeBatchName = batch.preparationName,
-                        spongeGramsUsed = shareByLineId[line.id] ?: 0.0,
-                        spongeConsumed = true
+                    line.withSpongeUses(
+                        line.allSpongeUses + SpongeUse(
+                            part = part?.index ?: SpongeUse.WHOLE_DOUGH,
+                            batchId = batch.id,
+                            batchName = batch.preparationName,
+                            grams = shareByLineId[line.id] ?: 0.0
+                        )
                     )
                 }
                 preparationBatchRepository.consumeFromBatch(companyId, batch.id, totalGrams)
@@ -2859,24 +2954,28 @@ class ProductionViewModel(
      * (`returnToBatch`) y limpia la declaración de las líneas. Solo tiene
      * sentido mientras el lote sigue OPEN/IN_PROGRESS.
      */
-    fun removeSpongeFromGroup(companyId: String, lotId: String, lines: List<ProductionLotLine>) {
-        val consumedLines = lines.filter { it.spongeConsumed && it.spongeBatchId.isNotEmpty() }
-        if (consumedLines.isEmpty()) return
-        val batchId = consumedLines.first().spongeBatchId
-        val totalGrams = consumedLines.sumOf { it.spongeGramsUsed }
+    fun removeSpongeFromGroup(
+        companyId: String,
+        lotId: String,
+        lines: List<ProductionLotLine>,
+        /** Solo la de esta amasada. null = toda la esponja de la masa. */
+        part: KneadPart? = null
+    ) {
+        val consumedLines = lines.filter { it.spongeConsumed && it.allSpongeUses.isNotEmpty() }
+        fun goes(use: SpongeUse) = part == null || use.isDeclaredIn(part)
+        val returned = spongeUsesOf(consumedLines).filter(::goes)
+            .groupBy { it.batchId }.mapValues { (_, u) -> u.sumOf { it.grams } }
+        if (returned.isEmpty()) return
         viewModelScope.launch {
             runCatching {
                 val ids = consumedLines.map { it.id }.toSet()
                 val updatedLines = _uiState.value.editableLotLines.map { line ->
                     if (line.id !in ids) return@map line
-                    line.copy(
-                        spongeBatchId = "",
-                        spongeBatchName = "",
-                        spongeGramsUsed = 0.0,
-                        spongeConsumed = false
-                    )
+                    line.withSpongeUses(line.allSpongeUses.filterNot(::goes))
                 }
-                preparationBatchRepository.returnToBatch(companyId, batchId, totalGrams)
+                returned.forEach { (batchId, grams) ->
+                    preparationBatchRepository.returnToBatch(companyId, batchId, grams)
+                }
                 updatedLines.filter { it.id in ids }.forEach { line ->
                     productionRepository.saveLotLine(companyId, lotId, line)
                 }
@@ -2884,10 +2983,11 @@ class ProductionViewModel(
                     state.copy(
                         editableLotLines = updatedLines,
                         availableSpongeBatches = state.availableSpongeBatches.map { b ->
-                            if (b.id == batchId) b.copy(
-                                remainingWeightGrams = (b.remainingWeightGrams + totalGrams)
+                            val grams = returned[b.id] ?: return@map b
+                            b.copy(
+                                remainingWeightGrams = (b.remainingWeightGrams + grams)
                                     .coerceAtMost(b.producedWeightGrams)
-                            ) else b
+                            )
                         }
                     )
                 }
@@ -2916,14 +3016,17 @@ class ProductionViewModel(
         lines: List<ProductionLotLine>,
         extraDoughGrams: Double = 0.0,
         fallbackRecipeId: String = "",
-        fallbackRecipeName: String = ""
+        fallbackRecipeName: String = "",
+        /** Una sola amasada de las de [kneadPartsForGroup]. null = la masa completa. */
+        part: KneadPart? = null
     ): ScaledRecipeView? {
         val first = lines.firstOrNull()
         val recipeId = first?.recipeId ?: fallbackRecipeId
         if (recipeId.isEmpty()) return null
         val recipe = _uiState.value.recipesById[recipeId] ?: return null
-        if (recipe.isBatch) return buildBatchRecipeView(recipe, lines)
-        val totalDoughGrams = lines.sumOf { doughGramsOf(it) } + extraDoughGrams
+        if (recipe.isBatch) return buildBatchRecipeView(recipe, lines, part)
+        val share = part?.share ?: 1.0
+        val totalDoughGrams = (lines.sumOf { doughGramsOf(it) } + extraDoughGrams) * share
         if (totalDoughGrams <= 0.0) return null
 
         val components = recipe.allComponents.sortedBy { it.order }
@@ -2931,20 +3034,8 @@ class ProductionViewModel(
         if (sumPercentages <= 0.0 || components.none { it.isBase }) return null
         val baseWeight = totalDoughGrams * 100.0 / sumPercentages
 
-        val spongeGrams = spongeGramsOfGroup(lines)
-        val spongeBatchId = spongeBatchIdOfGroup(lines)
-        val sponge: Preparation? = _uiState.value.availableSpongeBatches
-            .find { it.id == spongeBatchId }
-            ?.let { batch -> _uiState.value.preparationsCatalog.find { it.id == batch.preparationId } }
-
-        val spongeContributionByIngredient = mutableMapOf<String, Double>()
-        if (sponge != null && spongeGrams > 0.0 && sponge.batchWeightGrams > 0.0) {
-            for (ing in sponge.ingredients) {
-                val gramsInBatch = toGramsOrNull(ing.quantityPerBatch, ing.unit, ing.unitWeightGrams) ?: 0.0
-                val fraction = gramsInBatch / sponge.batchWeightGrams
-                spongeContributionByIngredient[ing.ingredientId] = spongeGrams * fraction
-            }
-        }
+        val spongeUses = spongeUsesOf(lines).forKneadPart(part)
+        val spongeContributionByIngredient = spongeUses.contributionGrams(::spongePreparationOf)
 
         val rows = components.map { c ->
             val totalGrams = (c.percentage / 100.0) * baseWeight
@@ -2955,17 +3046,16 @@ class ProductionViewModel(
         }
 
         // Los adornos sí son por producto: se suman por preparación/insumo.
-        val decorations = scaledDecorationsOf(lines)
+        val decorations = scaledDecorationsOf(lines, share)
 
         return ScaledRecipeView(
             productName = recipe.name.ifEmpty { first?.recipeName ?: fallbackRecipeName },
-            producedQuantity = lines.sumOf { effectiveQuantity(it) },
+            producedQuantity = lines.sumOf { effectiveQuantity(it) } * share,
             productUnit = first?.productUnit ?: "",
             rawWeightGrams = 0.0,
             totalDoughGrams = totalDoughGrams,
             rows = rows,
-            sponge = sponge?.takeIf { spongeGrams > 0.0 }
-                ?.let { ScaledSpongeContribution(it.name, spongeGrams) },
+            sponge = scaledSpongeOf(spongeUses),
             decorations = decorations,
             steps = recipe.allSteps.sortedBy { it.order }
         )
@@ -3089,22 +3179,7 @@ class ProductionViewModel(
         val baseWeight = totalDoughGrams * 100.0 / sumPercentages
 
         // Aporte de la esponja a cada ingredientId (si está activa)
-        val sponge: Preparation? = _uiState.value.availableSpongeBatches
-            .find { it.id == line.spongeBatchId }
-            ?.let { batch ->
-                _uiState.value.preparationsCatalog.find { it.id == batch.preparationId }
-            }
-        val spongeContributionByIngredient = mutableMapOf<String, Double>()
-        if (sponge != null && line.spongeGramsUsed > 0.0) {
-            val batchWeight = sponge.batchWeightGrams
-            if (batchWeight > 0.0) {
-                for (ing in sponge.ingredients) {
-                    val gramsInBatch = toGramsOrNull(ing.quantityPerBatch, ing.unit, ing.unitWeightGrams) ?: 0.0
-                    val fraction = gramsInBatch / batchWeight
-                    spongeContributionByIngredient[ing.ingredientId] = line.spongeGramsUsed * fraction
-                }
-            }
-        }
+        val spongeContributionByIngredient = line.allSpongeUses.contributionGrams(::spongePreparationOf)
 
         val rows = components.map { c ->
             val totalGrams = (c.percentage / 100.0) * baseWeight
@@ -3114,12 +3189,7 @@ class ProductionViewModel(
             scaledRow(c, totalGrams, gramsFromSponge)
         }
 
-        val spongeContribution = sponge?.takeIf { line.spongeGramsUsed > 0.0 }?.let {
-            ScaledSpongeContribution(
-                preparationName = it.name,
-                gramsUsed = line.spongeGramsUsed
-            )
-        }
+        val spongeContribution = scaledSpongeOf(line.allSpongeUses)
 
         return ScaledRecipeView(
             productName = line.productName,
@@ -4237,7 +4307,7 @@ class ProductionViewModel(
             //  - los batches ACTIVE de tipo DOUGH en la sucursal productora para que el
             //    panadero pueda elegir/cambiar la esponja desde la pantalla de detalle.
             val referencedBatchIds = (
-                lines.map { it.spongeBatchId } +
+                lines.flatMap { it.allSpongeUses }.map { it.batchId } +
                 lines.flatMap { it.decorationsSnapshot.map { d -> d.batchId } }
             ).filter { it.isNotEmpty() }.distinct()
             val referencedBatches = referencedBatchIds.mapNotNull { batchId ->
@@ -5069,8 +5139,7 @@ class ProductionViewModel(
                 }
 
                 // Cargar preparaciones únicas referenciadas por las líneas (esponjas usadas)
-                val spongeBatchIds = activeLines.filter { it.spongeGramsUsed > 0.0 && it.spongeBatchId.isNotEmpty() }
-                    .map { it.spongeBatchId }.distinct()
+                val spongeBatchIds = spongeUsesOf(activeLines).map { it.batchId }.distinct()
                 val spongePreparationMap = mutableMapOf<String, Preparation>()
                 // Si el lote de esponja ya se borró ("Lotes de preparación") antes de cerrar, se
                 // busca la esponja por el nombre que guardó la línea. Sin esto se descontaba la
@@ -5086,7 +5155,8 @@ class ProductionViewModel(
                             .filter { it.usage == PreparationUsage.DOUGH }
                             .associateBy { it.name }
                             .also { preparationsByName = it }
-                        val name = activeLines.firstOrNull { it.spongeBatchId == batchId }?.spongeBatchName.orEmpty()
+                        val name = activeLines.flatMap { it.allSpongeUses }
+                            .firstOrNull { it.batchId == batchId }?.batchName.orEmpty()
                         names[name]?.let { p ->
                             // getPreparations no trae ingredientes: se lee la completa.
                             runCatching { preparationRepository.getPreparation(companyId, p.id) }.getOrNull()
@@ -5121,8 +5191,9 @@ class ProductionViewModel(
                         warnings.add("${line.productName}: peso crudo no definido — stock no descontado")
                         continue
                     }
-                    val sponge = spongePreparationMap[line.spongeBatchId]
-                    val usage = calculateLineConsumption(line, recipe, sponge)
+                    val usage = calculateLineConsumption(
+                        line, recipe, line.allSpongeUses.contributionGrams { spongePreparationMap[it] }
+                    )
                     if (usage.isEmpty()) {
                         warnings.add("${line.productName}: no se pudo calcular el consumo de insumos")
                         continue
@@ -5209,14 +5280,13 @@ class ProductionViewModel(
                         // La esponja ya bajó su harina/agua/levadura al hacerse: se le resta a la
                         // tanda igual que a la masa por % (antes el pan molde lo descontaba doble).
                         val spongeGramsById = HashMap<String, Double>()
-                        for (l in groupLines) {
-                            if (l.spongeGramsUsed <= 0.0) continue
-                            val sponge = spongePreparationMap[l.spongeBatchId]
+                        for (use in spongeUsesOf(groupLines)) {
+                            val sponge = spongePreparationMap[use.batchId]
                             if (sponge == null) {
-                                warnings.add("${l.productName}: no se pudo leer la esponja — se descontó la receta completa")
+                                warnings.add("${recipe.name}: no se pudo leer la esponja — su harina se descontó completa")
                                 continue
                             }
-                            sponge.contributionGrams(l.spongeGramsUsed).forEach { (id, g) ->
+                            sponge.contributionGrams(use.grams).forEach { (id, g) ->
                                 spongeGramsById[id] = (spongeGramsById[id] ?: 0.0) + g
                             }
                         }
@@ -5293,12 +5363,10 @@ class ProductionViewModel(
                     for (line in activeLines) {
                         // !spongeConsumed: si ya se descontó al confirmar en el detalle del
                         // lote (ver confirmSpongeForGroup), no se vuelve a descontar acá.
-                        if (line.spongeGramsUsed > 0.0 && line.spongeBatchId.isNotEmpty() && !line.spongeConsumed) {
+                        if (!line.spongeConsumed) line.allSpongeUses.forEach { use ->
                             launch {
                                 runCatching {
-                                    preparationBatchRepository.consumeFromBatch(
-                                        companyId, line.spongeBatchId, line.spongeGramsUsed
-                                    )
+                                    preparationBatchRepository.consumeFromBatch(companyId, use.batchId, use.grams)
                                 }.onFailure { warnings.add("${line.productName}: ${it.message}") }
                             }
                         }
@@ -6047,7 +6115,8 @@ class ProductionViewModel(
     private fun calculateLineConsumption(
         line: ProductionLotLine,
         recipe: Recipe,
-        sponge: Preparation?
+        /** Lo que ya trae la esponja, por insumo. */
+        spongeGramsById: Map<String, Double>
     ): Map<String, Double> {
         // Fallback al producto si la línea no tiene peso (lotes legacy con timing bug).
         val rawWeightGrams = effectiveRawWeightGrams(line) ?: return emptyMap()
@@ -6075,12 +6144,10 @@ class ProductionViewModel(
 
         // Restar el aporte de la esponja a la masa: por cada gramo de esponja usada, qué fracción
         // de cada ingrediente aporta = quantityPerBatch_i / batchWeightGrams.
-        if (sponge != null && line.spongeGramsUsed > 0.0) {
-            for ((ingredientId, gramsAportados) in sponge.contributionGrams(line.spongeGramsUsed)) {
-                val current = result[ingredientId] ?: 0.0
-                // Si la esponja aporta más de lo necesario, dejamos 0 (exceso aceptado).
-                result[ingredientId] = (current - gramsAportados).coerceAtLeast(0.0)
-            }
+        for ((ingredientId, gramsAportados) in spongeGramsById) {
+            val current = result[ingredientId] ?: 0.0
+            // Si la esponja aporta más de lo necesario, dejamos 0 (exceso aceptado).
+            result[ingredientId] = (current - gramsAportados).coerceAtLeast(0.0)
         }
         return result
     }

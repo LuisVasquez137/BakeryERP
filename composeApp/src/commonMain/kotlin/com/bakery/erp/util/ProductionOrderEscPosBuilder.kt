@@ -92,6 +92,11 @@ private fun printGroup(w: EscPosWriter, group: PrintMasaGroup, cols: Int) {
         return
     }
 
+    if (group.kneadLabel.isNotBlank()) {
+        w.bold(true); w.size(1, 2)
+        wrapToWidth(group.kneadLabel.uppercase(), cols).forEach { w.line(it) }
+        w.normalSize(); w.bold(false)
+    }
     val subtitle = buildString {
         append("${group.totalUnits} u")
         if (group.doughLb > 0.0) append(" - ${group.doughLb.fmt(1)} lb masa")

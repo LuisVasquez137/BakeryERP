@@ -49,6 +49,13 @@ data class Recipe(
      * Ver [orderBatchFor] en `model/BatchRecipe.kt`.
      */
     val orderByBatch: Boolean = false,
+    /**
+     * Por tanda: el panadero la prepara de una en una (3 quintales = la receta de 1, tres
+     * veces). Solo cambia cómo se lee la receta en el lote. Ver `model/KneadParts.kt`.
+     */
+    val kneadInParts: Boolean = false,
+    /** Igual, para recetas por peso: harina máxima por amasada, en gramos. `0` = de una vez. */
+    val maxKneadFlourGrams: Double = 0.0,
     val active: Boolean = true,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,

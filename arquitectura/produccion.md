@@ -720,6 +720,18 @@ manda hacer antes de que se acaben y las sucursales piden de lo que ya hay. Lóg
     Ahora, sin lote, busca la preparación DOUGH por `spongeBatchName`. Devolución con
     `functions/tools/fix-sponge-double-deduction-2026-11-25.js` (rehace el cierre, compara con el
     Kardex, tope = lo que traía la esponja, se salta lo que un conteo físico posterior ya absorbió).
+  - **Preparar por partes (15 dic 2026).** De 3 quintales el panadero hace tres amasadas de 1, así
+    que ve la receta de UNO. Se configura en la receta: `Recipe.kneadInParts` (por tanda, "Preparar
+    de una en una") o `Recipe.maxKneadFlourGrams` (por peso: 250 lb con máximo 100 → 100, 100, 50;
+    si el sobrante no llega al mínimo de la amasadora se reparte con la anterior). Lógica pura en
+    `model/KneadParts.kt` (`KneadPartsTest`), barra en `KneadPartsBar.kt`. **Solo cambia cómo se lee
+    la receta**: pedido, conteo, despacho y descuento van sobre el total. `kneadPartsDone` es guía
+    (escritura parcial `updateKneadPartsDone`), no bloquea el cierre.
+  - **Cada amasada lleva su propia esponja** (un lote de 64 lb por quintal): `ProductionLotLine.
+    spongeUses` (amasada, lote, gramos). `spongeBatchId/Name/GramsUsed/Consumed` quedan como total
+    para lotes viejos: leer con `allSpongeUses`/`spongeUsesOf`, escribir con `withSpongeUses`.
+    Si el lote de esponja trae para varios quintales, se propone solo lo de una receta.
+  - La tarjeta y la orden impresa dicen "3 QUINTALES" en grande (`kneadHeadlineForGroup`).
   La fila muestra "Hay 12 · mínimo 20" (`StockOrderInfo`, `loadStockOrderInfo`).
 - **Aviso en el Home** (`AlertTarget.STOCK_REPLENISHMENT`, permiso `MANAGE_PRODUCTION_LOTS`):
   "Toca hacer Pan molde — quedan 12 de 20 (Bombero)". Sin mínimo no avisa nunca.

@@ -40,6 +40,8 @@ data class PrintMasaGroup(
      * lleva de relleno: no tiene productos propios que contar.
      */
     val isFillingOnly: Boolean = false,
+    /** "3 quintales" o "3 amasadas: 100 + 100 + 50 lb de harina". Vacío = no aplica. */
+    val kneadLabel: String = "",
     val items: List<PrintProductLine> = emptyList()
 )
 
