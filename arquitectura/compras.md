@@ -589,3 +589,53 @@ Compra `a70400cd…` del 1 dic. Tres causas distintas, ninguna en el cálculo de
 - **Dato: producto duplicado.** "queso craft" (con presentación Dos Pinos ×3) y "Queso Craft La Granja 12 Rebanadas" (el que vende la caja, sin presentación, así que no aparece en la factura de Dos Pinos). Toda compra entra al duplicado y el conteo de la noche la da por merma "no aparece en físico" — en Bombero desde el 28 oct.
 - Reparación aplicada 2 dic 2026 con `functions/tools/fix-dos-pinos-democracia-2026-12-02.js` (respaldo `backup_dos_pinos_2026-12-02T17-51-41-154Z.json`): yogurt 125 g a 2, costos al precio pagado, presentación Dos Pinos pasada al queso real, duplicado desactivado y en 0 en Democracia y Bombero (decisión del dueño).
 - **Bug (2 dic 2026, huevos Bombero): en la vista ancha (≥600 dp, tableta) el precio editado solo llegaba a la línea al tocar ✓.** El subtotal de la fila ya leía el campo y mostraba el precio nuevo, pero el total y lo guardado seguían con el viejo. `IngredientTableRow` ahora manda la línea con cada tecla, como `IngredientPurchaseRow`. Compra `82787488…`: 4 medias cajas a Q160 (Q640) cuando la factura de Don Justo decía 2 cajas a Q310 (Q620).
+
+## "¿Es alguno de estos?" al crear desde la factura (11 dic 2026)
+
+Auditoría de productos de Sabropan: 7 productos de reventa repetidos ("salchicha pavo CAM" =
+"Salchichas Con Pavo Fud 500 Gr", "impack americano" = "Queso americano la villita 8 rodajas"…)
+y 13 insumos de cocina/planta dados de alta como producto de reventa (chuleta, pollo, torta de
+carne, leche en bolsa, polvo para hornear…), que salían en el conteo y se iban como MERMA. Todos
+nacieron en `AddSupplierResaleProductDialog` / `AddSupplierIngredientDialog`: el diálogo solo
+lista lo que el proveedor TODAVÍA no vende, así que si el artículo existía con otro proveedor o
+con otro nombre, la encargada no lo veía y lo creaba.
+
+- `findSimilarNames` (`model/ProductSearch.kt`): más flojo que el buscador del POS. Basta con que
+  la mitad de las palabras significativas se parezcan (sin números, unidades ni "de/con");
+  palabras de ≤4 letras solo iguales ("coca" ≠ "coco"), prefijo cuenta (plurales).
+- Al escribir el nombre nuevo sale `LookalikeWarning`: lo parecido de su mismo tipo se puede
+  elegir ("Es este" → queda como presentación de este proveedor); lo que ya es del proveedor o es
+  del OTRO tipo (insumo ↔ reventa) solo avisa. El botón pasa a "No es ninguno: crear".
+- La búsqueda de esos diálogos usa `searchProductsFuzzy` (perdona errores de letras).
+- Conteo de noche: un producto desactivado ya no se elige aunque le quede saldo
+  (`FirebaseBreadCountRepository.productCatalog`).
+- Datos: `functions/tools/fix-sabropan-products-2026-12-11.js` (respaldo
+  `backup_productos_sabropan_*`): uniones con AJUSTE de ida y vuelta, saldo de los "insumos" a cero
+  con AJUSTE (no MERMA), producto desactivado con "(unido)" / "(pasado a insumo)". La MERMA vieja
+  de esos insumos se queda en el Kardex.
+
+## Precio de suministros + historial y marcas de precio (11 dic 2026)
+
+- **Bug:** `savePurchase` actualizaba el precio de la presentación buscando el insumo solo en
+  `supplierIngredients` (materia prima); los suministros viven en `supplierSupplies`, así que su
+  precio quedaba congelado (Mayonesa Galón Q102.95 con factura a Q109.95). Ahora compara contra
+  `previousPackageCost` de la línea. `updatePurchaseFormatCost` ya no revive un formato borrado.
+- **`PurchaseLine.previousPackageCost`**: snapshot del precio del catálogo de esa presentación
+  ANTES de la factura (`withPreviousPrices`, cero lecturas). Al editar se arrastra de la línea
+  original (`carryPreviousPrices`): el catálogo ya trae el precio de esta misma factura.
+  `priceChange()` (±0.005) y `Purchase.priceChangedCount` (denormalizado por el repo).
+- **Marcas:** detalle de factura (aviso arriba + fila en `AccentSoft` + "Antes Q…" +
+  `PriceChangeChip`: subió = ATTENTION sólido, bajó = INFO), lista ("N precios cambiaron"),
+  formulario en tableta y teléfono.
+- **Historial:** `PurchaseRepository.getItemPriceHistory` (facturas por `itemIds` contains + una
+  línea por factura, solo al abrir) → `withPriceChanges()` compara cada compra con la anterior de
+  la misma presentación. `PriceHistoryDialog` vive en `PurchaseViewModel` y se abre tocando una
+  línea de la factura o desde el ícono de historial en la ficha del insumo/suministro y del
+  producto de reventa (permiso `RECEIVE_STOCK`).
+- Datos: `functions/tools/backfill-previous-prices-2026-12-11.js` (705 facturas, 578 líneas,
+  42 con cambio; 7 suministros con precio congelado corregidos; respaldo
+  `backup_supply_prices_2026-12-11T15-41-24-616Z.json`).
+- Corrección: la primera factura de un ítem no tenía con qué compararse en el backfill (el precio
+  anterior solo vivía en el catálogo). Para los 6 suministros congelados se tomó el precio del
+  respaldo (`fix-first-supply-previous-prices-2026-12-11.js`; Costilla omitida por error de
+  captura). Las facturas nuevas no tienen ese hueco: `withPreviousPrices` toma el catálogo.

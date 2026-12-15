@@ -74,6 +74,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bakery.erp.model.itemId
+import com.bakery.erp.model.itemName
 import com.bakery.erp.model.PurchaseKind
 import com.bakery.erp.model.Purchase
 import com.bakery.erp.model.isQuick
@@ -130,6 +132,7 @@ fun PurchaseListScreen(
     var filtersExpanded by rememberSaveable { mutableStateOf(false) }
     // El panel lateral (pantalla ancha) cobra la celebración aquí; en teléfono la da el detalle.
     var wideLayout by remember { mutableStateOf(false) }
+    state.priceHistory?.let { PriceHistoryDialog(it) { viewModel.closePriceHistory() } }
 
     // Escucha en vivo mientras la lista está en pantalla; al salir se suelta.
     DisposableEffect(companyId, currentUser) {
@@ -472,6 +475,12 @@ fun PurchaseListScreen(
                                 when {
                                     state.isDetailLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                                     state.selectedPurchase != null -> PurchaseDetailContent(
+                                        onShowPriceHistory = { line ->
+                                            viewModel.openPriceHistory(
+                                                companyId, line.itemId, line.itemName,
+                                                isProduct = line.lineKind == com.bakery.erp.model.PurchaseLineKind.RESALE_PRODUCT
+                                            )
+                                        },
                                         imageByProductId = remember(state.allResaleProducts) {
                                             resaleImagesByProductId(state.allResaleProducts)
                                         },
@@ -675,6 +684,17 @@ private fun WiderSearchNotice(count: Int, onExpand: () -> Unit) {
     }
 }
 
+/** "2 precios cambiaron": la factura que hay que revisar cuando el proveedor viene a cobrar. */
+@Composable
+private fun PriceChangedChip(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    BrandChip(
+        if (count == 1) "1 precio cambió" else "$count precios cambiaron",
+        ChipTone.ATTENTION,
+        modifier = modifier
+    )
+}
+
 @Composable
 private fun PurchaseCard(purchase: Purchase, now: Long, onClick: () -> Unit, onPhotoClick: () -> Unit) {
     val status = purchase.displayStatus(now)
@@ -713,6 +733,7 @@ private fun PurchaseCard(purchase: Purchase, now: Long, onClick: () -> Unit, onP
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
                     )
+                    PriceChangedChip(purchase.priceChangedCount, Modifier.padding(top = 4.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(horizontalAlignment = Alignment.End) {
@@ -863,6 +884,7 @@ private fun PurchaseTableRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            PriceChangedChip(purchase.priceChangedCount, Modifier.padding(top = 2.dp))
             purchase.dueNote(now)?.let {
                 Text(
                     text = it,

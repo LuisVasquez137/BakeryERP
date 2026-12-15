@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -108,7 +109,9 @@ fun IngredientDetailScreen(
     onNavigateBack: () -> Unit,
     onNavigateToEdit: (ingredientId: String) -> Unit,
     authViewModel: AuthViewModel,
-    viewModel: IngredientViewModel
+    viewModel: IngredientViewModel,
+    /** Historial de precios de sus facturas. null = no se ofrece (sin permiso de compras). */
+    onShowPriceHistory: ((ingredientId: String, name: String) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     val authState by authViewModel.uiState.collectAsState()
@@ -173,6 +176,11 @@ fun IngredientDetailScreen(
                     }
                 },
                 actions = {
+                    if (onShowPriceHistory != null && ingredient != null) {
+                        IconButton(onClick = { onShowPriceHistory(ingredient.id, ingredient.name) }) {
+                            Icon(Icons.Default.History, contentDescription = "Historial de precios")
+                        }
+                    }
                     IconButton(onClick = { ingredient?.let { onNavigateToEdit(it.id) } }) {
                         Icon(Icons.Default.Edit, contentDescription = "Editar")
                     }

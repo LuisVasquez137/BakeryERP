@@ -5,8 +5,10 @@ import com.bakery.erp.model.PURCHASE_BALANCE_EPSILON
 import com.bakery.erp.domain.report.PurchaseSummary
 import com.bakery.erp.domain.report.aggregatePurchases
 import com.bakery.erp.model.CostCenter
+import com.bakery.erp.model.PriceHistoryEntry
 import com.bakery.erp.model.Purchase
 import com.bakery.erp.model.amountSplit
+import com.bakery.erp.model.priceChangedCount
 import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.PurchaseKind
 import com.bakery.erp.model.PurchaseLineKind
@@ -26,6 +28,9 @@ import dev.gitlive.firebase.firestore.toMilliseconds
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 class FirebasePurchaseRepository(
     private val firestore: FirebaseFirestore
@@ -91,6 +96,7 @@ class FirebasePurchaseRepository(
             itemIds = lines.map { it.itemId }.filter { it.isNotEmpty() }.distinct(),
             itemNames = lines.map { it.itemName }.filter { it.isNotEmpty() }.distinct(),
             lineKinds = lines.kindsPresent(),
+            priceChangedCount = lines.priceChangedCount(),
             nearestExpiryDate = lines.nearestExpiry(),
             nearestExpiryItemName = lines.nearestExpiryLine()?.itemName.orEmpty()
         )
@@ -116,6 +122,7 @@ class FirebasePurchaseRepository(
                 itemIds = lines.map { it.itemId }.filter { it.isNotEmpty() }.distinct(),
                 itemNames = lines.map { it.itemName }.filter { it.isNotEmpty() }.distinct(),
                 lineKinds = lines.kindsPresent(),
+                priceChangedCount = lines.priceChangedCount(),
                 nearestExpiryDate = lines.nearestExpiry(),
                 nearestExpiryItemName = lines.nearestExpiryLine()?.itemName.orEmpty()
             ).toPurchaseMap()
@@ -132,6 +139,28 @@ class FirebasePurchaseRepository(
 
     override suspend fun getLines(companyId: String, purchaseId: String): List<PurchaseLine> =
         linesCol(companyId, purchaseId).get().documents.map { it.toPurchaseLine() }
+
+    override suspend fun getItemPriceHistory(
+        companyId: String,
+        itemId: String,
+        isProduct: Boolean,
+        limit: Int
+    ): List<PriceHistoryEntry> = coroutineScope {
+        val purchases = col(companyId).where { "itemIds" contains itemId }.get().documents
+            .mapNotNull { runCatching { it.toPurchase() }.getOrNull() }
+            .sortedByDescending { it.date }
+            .take(limit)
+        val field = if (isProduct) "productId" else "ingredientId"
+        purchases.map { p ->
+            async {
+                runCatching { linesCol(companyId, p.id).where { field equalTo itemId }.get().documents }
+                    .getOrElse { emptyList() }
+                    .map { it.toPurchaseLine() }
+                    .filter { it.itemId == itemId }
+                    .map { PriceHistoryEntry(p.id, p.date, p.supplierName, p.branchName, it) }
+            }
+        }.awaitAll().flatten()
+    }
 
     override suspend fun updatePurchaseStatus(companyId: String, purchaseId: String, newStatus: String) {
         col(companyId).document(purchaseId).update(firestoreSafeOf("status" to newStatus))
@@ -256,6 +285,7 @@ class FirebasePurchaseRepository(
         "itemIds" to itemIds,
         "itemNames" to itemNames,
         "lineKinds" to lineKinds,
+        "priceChangedCount" to priceChangedCount,
         "kind" to kind,
         "paidFrom" to paidFrom,
         "paidFromAccountId" to paidFromAccountId,
@@ -275,6 +305,7 @@ class FirebasePurchaseRepository(
         "unitCost" to unitCost,
         "packageCost" to packageCost,
         "formatId" to formatId,
+        "previousPackageCost" to previousPackageCost,
         "brand" to brand,
         "lineKind" to lineKind,
         "productId" to productId,
@@ -341,6 +372,7 @@ class FirebasePurchaseRepository(
         itemIds = runCatching { get<List<String>?>("itemIds") }.getOrNull().orEmpty(),
         itemNames = runCatching { get<List<String>?>("itemNames") }.getOrNull().orEmpty(),
         lineKinds = runCatching { get<List<String>?>("lineKinds") }.getOrNull().orEmpty(),
+        priceChangedCount = runCatching { get<Long?>("priceChangedCount")?.toInt() }.getOrNull() ?: 0,
         // Las compras anteriores a la compra rápida son todas facturas.
         kind = runCatching { get<String?>("kind") }.getOrNull() ?: PurchaseKind.INVOICE,
         // Ausentes en las compras anteriores a la atribución de caja: quedan vacías, que es
@@ -363,6 +395,7 @@ class FirebasePurchaseRepository(
         unitCost = readDouble("unitCost"),
         packageCost = readDouble("packageCost"),
         formatId = get<String?>("formatId") ?: "",
+        previousPackageCost = readDouble("previousPackageCost"),
         brand = runCatching { get<String?>("brand") }.getOrNull() ?: "",
         lineKind = get<String?>("lineKind") ?: PurchaseLineKind.INGREDIENT,
         productId = get<String?>("productId") ?: "",
@@ -395,8 +428,10 @@ class FirebasePurchaseRepository(
         createdAt = readMillis("createdAt")
     )
 
+    // Un número redondo escrito desde un script (Q102) llega como entero, no como Double.
     private fun DocumentSnapshot.readDouble(field: String): Double =
-        runCatching { get<Double?>(field) }.getOrNull() ?: 0.0
+        runCatching { get<Double?>(field) }.getOrNull()
+            ?: runCatching { get<Long?>(field)?.toDouble() }.getOrNull() ?: 0.0
 
     private fun DocumentSnapshot.readMillis(field: String): Long =
         runCatching { get<Timestamp?>(field)?.toMilliseconds()?.toLong() }.getOrNull()

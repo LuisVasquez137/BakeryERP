@@ -62,6 +62,7 @@ import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.CostCenter
 import com.bakery.erp.model.withExpenseCostCenter
 import com.bakery.erp.model.draftKey
+import com.bakery.erp.model.withPriceChanges
 import com.bakery.erp.model.PurchaseLineKind
 import com.bakery.erp.model.PurchasePayment
 import com.bakery.erp.model.PurchasePeriod
@@ -96,7 +97,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Historial de precios abierto de un ítem (insumo, suministro o reventa). */
+data class PriceHistoryUi(
+    val itemName: String,
+    val isLoading: Boolean = true,
+    val rows: List<com.bakery.erp.model.PriceHistoryRow> = emptyList(),
+    val error: String? = null
+)
+
 data class PurchaseUiState(
+    /** null = cerrado. Lo abre la factura, la ficha del insumo o la del producto. */
+    val priceHistory: PriceHistoryUi? = null,
     // Lista
     val purchases: List<Purchase> = emptyList(),
     /** Cuentas de banco que pagan proveedores. Vacío = la empresa no las dio de alta. */
@@ -739,7 +750,10 @@ class PurchaseViewModel(
             // que ya lo era, el nombre guardado es el que sigue valiendo si no se tocó nada.
             val supplierLabel = supplier?.company
                 ?: _uiState.value.occasionalSupplierName.trim().ifEmpty { original.supplierName }
-            val newLines = _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter, lineCostCenters)
+            val newLines = carryPreviousPrices(
+                _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter, lineCostCenters),
+                _uiState.value.editingOriginalLines
+            )
             if (newLines.isEmpty()) {
                 _uiState.update { it.copy(error = "La compra debe llevar al menos una línea") }
                 return@launch
@@ -2000,7 +2014,9 @@ class PurchaseViewModel(
             // Lo que no puede es no haber ninguno — la factura tiene que decir de quién es.
             val supplierLabel = supplier?.company
                 ?: _uiState.value.occasionalSupplierName.trim().ifEmpty { return@launch }
-            val lines = _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter, lineCostCenters)
+            val lines = withPreviousPrices(
+                _uiState.value.draftLines.withExpenseCostCenter(expenseCostCenter, lineCostCenters)
+            )
             if (lines.isEmpty()) return@launch
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {
@@ -2066,9 +2082,11 @@ class PurchaseViewModel(
                     // insumo: su precio lo actualiza `syncResaleFormatPrices`.
                     if (line.productId.isNotEmpty()) return@forEach
                     if (line.formatId.isEmpty() || line.packageCost <= 0) return@forEach
-                    val ingredient = _uiState.value.supplierIngredients.find { it.id == line.ingredientId }
-                    val originalFormat = ingredient?.purchaseFormats?.find { it.id == line.formatId }
-                    if (originalFormat != null && originalFormat.packageCost != line.packageCost) {
+                    // Los suministros viven en `supplierSupplies`, no en `supplierIngredients`:
+                    // buscarlos solo en la materia prima dejaba su precio congelado (Mayonesa
+                    // Galón, Bombero, 11 dic: factura a Q109.95, catálogo seguía en Q102.95).
+                    // El precio anterior ya viene en la línea (`withPreviousPrices`).
+                    if (line.previousPackageCost != line.packageCost) {
                         runCatching {
                             ingredientRepository.updatePurchaseFormatCost(
                                 companyId, line.ingredientId, line.formatId, line.packageCost
@@ -2124,6 +2142,41 @@ class PurchaseViewModel(
             }
         }
     }
+
+    /**
+     * Estampa en cada línea el precio que tenía su presentación en el catálogo ANTES de esta
+     * factura, que es el de la compra anterior (el catálogo se actualiza con cada factura).
+     * Se lee de lo que ya está en memoria: cero lecturas. Los catálogos completos van primero
+     * para que los del proveedor —escuchados en vivo— ganen si difieren.
+     */
+    private fun withPreviousPrices(lines: List<PurchaseLine>): List<PurchaseLine> {
+        val st = _uiState.value
+        val ingredientPrices = (st.allIngredients + st.supplierSupplies + st.supplierIngredients)
+            .flatMap { ing -> ing.purchaseFormats.map { (ing.id to it.id) to it.packageCost } }
+            .toMap()
+        val productPrices = (st.allResaleProducts + st.supplierResaleProducts)
+            .flatMap { p -> p.purchaseFormats.map { (p.id to it.id) to it.packageCost } }
+            .toMap()
+        return lines.map { line ->
+            if (line.formatId.isEmpty() || line.previousPackageCost > 0.0) return@map line
+            // Una línea con producto detrás (la leche que entra como insumo) trae el formato
+            // del PRODUCTO.
+            val previous = if (line.productId.isNotEmpty()) productPrices[line.productId to line.formatId]
+                           else ingredientPrices[line.ingredientId to line.formatId]
+            line.copy(previousPackageCost = previous ?: 0.0)
+        }
+    }
+
+    /**
+     * Al corregir una factura el catálogo ya tiene SU precio: compararla contra él borraría la
+     * marca de cambio. Se arrastra el precio anterior que la línea traía de cuando se registró.
+     */
+    private fun carryPreviousPrices(newLines: List<PurchaseLine>, oldLines: List<PurchaseLine>): List<PurchaseLine> =
+        newLines.map { line ->
+            if (line.previousPackageCost > 0.0) return@map line
+            val old = oldLines.firstOrNull { it.draftKey() == line.draftKey() && it.formatId == line.formatId }
+            line.copy(previousPackageCost = old?.previousPackageCost ?: 0.0)
+        }
 
     /** Escribe el precio pagado en las presentaciones de reventa que cambiaron. Nunca lanza. */
     private suspend fun syncResaleFormatPrices(companyId: String, lines: List<PurchaseLine>) {
@@ -2641,6 +2694,34 @@ class PurchaseViewModel(
                 .onFailure { err -> _uiState.update { s -> s.copy(error = err.message ?: "Error al actualizar el estado") } }
         }
     }
+
+    /**
+     * Abre el historial de precios de un ítem. Lecturas: las facturas que lo traen (por
+     * `itemIds`) y una línea por factura, solo al abrirlo.
+     */
+    fun openPriceHistory(companyId: String, itemId: String, itemName: String, isProduct: Boolean) {
+        if (itemId.isEmpty()) return
+        _uiState.update { it.copy(priceHistory = PriceHistoryUi(itemName = itemName)) }
+        viewModelScope.launch {
+            runCatching { purchaseRepository.getItemPriceHistory(companyId, itemId, isProduct) }
+                .onSuccess { entries ->
+                    _uiState.update { st ->
+                        st.copy(priceHistory = st.priceHistory?.copy(
+                            isLoading = false, rows = entries.withPriceChanges()
+                        ))
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { st ->
+                        st.copy(priceHistory = st.priceHistory?.copy(
+                            isLoading = false, error = err.message ?: "No se pudo cargar el historial"
+                        ))
+                    }
+                }
+        }
+    }
+
+    fun closePriceHistory() { _uiState.update { it.copy(priceHistory = null) } }
 
     fun clearError() { _uiState.update { it.copy(error = null) } }
 

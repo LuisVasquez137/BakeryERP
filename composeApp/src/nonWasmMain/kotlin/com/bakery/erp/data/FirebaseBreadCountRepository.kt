@@ -287,8 +287,11 @@ class FirebaseBreadCountRepository(
                 d.id to (runCatching { d.get<Double?>("salePrice") }.getOrNull()
                     ?: runCatching { d.get<Long?>("salePrice")?.toDouble() }.getOrNull() ?: 0.0)
             },
+            // Desactivado tampoco se cuenta: los insumos de cocina que estaban como producto
+            // (auditoría Sabropan 11 dic) salían en el conteo mientras les quedara saldo.
             withoutOwnStockIds = docs.filter { d ->
-                !runCatching { d.get<String?>("linkedIngredientId") }.getOrNull().isNullOrBlank() ||
+                runCatching { d.get<Boolean?>("active") }.getOrNull() == false ||
+                    !runCatching { d.get<String?>("linkedIngredientId") }.getOrNull().isNullOrBlank() ||
                     !runCatching { d.get<String?>("stockFromProductId") }.getOrNull().isNullOrBlank()
             }.map { it.id }.toSet()
         )

@@ -467,6 +467,8 @@ class FirebaseIngredientRepository(
     ) {
         val docRef = formatCol(companyId, ingredientId).document(formatId)
         val snap = runCatching { docRef.get() }.getOrNull() ?: return
+        // Una presentación que ya no existe no se revive como documento vacío.
+        if (!snap.exists) return
         docRef.set(mapOf(
             "id" to formatId,
             "description" to (runCatching { snap.get<String?>("description") }.getOrNull() ?: ""),

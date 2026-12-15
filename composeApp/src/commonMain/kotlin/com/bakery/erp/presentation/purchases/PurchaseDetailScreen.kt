@@ -3,6 +3,7 @@ package com.bakery.erp.presentation.purchases
 import com.bakery.erp.util.toDecimalOrNull
 import com.bakery.erp.ui.BrandTopAppBar
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +88,9 @@ import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.ui.ProductImage
 import com.bakery.erp.ui.ZoomableImageDialog
 import com.bakery.erp.ui.theme.BrandColors
+import com.bakery.erp.model.PurchaseLineKind
+import com.bakery.erp.model.itemId
+import com.bakery.erp.model.priceChange
 import com.bakery.erp.util.fmt
 import com.bakery.erp.util.fmtTrim
 import com.bakery.erp.util.fmtMoney
@@ -123,6 +127,7 @@ fun PurchaseDetailScreen(
     }
     // Si se sale a mitad de la celebración (atrás), no queda colgada para la lista.
     DisposableEffect(Unit) { onDispose { viewModel.finishSettledCelebration() } }
+    state.priceHistory?.let { PriceHistoryDialog(it) { viewModel.closePriceHistory() } }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -161,6 +166,12 @@ fun PurchaseDetailScreen(
             when {
                 state.isDetailLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 state.selectedPurchase != null -> PurchaseDetailContent(
+                    onShowPriceHistory = { line ->
+                        viewModel.openPriceHistory(
+                            companyId, line.itemId, line.itemName,
+                            isProduct = line.lineKind == PurchaseLineKind.RESALE_PRODUCT
+                        )
+                    },
                     purchase = state.selectedPurchase!!,
                     lines = state.selectedPurchaseLines,
                     payments = state.selectedPurchasePayments,
@@ -285,7 +296,9 @@ internal fun PurchaseDetailContent(
     /** Solo lo manda el panel lateral de la lista; la pantalla completa edita desde su TopAppBar. */
     onEdit: (() -> Unit)? = null,
     /** productId → foto. Vacío cuando el catálogo todavía no se leyó, y la fila sale sin foto. */
-    imageByProductId: Map<String, String> = emptyMap()
+    imageByProductId: Map<String, String> = emptyMap(),
+    /** Tocar una línea abre el historial de precios de su ítem. null = no se puede abrir. */
+    onShowPriceHistory: ((PurchaseLine) -> Unit)? = null
 ) {
     val now = remember(purchase.id) { Clock.System.now().toEpochMilliseconds() }
     val total = if (purchase.totalAmount > 0.0) purchase.totalAmount else lines.purchaseTotal()
@@ -659,8 +672,31 @@ internal fun PurchaseDetailContent(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                // Cuando el proveedor viene a cobrar: lo que cambió contra la compra anterior,
+                // arriba y en naranja, antes que el detalle completo.
+                val changed = lines.count { it.priceChange() != null }
+                if (changed > 0) {
+                    Surface(
+                        color = BrandColors.AccentSoft,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (changed == 1) "1 precio distinto a la compra anterior: revisalo antes de pagar."
+                            else "$changed precios distintos a la compra anterior: revisalos antes de pagar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.Primary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 lines.forEachIndexed { index, line ->
-                    PurchaseLineRow(line, imageByProductId[line.productId])
+                    PurchaseLineRow(
+                        line, imageByProductId[line.productId],
+                        onShowHistory = onShowPriceHistory?.takeIf { line.itemId.isNotEmpty() }?.let { cb -> { cb(line) } }
+                    )
                     if (index < lines.lastIndex) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 6.dp),
@@ -999,14 +1035,27 @@ private fun DetailRow(label: String, value: String) {
 }
 
 @Composable
-private fun PurchaseLineRow(line: PurchaseLine, imageUrl: String? = null) {
+private fun PurchaseLineRow(
+    line: PurchaseLine,
+    imageUrl: String? = null,
+    onShowHistory: (() -> Unit)? = null
+) {
     // Quien recibe compara la caja contra el renglón: la miniatura dice "es de esta marca" y
     // la grande dice "es este sabor y este tamaño".
     var zoomed by remember { mutableStateOf(false) }
     if (zoomed && !imageUrl.isNullOrBlank()) {
         ZoomableImageDialog(imageUrl = imageUrl, title = line.itemName, onDismiss = { zoomed = false })
     }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val change = line.priceChange()
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .then(if (onShowHistory != null) Modifier.clickable { onShowHistory() } else Modifier)
+            .then(
+                if (change != null) Modifier.background(BrandColors.AccentSoft, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp)
+                else Modifier
+            )
+            .padding(vertical = 4.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Solo la reventa tiene foto: el `Ingredient` no guarda imagen, y una harina se
             // reconoce por el nombre del saco. Sin foto no se dibuja nada —un recuadro gris
@@ -1024,6 +1073,13 @@ private fun PurchaseLineRow(line: PurchaseLine, imageUrl: String? = null) {
             }
             Column(Modifier.weight(1f)) {
                 Text(line.itemName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (onShowHistory != null) {
+                    Text(
+                        "Ver historial de precios",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandColors.Primary
+                    )
+                }
                 if (line.packageDescription.isNotEmpty() || line.brand.isNotEmpty()) {
                     Text(listOf(line.brand, line.packageDescription).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1058,8 +1114,17 @@ private fun PurchaseLineRow(line: PurchaseLine, imageUrl: String? = null) {
                         Text(
                             text = "Q ${line.packageCost.fmt(2)} / u.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                            color = if (change != null) BrandColors.Primary else MaterialTheme.colorScheme.outline,
+                            fontWeight = if (change != null) FontWeight.SemiBold else FontWeight.Normal
                         )
+                    }
+                    if (change != null) {
+                        Text(
+                            text = "Antes Q ${line.previousPackageCost.fmt(2)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrandColors.MutedSlate
+                        )
+                        PriceChangeChip(change)
                     }
                     Text(
                         text = "Q ${lineTotal.fmt(2)}",

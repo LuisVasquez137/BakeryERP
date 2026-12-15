@@ -2,6 +2,7 @@ package com.bakery.erp.domain
 
 import kotlinx.coroutines.flow.flow
 import com.bakery.erp.domain.report.PurchaseSummary
+import com.bakery.erp.model.PriceHistoryEntry
 import com.bakery.erp.model.Purchase
 import com.bakery.erp.model.PurchaseLine
 import com.bakery.erp.model.PurchasePayment
@@ -29,6 +30,19 @@ interface PurchaseRepository {
     suspend fun getPurchase(companyId: String, purchaseId: String): Purchase?
     suspend fun savePurchase(companyId: String, purchase: Purchase, lines: List<PurchaseLine>)
     suspend fun getLines(companyId: String, purchaseId: String): List<PurchaseLine>
+
+    /**
+     * Las últimas [limit] compras de un ítem con su línea, para el historial de precios. Busca
+     * por `itemIds` del encabezado (sin leer la colección entera) y de cada factura lee solo la
+     * línea de ese ítem. [isProduct]: el ítem es un producto de reventa (`productId`), si no un
+     * insumo o suministro (`ingredientId`).
+     */
+    suspend fun getItemPriceHistory(
+        companyId: String,
+        itemId: String,
+        isProduct: Boolean,
+        limit: Int = 40
+    ): List<PriceHistoryEntry>
 
     /**
      * Reemplaza encabezado y líneas de una compra ya registrada. NO toca inventario: la

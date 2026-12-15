@@ -987,8 +987,12 @@ fun AppNavigation(
                 onNavigateToEdit = { id -> navController.navigate(Screen.ProductForm.route(id)) },
                 authViewModel = viewModel,
                 viewModel = productViewModel,
-                priceListViewModel = priceListViewModel
+                priceListViewModel = priceListViewModel,
+                onShowPriceHistory = if (state.user?.hasPermission(Permission.RECEIVE_STOCK) == true) {
+                    { id, name -> purchaseViewModel.openPriceHistory(state.user?.orgId.orEmpty(), id, name, isProduct = true) }
+                } else null
             )
+            PriceHistoryHost(purchaseViewModel)
         }
         composable(
             route = Screen.ProductForm.route,
@@ -1032,8 +1036,12 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToEdit = { id -> navController.navigate(Screen.IngredientForm.route(id)) },
                 authViewModel = viewModel,
-                viewModel = ingredientViewModel
+                viewModel = ingredientViewModel,
+                onShowPriceHistory = if (state.user?.hasPermission(Permission.RECEIVE_STOCK) == true) {
+                    { id, name -> purchaseViewModel.openPriceHistory(state.user?.orgId.orEmpty(), id, name, isProduct = false) }
+                } else null
             )
+            PriceHistoryHost(purchaseViewModel)
         }
         composable(
             route = Screen.IngredientForm.route,
@@ -3233,5 +3241,14 @@ private fun rememberPitaColors(
     }
     return androidx.compose.runtime.remember(products) {
         products.filter { it.pitaColor.isNotEmpty() }.associate { it.id to it.pitaColor }
+    }
+}
+
+/** Historial de precios abierto desde una ficha (insumo o producto): vive en el de compras. */
+@androidx.compose.runtime.Composable
+private fun PriceHistoryHost(purchaseViewModel: com.bakery.erp.presentation.purchases.PurchaseViewModel) {
+    val st by purchaseViewModel.uiState.collectAsState()
+    st.priceHistory?.let {
+        com.bakery.erp.presentation.purchases.PriceHistoryDialog(it) { purchaseViewModel.closePriceHistory() }
     }
 }

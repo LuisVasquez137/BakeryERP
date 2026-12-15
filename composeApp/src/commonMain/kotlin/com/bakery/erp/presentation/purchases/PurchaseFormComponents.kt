@@ -81,6 +81,8 @@ import com.bakery.erp.model.PurchaseStatus
 import com.bakery.erp.model.Supplier
 import com.bakery.erp.model.TaxBreakdown
 import com.bakery.erp.model.largestUnit
+import com.bakery.erp.model.findSimilarNames
+import com.bakery.erp.model.searchProductsFuzzy
 import com.bakery.erp.ui.theme.BrandColors
 import com.bakery.erp.util.fmt
 import com.bakery.erp.util.fmtMoney
@@ -447,6 +449,73 @@ internal fun PurchaseTotalsBar(
     }
 }
 
+// ── "¿Es alguno de estos?" antes de crear algo nuevo ──────────────────────────
+
+/** Algo del catálogo con nombre parecido a lo que se está por crear. */
+internal data class CatalogLookalike(
+    val name: String,
+    val note: String,
+    /** null = solo avisa: desde este diálogo no se puede elegir (es de otro tipo, o ya está). */
+    val onPick: (() -> Unit)?
+)
+
+/**
+ * Auditoría Sabropan 11 dic: siete productos repetidos y doce insumos de cocina dados de alta
+ * como productos de reventa, todos creados desde la factura. Crear sigue siendo posible, pero
+ * primero se ve lo parecido que ya existe, aunque el nombre no sea igual.
+ */
+@Composable
+internal fun LookalikeWarning(items: List<CatalogLookalike>) {
+    if (items.isEmpty()) return
+    Surface(
+        color = BrandColors.AccentSoft,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "¿Es alguno de estos?",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = BrandColors.Primary
+            )
+            Text(
+                "Ya hay en el catálogo algo con nombre parecido. Si es lo mismo, elegilo: " +
+                    "crear otro parte el inventario en dos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = BrandColors.Primary
+            )
+            items.forEach { item ->
+                val pick = item.onPick
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .then(if (pick != null) Modifier.clickable { pick() } else Modifier)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = BrandColors.TextSlate
+                        )
+                        Text(item.note, style = MaterialTheme.typography.labelSmall, color = BrandColors.MutedSlate)
+                    }
+                    if (pick != null) {
+                        Text(
+                            "Es este",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.Primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ── Alta de un insumo que el proveedor todavía no tiene asociado ─────────────
 
 /**
@@ -468,7 +537,11 @@ internal fun AddSupplierIngredientDialog(
     onDismiss: () -> Unit,
     onConfirm: (Ingredient, String, String, Double, Double) -> Unit,
     /** nombre, uso, unidad base, categoría, lleva conteo, presentación, cuántas, precio. */
-    onCreate: (String, IngredientUsage, String, String, Boolean, String, Double, Double) -> Unit
+    onCreate: (String, IngredientUsage, String, String, Boolean, String, Double, Double) -> Unit,
+    /** Todo el catálogo de insumos (también los que ya son de este proveedor), para "¿Es alguno de estos?". */
+    allIngredients: List<Ingredient> = candidates,
+    /** Productos de reventa: un "insumo" nuevo puede ser uno de ellos con otro nombre. */
+    resaleProducts: List<Product> = emptyList()
 ) {
     var search by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Ingredient?>(null) }
@@ -489,7 +562,26 @@ internal fun AddSupplierIngredientDialog(
 
     val shown = remember(candidates, search) {
         if (search.isBlank()) candidates.take(30)
-        else candidates.filter { it.name.contains(search.trim(), ignoreCase = true) }.take(30)
+        else searchProductsFuzzy(candidates, search) { it.name }.let { it.exact + it.similar }.take(30)
+    }
+    val lookalikes = remember(newName, creating, candidates, allIngredients, resaleProducts) {
+        if (!creating || newName.trim().length < 3) emptyList()
+        else {
+            val pickable = candidates.mapTo(HashSet()) { it.id }
+            findSimilarNames(allIngredients.distinctBy { it.id }, newName) { it.name }.map { ing ->
+                if (ing.id in pickable) CatalogLookalike(
+                    ing.name,
+                    "Insumo${if (ing.category.isNotBlank()) " · ${ing.category}" else ""} · se le agrega la presentación de $supplierName"
+                ) {
+                    selected = ing
+                    unit = largestUnit(ing.allowedUnits)
+                    creating = false
+                }
+                else CatalogLookalike(ing.name, "Ya es de $supplierName: está en la lista de la factura", null)
+            } + findSimilarNames(resaleProducts, newName, limit = 3) { it.name }.map { p ->
+                CatalogLookalike(p.name, "Es producto de reventa: agregalo en la sección de reventa", null)
+            }
+        }.take(6)
     }
     val units = selected?.allowedUnits ?: emptyList()
     val cost = packageCost.toDecimalOrNull() ?: 0.0
@@ -530,6 +622,7 @@ internal fun AddSupplierIngredientDialog(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    LookalikeWarning(lookalikes)
                     if (usesSupplies) {
                         Text("¿Para qué es?", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -769,7 +862,7 @@ internal fun AddSupplierIngredientDialog(
                             )
                         },
                         enabled = canCreate
-                    ) { Text("Crear y agregar") }
+                    ) { Text(if (lookalikes.isEmpty()) "Crear y agregar" else "No es ninguno: crear") }
                 }
                 current != null -> TextButton(
                     onClick = { onConfirm(current, description, unit, perPackage, cost) },
@@ -805,7 +898,11 @@ internal fun AddSupplierResaleProductDialog(
     onDismiss: () -> Unit,
     onConfirm: (Product, String, Double, Double, String) -> Unit,
     /** nombre, unidad de venta, precio de venta, presentación, cuántas trae, precio, nombre en factura. */
-    onCreate: (String, String, Double, String, Double, Double, String) -> Unit
+    onCreate: (String, String, Double, String, Double, Double, String) -> Unit,
+    /** Todos los de reventa (también los que ya son de este proveedor), para "¿Es alguno de estos?". */
+    allProducts: List<Product> = candidates,
+    /** Insumos: lo de cocina o planta no es producto de reventa (chuleta, pollo, leche). */
+    ingredients: List<Ingredient> = emptyList()
 ) {
     var search by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(preselected) }
@@ -821,7 +918,24 @@ internal fun AddSupplierResaleProductDialog(
 
     val shown = remember(candidates, search) {
         if (search.isBlank()) candidates.take(30)
-        else candidates.filter { it.name.contains(search.trim(), ignoreCase = true) }.take(30)
+        else searchProductsFuzzy(candidates, search) { it.name }.let { it.exact + it.similar }.take(30)
+    }
+    val lookalikes = remember(newName, creating, candidates, allProducts, ingredients) {
+        if (!creating || newName.trim().length < 3) emptyList()
+        else {
+            val pickable = candidates.mapTo(HashSet()) { it.id }
+            findSimilarNames(allProducts.distinctBy { it.id }, newName) { it.name }.map { p ->
+                if (p.id in pickable) CatalogLookalike(
+                    p.name, "Producto de reventa · se le agrega la presentación de $supplierName"
+                ) {
+                    selected = p
+                    creating = false
+                }
+                else CatalogLookalike(p.name, "Ya es de $supplierName: está en la lista de la factura", null)
+            } + findSimilarNames(ingredients, newName, limit = 3) { it.name }.map { ing ->
+                CatalogLookalike(ing.name, "Es un insumo: no se vende en caja, agregalo en la sección de insumos", null)
+            }
+        }.take(6)
     }
     val perPackage = unitsPerPackage.toDecimalOrNull() ?: 0.0
     val cost = packageCost.toDecimalOrNull() ?: 0.0
@@ -858,6 +972,7 @@ internal fun AddSupplierResaleProductDialog(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    LookalikeWarning(lookalikes)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = newSaleUnit,
@@ -998,7 +1113,7 @@ internal fun AddSupplierResaleProductDialog(
                             )
                         },
                         enabled = canCreate
-                    ) { Text("Crear y agregar") }
+                    ) { Text(if (lookalikes.isEmpty()) "Crear y agregar" else "No es ninguno: crear") }
                 }
                 current != null -> TextButton(
                     onClick = { onConfirm(current, description, perPackage, cost, supplierItemName.trim()) },

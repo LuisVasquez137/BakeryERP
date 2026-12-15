@@ -51,6 +51,54 @@ internal fun productMatchScore(name: String, queryWords: List<String>): Int? {
     return total
 }
 
+/**
+ * Lo del catálogo que se parece a [name], para preguntar "¿Es alguno de estos?" antes de dar de
+ * alta algo nuevo. Auditoría Sabropan 11 dic: "salchicha pavo CAM" ya existía como "Salchichas
+ * Con Pavo Fud 500 Gr", "impack americano" como "Queso americano la villita 8 rodajas", y cada
+ * par partía el inventario en dos.
+ *
+ * Más flojo que [searchProductsFuzzy] (que exige TODAS las palabras): basta con que la mitad de
+ * las palabras que dicen algo del nombre nuevo se parezca a alguna del otro. No cuentan números,
+ * unidades ("400gr", "ml") ni "de/con/la". Parecido = igual, una es el comienzo de la otra
+ * ("philly"/"philadelphia", plurales) o 1-2 letras de diferencia. Del más parecido al menos.
+ */
+fun <T> findSimilarNames(items: List<T>, name: String, limit: Int = 5, nameOf: (T) -> String): List<T> {
+    val words = keyWords(name)
+    if (words.isEmpty()) return emptyList()
+    return items.mapNotNull { item ->
+        val other = keyWords(nameOf(item))
+        if (other.isEmpty()) return@mapNotNull null
+        val hits = words.count { w -> other.any { o -> wordsAlike(w, o) } }
+        if (hits == 0 || hits * 2 < words.size) return@mapNotNull null
+        // Cuánto del otro nombre explica también el nuevo: "Coca Cola" se parece más a
+        // "Coca Cola Lata" que a "Coca Cola botella desechable 355 ml".
+        val back = other.count { o -> words.any { w -> wordsAlike(w, o) } }
+        item to (hits.toDouble() / words.size + back.toDouble() / other.size)
+    }.sortedByDescending { it.second }.take(limit).map { it.first }
+}
+
+private val NOISE_WORDS = setOf(
+    "de", "del", "la", "las", "el", "los", "con", "en", "para", "por", "al", "y",
+    "gr", "grs", "g", "ml", "lt", "lts", "kg", "lb", "lbs", "oz", "onz", "und", "unidad", "unidades"
+)
+
+private fun keyWords(text: String): List<String> =
+    searchWords(text).filter { w -> w.length >= 3 && w !in NOISE_WORDS && w.none { it.isDigit() } }.distinct()
+
+private fun wordsAlike(a: String, b: String): Boolean {
+    if (a == b) return true
+    val short = if (a.length <= b.length) a else b
+    val long = if (short === a) b else a
+    if (short.length >= 4 && long.startsWith(short)) return true
+    // Palabras cortas solo iguales: "coca" y "coco" están a una letra y no tienen nada que ver.
+    val allowed = when {
+        short.length <= 4 -> 0
+        short.length <= 6 -> 1
+        else -> 2
+    }
+    return osaDistance(a, b) <= allowed
+}
+
 private fun searchWords(text: String): List<String> =
     normalizeForSearch(text).split(' ', '-', '/', ',', '.', '(', ')').filter { it.isNotBlank() }
 

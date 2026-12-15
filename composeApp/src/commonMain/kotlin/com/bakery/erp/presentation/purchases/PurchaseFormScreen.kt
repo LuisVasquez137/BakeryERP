@@ -132,6 +132,7 @@ import com.bakery.erp.ui.AdaptiveContainer
 import com.bakery.erp.ui.ImagePickerButton
 import com.bakery.erp.ui.LoadingOverlay
 import com.bakery.erp.ui.theme.BrandColors
+import com.bakery.erp.model.PRICE_CHANGE_EPSILON
 import kotlin.time.Clock
 import com.bakery.erp.ui.ProductImage
 import androidx.compose.ui.draw.clip
@@ -1216,6 +1217,8 @@ fun PurchaseFormScreen(
             },
             preselected = (state.supplierResaleProducts + state.allResaleProducts)
                 .firstOrNull { addResaleFor.isNotEmpty() && it.id == addResaleFor },
+            allProducts = state.supplierResaleProducts + state.allResaleProducts,
+            ingredients = state.allIngredients,
             isSaving = state.isProcessing,
             onDismiss = { showAddResale = false },
             onConfirm = { product, description, unitsPerPackage, packageCost, invoiceName ->
@@ -1348,6 +1351,8 @@ fun PurchaseFormScreen(
                     candidates = remember(state.allIngredients) { state.allIngredients.sortedBy { it.name.lowercase() } },
                     isSaving = state.isProcessing,
                     usesSupplies = state.usesSupplies,
+                    allIngredients = state.allIngredients,
+                    resaleProducts = state.allResaleProducts,
                     onDismiss = { scanStep = null },
                     onConfirm = { ingredient, description, unit, unitsPerPackage, packageCost ->
                         scanStep = null
@@ -1389,6 +1394,7 @@ fun PurchaseFormScreen(
                     supplierName = supplier.company,
                     candidates = state.allResaleProducts,
                     preselected = null,
+                    ingredients = state.allIngredients,
                     isSaving = state.isProcessing,
                     onDismiss = { scanStep = null },
                     onConfirm = { product, description, unitsPerPackage, packageCost, invoiceName ->
@@ -1429,6 +1435,8 @@ fun PurchaseFormScreen(
             },
             isSaving = state.isProcessing,
             usesSupplies = state.usesSupplies,
+            allIngredients = state.allIngredients,
+            resaleProducts = state.allResaleProducts,
             onDismiss = { showAddIngredient = false },
             onConfirm = { ingredient, description, unit, unitsPerPackage, packageCost ->
                 showAddIngredient = false
@@ -1628,12 +1636,27 @@ private fun IngredientTableRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Text(
-                        text = if (currentPackageCost > 0) "Q ${currentPackageCost.fmt(2)}" else "—",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.End
-                    )
+                    // Igual que en teléfono: el precio que no es el de la última factura se ve
+                    // distinto, para que quien captura confirme que no es un error de dedo.
+                    val change = (currentPackageCost - originalPackageCost)
+                        .takeIf { originalPackageCost > 0 && currentPackageCost > 0 && kotlin.math.abs(it) >= PRICE_CHANGE_EPSILON }
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = if (currentPackageCost > 0) "Q ${currentPackageCost.fmt(2)}" else "—",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (change != null) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (change != null) BrandColors.Primary else Color.Unspecified,
+                            textAlign = TextAlign.End
+                        )
+                        if (change != null) {
+                            Text(
+                                "antes Q ${originalPackageCost.fmt(2)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandColors.MutedSlate
+                            )
+                            PriceChangeChip(change)
+                        }
+                    }
                     IconButton(
                         onClick = { editingPrice = true },
                         modifier = Modifier.size(30.dp)
@@ -2189,6 +2212,11 @@ private fun IngredientPurchaseRow(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.outline
                                 )
+                                if (originalPackageCost > 0 &&
+                                    kotlin.math.abs(currentPackageCost - originalPackageCost) >= PRICE_CHANGE_EPSILON
+                                ) {
+                                    PriceChangeChip(currentPackageCost - originalPackageCost)
+                                }
                             }
                         }
                         if (currentQty > 0 && currentPackageCost > 0) {

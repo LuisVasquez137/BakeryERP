@@ -150,6 +150,12 @@ data class Purchase(
      * ahí se asume materia prima, que es lo único que existía.
      */
     val lineKinds: List<String> = emptyList(),
+    /**
+     * Cuántas líneas traen un precio distinto al de la compra anterior de esa presentación
+     * (ver [PurchaseLine.previousPackageCost]). Denormalizado para marcar la factura en la
+     * lista: cuando el proveedor viene a cobrar, se revisa justo esa.
+     */
+    val priceChangedCount: Int = 0,
     // ── De qué bolsa salió la plata ─────────────────────────────────────
     /**
      * Ver `ExpensePaidFrom`. Vacío = compra anterior al campo, o capturada sin declararlo.
@@ -241,6 +247,13 @@ data class PurchaseLine(
     val unitCost: Double = 0.0,
     val packageCost: Double = 0.0,        // Costo total del paquete al momento de la compra (ej: Q200/saco)
     val formatId: String = "",            // ID del PurchaseFormat — para actualizar precio si cambia
+    /**
+     * Precio de esta misma presentación en la compra anterior (el que tenía el catálogo justo
+     * antes de guardar esta factura; las viejas, rellenadas por script en orden de fecha).
+     * 0 = no hay anterior o no se sabe. Snapshot y no consulta: así marcar "Subió Q7" en la
+     * factura no cuesta lecturas, y corregir el catálogo después no reescribe la historia.
+     */
+    val previousPackageCost: Double = 0.0,
     /**
      * Marca de la presentación al momento de comprar (copia, no referencia): la presentación se
      * puede editar o borrar después, y el historial tiene que seguir diciendo qué marca se
@@ -438,6 +451,20 @@ val PurchaseLine.itemId: String
         PurchaseLineKind.SERVICE -> ""
         else -> ingredientId
     }
+
+/**
+ * Diferencia contra la compra anterior de la misma presentación (positiva = subió), o null si
+ * no hay con qué comparar o es la misma. Menos de medio centavo es redondeo, no cambio.
+ */
+fun PurchaseLine.priceChange(): Double? {
+    if (previousPackageCost <= 0.0 || packageCost <= 0.0) return null
+    val diff = packageCost - previousPackageCost
+    return if (kotlin.math.abs(diff) < PRICE_CHANGE_EPSILON) null else diff
+}
+
+const val PRICE_CHANGE_EPSILON = 0.005
+
+fun List<PurchaseLine>.priceChangedCount(): Int = count { it.priceChange() != null }
 
 /** Nombre visible de la línea, sea insumo, reventa, suministro o servicio. */
 val PurchaseLine.itemName: String
