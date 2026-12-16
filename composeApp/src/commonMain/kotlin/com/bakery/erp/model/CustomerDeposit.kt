@@ -110,14 +110,15 @@ data class CustomerDepositItem(
 
 /**
  * Lo que se le entrega al cliente al aplicar el anticipo: los productos del catálogo del encargo,
- * uno por producto (si se anotó dos veces el mismo, se suma). Con esto el botón "Entregar" llena
+ * uno por producto y precio (si se anotó dos veces el mismo, se suma; lo que va en combo queda
+ * aparte de lo suelto, ver [applyCombosToDeposit]). Con esto el botón "Entregar" llena
  * el carrito: así la entrega pasa por la caja y descuenta el inventario, en vez de que el pan
  * salga del mostrador "porque ya está pagado". Vacío = encargo en texto (restaurante, anticipos
  * viejos): ahí se marca a mano.
  */
 fun CustomerDeposit.deliverableItems(): List<CustomerDepositItem> =
     items.filter { it.productId.isNotBlank() && it.quantity > 0.0 }
-        .groupBy { it.productId }
+        .groupBy { it.productId to it.unitPrice }
         .map { (_, same) -> same.first().copy(quantity = same.sumOf { it.quantity }) }
 
 /** "2 Pastel tres leches, 3 Docena de pirujo": el encargo en una línea. */

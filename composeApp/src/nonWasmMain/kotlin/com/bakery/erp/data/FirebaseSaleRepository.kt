@@ -1064,7 +1064,8 @@ class FirebaseSaleRepository(
         "packagingItemId" to packagingItemId,
         "cardSurcharge" to cardSurcharge,
         "promotionId" to promotionId,
-        "listUnitPrice" to listUnitPrice
+        "listUnitPrice" to listUnitPrice,
+        "comboName" to comboName
     )
 
     private fun DocumentSnapshot.toLine() = SaleLine(
@@ -1090,7 +1091,8 @@ class FirebaseSaleRepository(
         packagingItemId = runCatching { get<String?>("packagingItemId") }.getOrNull(),
         cardSurcharge = runCatching { get<Boolean?>("cardSurcharge") }.getOrNull() ?: false,
         promotionId = runCatching { get<String?>("promotionId") }.getOrNull() ?: "",
-        listUnitPrice = runCatching { get<Double?>("listUnitPrice") }.getOrNull() ?: 0.0
+        listUnitPrice = runCatching { get<Double?>("listUnitPrice") }.getOrNull() ?: 0.0,
+        comboName = runCatching { get<String?>("comboName") }.getOrNull() ?: ""
     )
 
     private fun SalesDaily.toMap(): Map<String, Any?> = firestoreSafeOf(

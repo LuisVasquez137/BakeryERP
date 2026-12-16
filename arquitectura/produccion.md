@@ -839,6 +839,19 @@ mal). Se pinta en la hoja de pedido, las tarjetas de Pachería, el lote (tarjeta
 las notas de despacho (detalle, empaque por nota, matriz de empaque y recepción; `LocalPitaColors` se provee alrededor de todo el NavHost). El form
 avisa si otro pache ya usa el mismo color.
 
+**Dos colores y cruzada (dic 2026, tamales navideños)**: la clave junta con "_"
+(`AZUL_NEGRO`, `AZUL_CRUZADO`, `ROJO_NEGRO_CRUZADO`); `PitaColor.colors/isCrossed/of`. El punto va
+mitad y mitad, o una X si es cruzada. Un APK anterior lee esas claves como "sin pita" y, si guarda el
+producto, las borra.
+
+#### Tamales navideños (16 dic 2026)
+9 sabores nuevos (especial Q16, grande Q22), 11 por receta con `unitsPerBatch` en las tres recetas de
+siempre; "Pache De Espinazo" es la "papa cerdo grande" (Q22, 11 por receta). Tradicionales Q12.
+"Paches mayoreo" va por precio: Q12→9, Q16→14, Q22→20; **si cambia un precio público hay que cambiar el
+escalón** o el cliente paga precio público. Script y respaldo: `functions/tools/create-tamales-navidenos-2026-12-16.js`.
+Relleno (`fix-rellenos-navidenos-2026-12-16.js`): arroz +1 aceituna +1 ciruela, dulce +1 g de almendra en lascas (estimado); grandes 50 g de pollo/cerdo, 46 g de plátano. La aceituna pesa 4 g (estimado).
+El chile pimiento va SOLO en la receta de arroz (1 por receta, una tirita por pache); estaba además entero en cada producto. Combos: `pos-ventas.md`.
+
 #### Despacho de paches: "turno" Pachería (nov 2026)
 Despacho empaca turno por turno y los lotes de paches no tenían turno (`shiftId=""`), así que sus
 notas no salían en ningún lado. Ahora `createAreaLot` les pone `shiftId = PACHERIA_SHIFT_ID`

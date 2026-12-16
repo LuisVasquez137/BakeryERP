@@ -41,7 +41,10 @@ internal fun priceCartWithPromotions(
         val total = same.sumOf { it.quantity }
         // Por el origen del precio y no por el id: una cuenta en espera que se retoma trae el
         // precio de oferta pero no el id, y no puede quedarse con ese precio como si fuera el normal.
-        val normalTemplate = same.firstOrNull { it.priceSource != SaleLinePriceSource.PROMOTION }
+        // Lo mismo con el precio de combo, que se vuelve a calcular después ([applyCombosToCart]).
+        val normalTemplate = same.firstOrNull {
+            it.priceSource != SaleLinePriceSource.PROMOTION && it.priceSource != SaleLinePriceSource.COMBO
+        }
         val product = productsById[line.productId]
         val regular = product?.salePrice ?: normalTemplate?.unitPrice ?: line.listUnitPrice
         val promo = if (enabled && product != null) bestPromotion(
@@ -53,7 +56,7 @@ internal fun priceCartWithPromotions(
             key = "prod_${line.productId}_n",
             unitPrice = regular,
             priceSource = SaleLinePriceSource.PRODUCT_SALE_PRICE
-        )).copy(quantity = qty, promotionId = "", listUnitPrice = 0.0)
+        )).copy(quantity = qty, promotionId = "", listUnitPrice = 0.0, comboName = "")
 
         if (promo == null) {
             result += normal(total)
@@ -67,7 +70,8 @@ internal fun priceCartWithPromotions(
                 unitPrice = promo.priceFor(regular),
                 priceSource = SaleLinePriceSource.PROMOTION,
                 promotionId = promo.id,
-                listUnitPrice = regular
+                listUnitPrice = regular,
+                comboName = ""
             )
         }
         if (normalQty > 0.0) result += normal(normalQty)

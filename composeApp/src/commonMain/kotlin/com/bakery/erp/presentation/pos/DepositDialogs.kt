@@ -138,6 +138,8 @@ fun ReceiveDepositDialog(
     orders: List<com.bakery.erp.model.CustomerOrder> = emptyList(),
     /** Catálogo para elegir el encargo. */
     products: List<Product> = emptyList(),
+    /** Combos vigentes: el encargo se cotiza con su precio. */
+    combos: List<com.bakery.erp.model.SaleCombo> = emptyList(),
     /** Sucursales donde se puede recoger; la de esta caja viene elegida. */
     branches: List<com.bakery.erp.model.Branch> = emptyList(),
     currentBranchId: String = ""
@@ -170,7 +172,11 @@ fun ReceiveDepositDialog(
     }
     // Solo se reclama cuando ya se eligieron las dos: antes, "falta" lo dice el resumen.
     val deliveryProblem = if (selectedDate != null && time != null) depositDeliveryProblem(deliveryAt, nowMillis) else null
-    val itemsTotal = depositItemsTotal(items)
+    // Con los combos de HOY: el precio que se le dice al cliente es el que paga al recogerlo.
+    val today = kotlin.time.Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(tz).date.toString()
+    val pricedItems = remember(items, combos, today) { com.bakery.erp.model.applyCombosToDeposit(items, combos, today) }
+    val itemsTotal = depositItemsTotal(pricedItems)
+    val comboSaving = depositItemsTotal(items) - itemsTotal
     // Pagado completo con productos del catálogo: el monto es el total del encargo, no se teclea.
     // Así lo pagado cubre exacto lo que se entrega y al recoger no queda saldo por un centavo.
     val amountFromItems = paidInFull && !isRestaurant && items.isNotEmpty() && itemsTotal > 0.0
@@ -202,7 +208,7 @@ fun ReceiveDepositDialog(
         orderId = order?.id.orEmpty(),
         orderLabel = order?.let { it.depositLabel(orderDeliveryLabel(it)) }.orEmpty(),
         deliveryAt = deliveryAt,
-        items = if (isRestaurant) emptyList() else items,
+        items = if (isRestaurant) emptyList() else pricedItems,
         isRestaurant = isRestaurant,
         pickupBranchId = pickupBranchId,
         pickupBranchName = branches.firstOrNull { it.id == pickupBranchId }?.name.orEmpty(),
@@ -277,6 +283,10 @@ fun ReceiveDepositDialog(
                     Icon(Icons.Default.Add, null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (items.isEmpty()) "Elegir del catálogo" else "Agregar otro producto")
+                }
+                if (comboSaving > 0.004) {
+                    Text("Precio de combo: -Q ${comboSaving.fmtMoney(2)}", fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.AccentDeep)
                 }
                 if (items.isNotEmpty()) {
                     Text("Total del encargo: Q ${itemsTotal.fmtMoney(2)} (precio de hoy)",

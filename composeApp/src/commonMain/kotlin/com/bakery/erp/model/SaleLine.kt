@@ -62,7 +62,9 @@ data class SaleLine(
      * reporte diga cuánto se dejó de cobrar.
      */
     val promotionId: String = "",
-    val listUnitPrice: Double = 0.0
+    val listUnitPrice: Double = 0.0,
+    /** Combo en el que salió ([SaleCombo]), "Combo Familiar 1". [unitPrice] ya trae la rebaja. */
+    val comboName: String = ""
 )
 
 /** Lo que se dejó de cobrar en esta línea por la oferta. */
@@ -110,6 +112,8 @@ object SaleLinePriceSource {
     const val DEPOSIT_AGREED     = "DEPOSIT_AGREED"
     /** Precio de oferta ([Promotion]), aplicado solo por la caja. */
     const val PROMOTION          = "PROMOTION"
+    /** Precio de combo ([SaleCombo]), aplicado solo por la caja. */
+    const val COMBO              = "COMBO"
 }
 
 /** Clave con la que una línea de grupo entra al desglose por producto de los reportes. */

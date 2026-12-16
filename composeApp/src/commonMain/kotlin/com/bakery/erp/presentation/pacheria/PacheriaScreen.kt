@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.ProductionArea
 import com.bakery.erp.model.PitaColor
+import com.bakery.erp.ui.theme.PitaDot
 import com.bakery.erp.ui.theme.PitaStripe
 import com.bakery.erp.ui.theme.pitaRowTint
 import androidx.compose.foundation.background
@@ -207,8 +208,12 @@ private fun ProductionDayCard(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                             Text(productName(id), color = BrandColors.TextSlate)
-                            if (pita.isNotEmpty()) Text("Pita ${PitaColor.label(pita).lowercase()}",
-                                color = BrandColors.MutedSlate, style = MaterialTheme.typography.labelSmall)
+                            if (pita.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                                PitaDot(pita, size = 12.dp)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Pita ${PitaColor.label(pita).lowercase()}",
+                                    color = BrandColors.MutedSlate, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                         Text(qty.toLong().toString(), fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium, color = BrandColors.TextSlate)

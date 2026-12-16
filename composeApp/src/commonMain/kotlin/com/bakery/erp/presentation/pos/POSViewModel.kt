@@ -110,7 +110,9 @@ data class CartLine(
     val cardSurcharge: Boolean = false,
     /** Oferta aplicada por la caja ([priceCartWithPromotions]); [listUnitPrice] = el normal. */
     val promotionId: String = "",
-    val listUnitPrice: Double = 0.0
+    val listUnitPrice: Double = 0.0,
+    /** Combo en el que entró esta línea ([applyCombosToCart]). Vacío = no va en combo. */
+    val comboName: String = ""
 ) {
     val subtotal: Double get() = quantity * unitPrice
     val isGroup: Boolean get() = quickGroupId.isNotEmpty()
@@ -139,6 +141,8 @@ data class POSUiState(
     val posCategories: List<POSCategory> = emptyList(),
     /** Ofertas de la sucursal, en vivo (todas; cuál aplica lo decide [priceCartWithPromotions]). */
     val promotions: List<com.bakery.erp.model.Promotion> = emptyList(),
+    /** Combos activos, en vivo. Los aplica la caja sola ([applyCombosToCart]). */
+    val combos: List<com.bakery.erp.model.SaleCombo> = emptyList(),
     /**
      * Empaques que se cobran (bolsa, caja), activos. Vacío en la panadería que no cobra la
      * bolsa: entonces el POS no muestra los botones.
@@ -327,6 +331,7 @@ class POSViewModel(
     private var stockObserveJob: Job? = null
     private var categoriesObserveJob: Job? = null
     private var promotionsObserveJob: Job? = null
+    private var combosObserveJob: Job? = null
     private var sessionObserveJob: Job? = null
     private var pendingObserveJob: Job? = null
     private var packagingObserveJob: Job? = null
@@ -384,6 +389,7 @@ class POSViewModel(
                 loadIngredientStock(companyId, result.session.branchId, result.products)
                 observePOSCategories(companyId, result.session.branchId)
                 observePromotions(companyId, result.session.branchId)
+                observeCombos(companyId)
                 observePackagingItems(companyId)
                 observeCardRules(companyId)
                 observeHeldCarts(companyId, result.session.id)
@@ -529,6 +535,21 @@ class POSViewModel(
         }
     }
 
+    /** Igual que las ofertas: si no se pueden leer, se cobra a precio normal. */
+    private fun observeCombos(companyId: String) {
+        combosObserveJob?.cancel()
+        combosObserveJob = viewModelScope.launch {
+            promotionRepository.observeCombos(companyId).offMain()
+                .catch { emit(emptyList()) }
+                .collect { list ->
+                    _uiState.update { it.copy(combos = list) }
+                    if (!_uiState.value.isCheckingOut) {
+                        _uiState.update { it.copy(cart = withPromotions(it.cart)) }
+                    }
+                }
+        }
+    }
+
     /** Hora local del aparato: las cajas están en la sucursal. */
     private fun promotionClock(): PromotionClock {
         // Se pide una vez por ficha en cada redibujo: se calcula una vez por minuto.
@@ -544,11 +565,15 @@ class POSViewModel(
     }
     private var promotionClockCache: Pair<Long, PromotionClock>? = null
 
-    /** El carrito con las ofertas vigentes aplicadas. A revendedor no se le aplican. */
-    private fun withPromotions(cart: List<CartLine>): List<CartLine> {
+    /** El carrito con las ofertas y los combos vigentes aplicados. A revendedor no se le aplican. */
+    private fun withPromotions(
+        cart: List<CartLine>,
+        enabled: Boolean = _uiState.value.resellerSale == null
+    ): List<CartLine> {
         val s = _uiState.value
-        return priceCartWithPromotions(cart, s.productsById, s.promotions, promotionClock(),
-            enabled = s.resellerSale == null)
+        val clock = promotionClock()
+        val priced = priceCartWithPromotions(cart, s.productsById, s.promotions, clock, enabled)
+        return if (enabled) applyCombosToCart(priced, s.combos, clock.date) else priced
     }
 
     /** La oferta que aplica ahora a [product] (para la ficha del POS), o null. */
@@ -699,8 +724,7 @@ class POSViewModel(
                 _uiState.update {
                     it.copy(
                         isHoldBusy = false,
-                        cart = priceCartWithPromotions(lines - gone.toSet(), it.productsById, it.promotions,
-                            promotionClock(), enabled = true),
+                        cart = withPromotions(lines - gone.toSet(), enabled = true),
                         resellerSale = null,
                         error = if (gone.isNotEmpty())
                             "Otra caja ya recibió ${gone.joinToString { g -> g.productName }}; se quitó de la cuenta."
@@ -998,7 +1022,8 @@ class POSViewModel(
             val cart = s.cart.filter { l -> l.key != key }
             // El encargo que se entrega sigue elegido aunque se vacíe el carrito (un encargo en
             // texto empieza vacío): la franja de arriba lo muestra y lo quita.
-            s.copy(cart = cart)
+            // Quitar el pan de molde deshace el combo: los tamales vuelven a su precio.
+            s.copy(cart = withPromotions(cart))
         }
     }
 
@@ -1023,7 +1048,7 @@ class POSViewModel(
     }
 
     /** Subtotal y total — sin descuento ni impuestos en MVP. */
-    fun cartTotal(): Double = _uiState.value.cart.sumOf { it.subtotal }
+    fun cartTotal(): Double = money(_uiState.value.cart.sumOf { it.subtotal })
 
     // ── Confirmar venta ───────────────────────────────────────────────────
 
@@ -1196,7 +1221,7 @@ class POSViewModel(
         ) else null)
         val bakeryCart = snapshotCart.filter { it.isBakery }
         val restaurantCart = snapshotCart.filter { it.isRestaurant }
-        val bakeryTotal = bakeryCart.sumOf { it.subtotal }
+        val bakeryTotal = money(bakeryCart.sumOf { it.subtotal })
         // La factura cubre el pan y las cuentas del restaurante que ComandaYa no facturó. Las
         // que sí facturó (en la mesa) quedan fuera: se verían dos veces ante la SAT.
         val invoiceableRestaurant = invoiceableRestaurantIds(restaurantCart)
@@ -1459,6 +1484,7 @@ class POSViewModel(
                         stockDeducted = false,
                         promotionId = line.promotionId,
                         listUnitPrice = line.listUnitPrice,
+                        comboName = line.comboName,
                         linkedIngredientId = product?.linkedIngredientId.orEmpty(),
                         linkedIngredientName = product?.linkedIngredientName.orEmpty(),
                         ingredientUnitsPerSale = product?.ingredientUnitsPerSale ?: 0.0,
@@ -1618,12 +1644,13 @@ class POSViewModel(
             }
             val missing = mutableListOf<String>()
             val now = Clock.System.now().toEpochMilliseconds()
-            val lines = deposit.deliverableItems().mapNotNull { item ->
-                val product = s.productsById[item.productId] ?: run { missing += item.productName; return@mapNotNull null }
+            val lines = deposit.deliverableItems().mapIndexedNotNull { index, item ->
+                val product = s.productsById[item.productId] ?: run { missing += item.productName; return@mapIndexedNotNull null }
                 val agreed = item.unitPrice.takeIf { it > 0.004 }
                 val current = if (agreed == null) resolveProductPrice(product) else null
                 CartLine(
-                    key = "prod_${product.id}_$now",
+                    // El mismo producto puede venir dos veces: en combo y suelto.
+                    key = "prod_${product.id}_${now}_$index",
                     productId = product.id,
                     productName = product.name,
                     quantity = item.quantity,
@@ -2215,7 +2242,7 @@ class POSViewModel(
      */
     fun employeeDiscountAmount(): Double {
         val st = _uiState.value
-        val lines = st.cart.filter { it.isBakery && !it.isGroup && it.productId.isNotEmpty() }
+        val lines = st.cart.filter { it.isBakery && !it.isGroup && it.productId.isNotEmpty() && it.comboName.isEmpty() }
             .map { it.productId to it.subtotal }
         val percents = st.productsById.mapValues { it.value.employeeDiscountPercent }
         return com.bakery.erp.model.employeeCashDiscount(lines, percents)
@@ -2525,7 +2552,7 @@ class POSViewModel(
         }
         _uiState.update {
             it.copy(
-                cart = repriced,
+                cart = if (resale == null) applyCombosToCart(repriced, state.combos, promotionClock().date) else repriced,
                 error = if (dropped.isEmpty()) it.error
                         else "Se sacaron del carrito por no tener precio de revendedor: ${dropped.joinToString()}"
             )

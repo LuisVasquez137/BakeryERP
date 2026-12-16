@@ -3,6 +3,7 @@ package com.bakery.erp.data
 import com.bakery.erp.domain.PromotionRepository
 import com.bakery.erp.model.Promotion
 import com.bakery.erp.model.PromotionKind
+import com.bakery.erp.model.SaleCombo
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.Timestamp
@@ -21,6 +22,22 @@ class FirebasePromotionRepository(
     override fun observeForBranch(companyId: String, branchId: String): Flow<List<Promotion>> =
         col(companyId).where { "branchId" equalTo branchId }.snapshots.map { snap ->
             snap.documents.map { it.toPromotion() }.sortedByDescending { it.createdAt }
+        }
+
+    override fun observeCombos(companyId: String): Flow<List<SaleCombo>> =
+        firestore.collection("companies/$companyId/saleCombos").where { "active" equalTo true }.snapshots.map { snap ->
+            snap.documents.map { d ->
+                SaleCombo(
+                    id = d.id,
+                    name = d.get<String?>("name") ?: "",
+                    price = d.num("price") ?: 0.0,
+                    itemCount = d.num("itemCount")?.toInt() ?: 0,
+                    itemProductIds = d.get<List<String>?>("itemProductIds") ?: emptyList(),
+                    companionProductIds = d.get<List<String>?>("companionProductIds") ?: emptyList(),
+                    startDate = d.get<String?>("startDate") ?: "",
+                    endDate = d.get<String?>("endDate") ?: ""
+                )
+            }.sortedBy { it.name }
         }
 
     override suspend fun create(companyId: String, promotion: Promotion): String {

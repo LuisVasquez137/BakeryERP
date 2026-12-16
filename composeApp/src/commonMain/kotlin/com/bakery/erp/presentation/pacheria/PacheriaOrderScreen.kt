@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.PacheriaDayAccess
 import com.bakery.erp.model.PitaColor
+import com.bakery.erp.ui.theme.PitaDot
 import com.bakery.erp.ui.theme.PitaStripe
 import com.bakery.erp.ui.theme.pitaRowTint
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -237,10 +238,12 @@ private fun OrderSheet(state: PacheriaUiState, onChange: (kotlinx.datetime.Local
                 // Sin precio: a quien pide le importa cuántos llegan, no cuánto valen.
                 Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                     Text(p.name, color = BrandColors.TextSlate)
-                    if (p.pitaColor.isNotEmpty()) Text(
-                        "Pita ${PitaColor.label(p.pitaColor).lowercase()}",
-                        color = BrandColors.MutedSlate, style = MaterialTheme.typography.labelSmall
-                    )
+                    if (p.pitaColor.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                        PitaDot(p.pitaColor, size = 12.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pita ${PitaColor.label(p.pitaColor).lowercase()}",
+                            color = BrandColors.MutedSlate, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 state.days.forEach { d ->
                     val value = state.drafts[d.date]?.get(p.id).orEmpty()

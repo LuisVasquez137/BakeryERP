@@ -87,6 +87,7 @@ companies/{c}/
   bankAccounts/{id}                        ← banco y número (sin saldo, lo leen todos); mismo id que su moneyAccount
   posTerminals/{id}                        ← terminal POS por sucursal, tarifas con fecha en arreglos paralelos
   promotions/{id}                          ← oferta por producto+sucursal; soldUnits lo suma el cobro (ver pos-ventas.md)
+  saleCombos/{id}                          ← combos de caja (piezas + pan de molde), sin pantalla (ver pos-ventas.md)
   breadAudits/{fecha}_{sucursal}/entries/{id} ← revisión del dueño en la Auditoría del pan (ver distribucion.md)
 ```
 

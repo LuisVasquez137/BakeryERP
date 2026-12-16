@@ -1058,6 +1058,26 @@ Una `Promotion` (`model/Promotion.kt`, `PromotionTest`) es producto + sucursal +
 
 **Huevo y lista completa en "Sacar de estantería" (4 nov 2026).** El diálogo ya no corta a 8 productos: sin buscar muestra todo lo que tiene existencia y buscando muestra cualquier producto. Los productos respaldados por insumo (el huevo) entran: `CounterRemovalLine.linkedIngredientId`/`ingredientUnitsPerSale` (arreglos `lineIngredient*` en el doc) y `register` los baja por `IngredientRepository.updateBranchStock` con Kardex del insumo tipo `SALIDA_MOSTRADOR`, no por el terminado. El costo es `Product.purchaseCost`, como en la venta.
 
+## Combos (dic 2026)
+
+"6 tamales tradicionales + 1 pan de molde por Q80". No es un producto: la cajera marca los sabores
+y el pan, y la caja baja sola al precio del combo, así el inventario baja por sabor y el pedido a la
+planta no mezcla paches con pan de molde.
+
+- `companies/{c}/saleCombos/{id}` (`model/SaleCombo.kt`): precio, `itemCount` piezas de
+  `itemProductIds` + UNA de `companionProductIds`, fechas. Vale para todas las sucursales. Regla:
+  escribe `MANAGE_POS_CONFIG`. **Sin pantalla**: se cargan con
+  `functions/tools/create-combos-navidenos-2026-12-16.js`.
+- `comboShares` escoge la combinación que más ahorra y reparte la rebaja al centavo (el pan absorbe el
+  redondeo). `applyCombosToCart` corre siempre DESPUÉS de `priceCartWithPromotions`, que deshace el
+  combo anterior; por eso `removeLine` también re-precia. No entra lo que ya tiene oferta, precio de
+  encargo, lista de revendedor ni descuento de colaborador.
+- La línea queda `priceSource = COMBO` + `comboName`, **sin `promotionId`**: ese campo suma
+  `soldUnits` en `promotions` y la regla rechazaría el cobro entero. La factura sale al precio de combo.
+- **Encargos**: `ReceiveDepositDialog` cotiza con `applyCombosToDeposit` y guarda el precio de combo
+  por renglón; al entregar es `DEPOSIT_AGREED`. `deliverableItems` agrupa por producto **y precio**.
+- Tests: `ComboCartTest`.
+
 ## Rendimiento del POS (nov 2026)
 
 Reporte: "se pone lento" al abrir Cobrar, al tocar productos, y fotos que tardan. Causas y arreglos:

@@ -421,7 +421,7 @@ fun POSScreen(
     }
     val cartItemCount = remember(state.cart) { state.cart.sumOf { it.quantity }.toInt() }
     // El total se pedía al ViewModel en cada redibujo (barra, panel, botón y cobro): una vez por carrito.
-    val cartTotal = remember(state.cart) { state.cart.sumOf { it.subtotal } }
+    val cartTotal = remember(state.cart) { kotlin.math.round(state.cart.sumOf { it.subtotal } * 100) / 100 }
 
     // Animación de "pulso" en el ícono del carrito cuando aumenta el contador
     val cartIconScale = remember { Animatable(1f) }
@@ -1437,6 +1437,7 @@ fun POSScreen(
             onConfirm = { input, print -> user?.let { viewModel.receiveDeposit(companyId, it, input, print) } },
             orders = state.depositOrders,
             products = state.products,
+            combos = state.combos,
             branches = state.pickupBranches,
             currentBranchId = state.branch?.id.orEmpty()
         )
@@ -2194,7 +2195,14 @@ private fun CartLineRow(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    if (line.promotionId.isNotEmpty()) {
+                    if (line.comboName.isNotEmpty()) {
+                        Text(
+                            "${line.comboName}: Q ${line.unitPrice.fmtMoney(2)} c/u (normal Q ${line.listUnitPrice.fmtMoney(2)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandColors.AccentDeep
+                        )
+                    } else if (line.promotionId.isNotEmpty()) {
                         Text(
                             "Oferta: Q ${line.unitPrice.fmtMoney(2)} c/u (normal Q ${line.listUnitPrice.fmtMoney(2)})",
                             style = MaterialTheme.typography.labelSmall,

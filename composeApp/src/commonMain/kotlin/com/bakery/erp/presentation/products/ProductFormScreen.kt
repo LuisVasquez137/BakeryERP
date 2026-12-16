@@ -3072,15 +3072,41 @@ private fun PitaColorSection(selected: String, usedBy: Map<String, String>, onCh
             "El color de la pita que le amarran. Pinta su fila en el pedido y en el lote de las pacheras.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        val colors = com.bakery.erp.model.PitaColor.colors(selected)
+        val first = colors.firstOrNull().orEmpty()
+        val second = colors.getOrNull(1).orEmpty()
+        val crossed = com.bakery.erp.model.PitaColor.isCrossed(selected)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilterChip(selected = selected.isEmpty(), onClick = { onChange("") }, label = { Text("Sin pita") })
             com.bakery.erp.model.PitaColor.all.forEach { (key, label) ->
                 FilterChip(
-                    selected = selected == key,
-                    onClick = { onChange(key) },
+                    selected = first == key,
+                    onClick = { onChange(com.bakery.erp.model.PitaColor.of(key, second, crossed)) },
                     leadingIcon = { com.bakery.erp.ui.theme.PitaDot(key, size = 16.dp) },
                     label = { Text(label) }
                 )
+            }
+        }
+        if (first.isNotEmpty()) {
+            Text("Segundo color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(selected = second.isEmpty(), label = { Text("Ninguno") },
+                    onClick = { onChange(com.bakery.erp.model.PitaColor.of(first, "", crossed)) })
+                com.bakery.erp.model.PitaColor.all.filter { it.first != first }.forEach { (key, label) ->
+                    FilterChip(
+                        selected = second == key,
+                        onClick = { onChange(com.bakery.erp.model.PitaColor.of(first, key, crossed)) },
+                        leadingIcon = { com.bakery.erp.ui.theme.PitaDot(key, size = 16.dp) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            FilterChip(selected = crossed, label = { Text("Cruzada") },
+                onClick = { onChange(com.bakery.erp.model.PitaColor.of(first, second, !crossed)) })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.bakery.erp.ui.theme.PitaDot(selected, size = 20.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Pita ${com.bakery.erp.model.PitaColor.label(selected).lowercase()}", fontWeight = FontWeight.SemiBold)
             }
         }
         usedBy[selected]?.let { other ->

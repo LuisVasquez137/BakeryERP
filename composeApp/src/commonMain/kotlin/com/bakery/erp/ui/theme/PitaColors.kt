@@ -1,8 +1,11 @@
 package com.bakery.erp.ui.theme
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -11,7 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bakery.erp.model.PitaColor
@@ -37,14 +43,38 @@ private val swatches: Map<String, PitaSwatch> = mapOf(
     "NEGRO" to PitaSwatch(Color(0xFF222222), Color(0xFFE7E7E7))
 )
 
-fun pitaSwatch(key: String?): PitaSwatch? = swatches[PitaColor.normalize(key)]
+/** La del primer color: es la que tiñe la fila. */
+fun pitaSwatch(key: String?): PitaSwatch? = swatches[PitaColor.colors(key).firstOrNull()]
+
+private fun pitaStrong(key: String?): List<Color> = PitaColor.colors(key).mapNotNull { swatches[it]?.strong }
 
 private val outline = Color(0xFF9E9E9E)
 
-/** El punto de color de la pita (lista, tarjetas, selector). Nada si el producto no tiene pita. */
+/**
+ * El punto de color de la pita (lista, tarjetas, selector). Nada si el producto no tiene pita.
+ * Dos colores: mitad y mitad. Cruzada: una X, como va amarrada.
+ */
 @Composable
 fun PitaDot(key: String?, size: Dp = 14.dp, modifier: Modifier = Modifier) {
     val s = pitaSwatch(key) ?: return
+    val colors = pitaStrong(key)
+    if (PitaColor.isCrossed(key)) {
+        Canvas(modifier.size(size)) {
+            val w = this.size.width
+            val edge = w * 0.14f
+            val stroke = w * 0.28f
+            drawLine(colors.last(), Offset(w - edge, edge), Offset(edge, w - edge), stroke, StrokeCap.Round)
+            drawLine(colors.first(), Offset(edge, edge), Offset(w - edge, w - edge), stroke, StrokeCap.Round)
+        }
+        return
+    }
+    if (colors.size == 2) {
+        Canvas(modifier.size(size)) {
+            drawArc(colors[0], 90f, 180f, useCenter = true)
+            drawArc(colors[1], 270f, 180f, useCenter = true)
+        }
+        return
+    }
     Box(
         modifier
             .size(size)
@@ -57,6 +87,13 @@ fun PitaDot(key: String?, size: Dp = 14.dp, modifier: Modifier = Modifier) {
 @Composable
 fun PitaStripe(key: String?, modifier: Modifier = Modifier) {
     val s = pitaSwatch(key)
+    val colors = pitaStrong(key)
+    if (colors.size == 2) {
+        Column(modifier.width(6.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp))) {
+            colors.forEach { Box(Modifier.weight(1f).fillMaxWidth().background(it)) }
+        }
+        return
+    }
     Box(
         modifier
             .width(6.dp)
