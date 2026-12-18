@@ -852,6 +852,24 @@ escalón** o el cliente paga precio público. Script y respaldo: `functions/tool
 Relleno (`fix-rellenos-navidenos-2026-12-16.js`): arroz +1 aceituna +1 ciruela, dulce +1 g de almendra en lascas (estimado); grandes 50 g de pollo/cerdo, 46 g de plátano. La aceituna pesa 4 g (estimado).
 El chile pimiento va SOLO en la receta de arroz (1 por receta, una tirita por pache); estaba además entero en cada producto. Combos: `pos-ventas.md`.
 
+#### Encargos de clientes en el pedido de paches (16 dic 2026, sin probar en dispositivo)
+
+La hoja semanal suma sola los paches de los anticipos abiertos con productos. Lógica pura en
+`model/PacheriaDeposits.kt` (`PacheriaDepositsTest`).
+
+- **Qué cuenta**: se recoge en esa sucursal y sale del último día de reparto que no pase de la
+  fecha de entrega (recoge domingo 20 → sábado 19).
+- **`ProductionOrderLine.depositUnits`** = cuántas de las pedidas eran de encargos al guardar. Al
+  abrir la hoja solo se mueve la diferencia (`pacheOrderWithDeposits`); lo de la vitrina no cambia.
+  El campo sigue siendo el total y debajo dice "12 encargo".
+- **Pedido de antes (`depositUnits` null)**: no se suma a ciegas, porque pudieron contarlos a mano.
+  Pregunta "No, sumarlos / Sí, ya van incluidos" (`answerDeposits`).
+- **No se guarda solo**: la encargada revisa y toca Guardar. La caja lo recuerda al guardar un
+  anticipo con paches, y Pachería muestra "Encargos sin confirmar" por sucursal antes de armar el
+  lote (`PacheriaProductionDay.missingDeposits`).
+- **Encargos solo con texto** que suenan a paches (`mentionsPachesWithoutItems`) se listan con aviso
+  para que les pongan productos. El pan de molde de los combos NO entra: va en el pedido de pan.
+
 #### Despacho de paches: "turno" Pachería (nov 2026)
 Despacho empaca turno por turno y los lotes de paches no tenían turno (`shiftId=""`), así que sus
 notas no salían en ningún lado. Ahora `createAreaLot` les pone `shiftId = PACHERIA_SHIFT_ID`

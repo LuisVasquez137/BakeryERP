@@ -478,6 +478,23 @@ a una gaveta hoy pero **todavía no es venta** (si cancela, se devuelve):
     la venta (ahora relee el saldo: devuelve solo el resto); si no alcanza el efectivo de la
     gaveta, avisa y queda a favor. Antes el sobrante quedaba abierto sin que nadie lo viera.
 
+- **Editar un anticipo y "Solo descripción"** (16 dic 2026, sin probar en dispositivo). Las cajeras
+  anotaban combos de tamales como "Del restaurante" porque era la única forma de escribir texto
+  (27 de 31 abiertos). Ahora el encargo tiene tres formas (`DepositWhat`): Del catálogo, Solo
+  descripción, Del restaurante; el texto suelto guarda `isRestaurant = false`.
+  - "Anticipos pendientes" → **Editar** abre el mismo formulario (`ReceiveDepositDialog.editing`).
+    Cambia cliente, productos, descripción, entrega y sucursal. **No cambia monto, método ni caja**:
+    ese dinero ya está en un cuadre. Muestra cuánto paga al recoger o cuánto queda a favor.
+  - `CustomerDepositRepository.edit` corre en transacción sobre el documento recién leído; rechaza
+    lo entregado o devuelto. `CustomerDeposit.edited` (puro) guarda `editedAt/editedByUserName` y
+    `originalDescription` (lo primero que se anotó, visible al pasar a productos). Si el encargo
+    ahora vale más que lo dejado, `paidInFull` pasa a false.
+  - Precios: sin tocar productos quedan los que tenía; al tocarlos se recalculan los combos desde
+    el precio normal (`depositItemsForEdit`). Ligado a un pedido no se edita aquí, sino en el pedido.
+  - La cantidad del encargo se teclea y el buscador va por palabras sin tildes.
+  - Los paches del encargo entran al pedido de la sucursal: ver `produccion.md`, "Encargos de
+    clientes en el pedido de paches".
+
 ### Recordatorios de la caja: encargos y traslados (31 oct 2026, función desplegada 1 nov, sin probar en dispositivo)
 
 Pedido del dueño: que todas las cajas de la sucursal recuerden los encargos que se entregan ahí

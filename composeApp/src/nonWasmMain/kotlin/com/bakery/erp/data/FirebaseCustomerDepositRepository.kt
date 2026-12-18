@@ -5,6 +5,7 @@ import com.bakery.erp.model.CustomerDeposit
 import com.bakery.erp.model.CustomerDepositStatus
 import com.bakery.erp.model.SalePaymentMethod
 import com.bakery.erp.model.customerDepositFolio
+import com.bakery.erp.model.edited
 import dev.gitlive.firebase.firestore.DocumentSnapshot
 import dev.gitlive.firebase.firestore.FirebaseFirestore
 import dev.gitlive.firebase.firestore.where
@@ -56,6 +57,23 @@ class FirebaseCustomerDepositRepository(
     override suspend fun get(companyId: String, id: String): CustomerDeposit? =
         runCatching { col(companyId).document(id).get() }.getOrNull()
             ?.takeIf { it.exists }?.toDeposit()
+
+    override suspend fun edit(
+        companyId: String,
+        id: String,
+        edit: com.bakery.erp.model.CustomerDepositEdit,
+        byUserName: String
+    ): CustomerDeposit {
+        val ref = col(companyId).document(id)
+        return firestore.runTransaction {
+            // Sobre el documento recién leído: el saldo lo pudo mover otra caja hace un segundo.
+            val current = get(ref).takeIf { it.exists }?.toDeposit() ?: error("El anticipo ya no existe.")
+            if (!current.isOpen) error("El anticipo ${current.folio} ya se entregó o se devolvió.")
+            val updated = current.edited(edit, byUserName, Clock.System.now().toEpochMilliseconds())
+            set(ref, updated.toMap())
+            updated
+        }
+    }
 
     override suspend fun apply(companyId: String, id: String, amount: Double, branchName: String): CustomerDeposit {
         val ref = col(companyId).document(id)
@@ -152,7 +170,10 @@ class FirebaseCustomerDepositRepository(
         "notes" to notes,
         "customerOrderId" to customerOrderId,
         "customerOrderLabel" to customerOrderLabel,
-        "paidInFull" to paidInFull
+        "paidInFull" to paidInFull,
+        "editedAt" to editedAt,
+        "editedByUserName" to editedByUserName,
+        "originalDescription" to originalDescription
     )
 
     private fun DocumentSnapshot.toDeposit(): CustomerDeposit {
@@ -205,7 +226,10 @@ class FirebaseCustomerDepositRepository(
             refundReason = str("refundReason"),
             notes = str("notes"),
             customerOrderId = str("customerOrderId"),
-            customerOrderLabel = str("customerOrderLabel")
+            customerOrderLabel = str("customerOrderLabel"),
+            editedAt = num("editedAt").toLong(),
+            editedByUserName = str("editedByUserName"),
+            originalDescription = str("originalDescription")
         )
     }
 

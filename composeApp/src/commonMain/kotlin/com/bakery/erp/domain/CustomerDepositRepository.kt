@@ -22,6 +22,17 @@ interface CustomerDepositRepository {
      */
     fun observeOpen(companyId: String): Flow<List<CustomerDeposit>> = flow { emit(getOpen(companyId)) }
 
+    /**
+     * Corrige el encargo (productos, descripción, entrega), nunca el dinero. Lanza si ya se
+     * entregó o se devolvió. Devuelve el anticipo como quedó.
+     */
+    suspend fun edit(
+        companyId: String,
+        id: String,
+        edit: com.bakery.erp.model.CustomerDepositEdit,
+        byUserName: String
+    ): CustomerDeposit
+
     suspend fun get(companyId: String, id: String): CustomerDeposit?
 
     /**

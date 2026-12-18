@@ -245,6 +245,9 @@ fun POSScreen(
     // Anticipos de clientes: recibir, ver los pendientes y el elegido en el cobro.
     var depositReceiveOpen by remember { mutableStateOf(false) }
     var depositsListOpen by remember { mutableStateOf(false) }
+    var editingDeposit by remember { mutableStateOf<com.bakery.erp.model.CustomerDeposit?>(null) }
+    LaunchedEffect(editingDeposit?.id) { if (editingDeposit != null) viewModel.loadPickupBranches(companyId) }
+    LaunchedEffect(state.depositEditedAt) { editingDeposit = null }
     var paymentDeposit by remember { mutableStateOf<com.bakery.erp.model.CustomerDeposit?>(null) }
     var paymentTransferAccountId by remember { mutableStateOf("") }
     var paymentRefundLeftover by remember { mutableStateOf(false) }
@@ -1463,8 +1466,25 @@ fun POSScreen(
             onReprint = { viewModel.reprintDeposit(it) },
             onRefund = { d, reason -> user?.let { viewModel.refundDeposit(companyId, it, d, reason) } },
             branchId = state.session?.branchId.orEmpty(),
-            onDeliver = { d -> depositsListOpen = false; viewModel.deliverDeposit(companyId, d.id) }
+            onDeliver = { d -> depositsListOpen = false; viewModel.deliverDeposit(companyId, d.id) },
+            onEdit = { d -> editingDeposit = d }
         )
+    }
+    // Encima de la lista, que sigue abierta: suele haber varios que corregir uno tras otro.
+    editingDeposit?.let { d ->
+        androidx.compose.runtime.key(d.id) {
+            ReceiveDepositDialog(
+                isSaving = state.isDepositBusy,
+                onDismiss = { editingDeposit = null },
+                onConfirm = { input, print -> user?.let { viewModel.editDeposit(companyId, it, d, input, print) } },
+                products = state.products,
+                combos = state.combos,
+                branches = state.pickupBranches,
+                currentBranchId = state.branch?.id.orEmpty(),
+                editing = d,
+                error = state.error
+            )
+        }
     }
 
     if (showIncome) {

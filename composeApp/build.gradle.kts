@@ -156,8 +156,8 @@ android {
         applicationId = "com.bakery.erp"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 57
-        versionName = "57"
+        versionCode = 58
+        versionName = "58"
         // Nombre bajo el ícono (@string/app_name del manifest), desde AppBrand.NAME.
         resValue("string", "app_name", appBrandName)
     }

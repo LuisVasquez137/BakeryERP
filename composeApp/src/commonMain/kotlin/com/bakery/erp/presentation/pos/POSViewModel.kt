@@ -215,6 +215,8 @@ data class POSUiState(
     val depositOrders: List<com.bakery.erp.model.CustomerOrder> = emptyList(),
     /** Cambia cada vez que se guarda un anticipo: la pantalla cierra el diálogo al verlo. */
     val depositSavedAt: Long = 0L,
+    /** Cambia cada vez que se corrige un anticipo: la pantalla cierra el diálogo de editar. */
+    val depositEditedAt: Long = 0L,
     /** Sucursales que venden: dónde puede recoger el cliente su encargo. */
     val pickupBranches: List<Branch> = emptyList(),
     /**
@@ -1867,11 +1869,77 @@ class POSViewModel(
                         depositSavedAt = Clock.System.now().toEpochMilliseconds(),
                         openDeposits = listOf(saved) + it.openDeposits,
                         notice = (if (saved.paidInFull) "Encargo ${saved.folio} pagado" else "Anticipo ${saved.folio} recibido") +
-                            ": Q ${saved.amount.fmtMoney(2)}"
+                            ": Q ${saved.amount.fmtMoney(2)}" + pacheOrderReminder(saved)
                     )
                 }
             }.onFailure { e -> _uiState.update { it.copy(isDepositBusy = false, error = e.message) } }
         }
+    }
+
+    /**
+     * Corrige el encargo de un anticipo (productos, descripción, entrega). El dinero no se toca:
+     * ya está en el cuadre de la caja que lo recibió; si el encargo ahora vale más o menos, la
+     * diferencia se arregla al entregarlo, como siempre.
+     */
+    fun editDeposit(
+        companyId: String,
+        currentUser: User,
+        deposit: com.bakery.erp.model.CustomerDeposit,
+        input: DepositInput,
+        print: Boolean
+    ) {
+        if (!requireOnline("editar anticipos")) return
+        val s = _uiState.value
+        if (s.isDepositBusy) return
+        if (s.deliveringDeposit?.id == deposit.id) {
+            _uiState.update { it.copy(error = "Ese encargo se está entregando. Termina o quítalo del carrito antes de editarlo.") }
+            return
+        }
+        // Un encargo atrasado sí se corrige sin mover su fecha; moverlo al pasado, no.
+        if (input.deliveryAt != deposit.deliveryAt) {
+            com.bakery.erp.model.depositDeliveryProblem(input.deliveryAt, Clock.System.now().toEpochMilliseconds())?.let { problem ->
+                _uiState.update { it.copy(error = problem) }; return
+            }
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDepositBusy = true, error = null) }
+            runCatching {
+                depositRepository.edit(
+                    companyId, deposit.id,
+                    com.bakery.erp.model.CustomerDepositEdit(
+                        customerName = input.customerName,
+                        customerPhone = input.customerPhone,
+                        description = input.description,
+                        deliveryAt = input.deliveryAt,
+                        deliveryLabel = input.deliveryLabel,
+                        items = input.items,
+                        isRestaurant = input.isRestaurant,
+                        pickupBranchId = input.pickupBranchId,
+                        pickupBranchName = input.pickupBranchName
+                    ),
+                    currentUser.displayName
+                )
+            }.onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        isDepositBusy = false,
+                        depositToPrint = if (print) saved else null,
+                        depositEditedAt = Clock.System.now().toEpochMilliseconds(),
+                        openDeposits = it.openDeposits.map { d -> if (d.id == saved.id) saved else d },
+                        notice = "${saved.folio} corregido" + pacheOrderReminder(saved)
+                    )
+                }
+            }.onFailure { e -> _uiState.update { it.copy(isDepositBusy = false, error = e.message) } }
+        }
+    }
+
+    /** Si el encargo lleva paches, recordar que falta guardarlo en el pedido de paches. */
+    private fun pacheOrderReminder(deposit: com.bakery.erp.model.CustomerDeposit): String {
+        val products = _uiState.value.productsById
+        val hasPaches = deposit.deliverableItems().any {
+            products[it.productId]?.productionArea == com.bakery.erp.model.ProductionArea.PACHERIA
+        }
+        return if (hasPaches) ". Lleva paches: abre el pedido de paches de ${deposit.effectivePickupBranchName} y guárdalo" else ""
     }
 
     /**

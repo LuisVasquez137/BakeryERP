@@ -32,6 +32,12 @@ data class ProductionOrderLine(
      */
     val trayRoundingUnits: Int = 0,
     /**
+     * Pedido de paches: cuántas de [requestedQuantity] eran de encargos con anticipo al guardar
+     * (ver `model/PacheriaDeposits.kt`). Si después cambia un encargo, la hoja mueve solo la
+     * diferencia. Null = guardado antes de que existiera (no se sabe si ya iban incluidos).
+     */
+    val depositUnits: Int? = null,
+    /**
      * Trabajo de planta (ver `model/PlantTask.kt`): pirujo con ajo de la tienda, sacar miga.
      * Vacío = pan normal. Se guarda en la línea porque el despacho lo lee sin el catálogo: estas
      * líneas no viajan en nota, se quedan en la planta.

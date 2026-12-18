@@ -227,6 +227,15 @@ private fun ProductionDayCard(
                 Text(day.byBranch.joinToString(" · ") { "${it.first} ${it.second.toLong()}" },
                     color = BrandColors.MutedSlate, style = MaterialTheme.typography.bodySmall)
             }
+            // Pedirlos es de la sucursal, pero quien arma el lote tiene que saberlo antes.
+            if (day.missingDeposits.isNotEmpty()) {
+                Text(
+                    "Encargos de clientes sin confirmar en el pedido: " +
+                        day.missingDeposits.joinToString(" · ") { "${it.first} ${it.second}" } +
+                        ". La sucursal debe abrir su pedido de paches y guardarlo antes de armar el lote.",
+                    color = BrandColors.AccentDeep, style = MaterialTheme.typography.bodySmall
+                )
+            }
             when {
                 day.lot != null -> Button(onClick = onOpen, modifier = Modifier.fillMaxWidth()) { Text("Abrir lote") }
                 day.totals.isNotEmpty() && canBuild -> Button(onClick = onBuild, modifier = Modifier.fillMaxWidth()) {

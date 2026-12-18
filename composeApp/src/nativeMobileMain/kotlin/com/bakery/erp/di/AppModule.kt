@@ -268,7 +268,7 @@ val appModule = module {
     single<com.bakery.erp.domain.CostSplitRepository> { com.bakery.erp.data.FirebaseCostSplitRepository(get()) }
     single { com.bakery.erp.presentation.reports.productcost.StandardCostViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.reports.productcost.DeliveryCostViewModel(get(), get(), get(), get()) }
-    single { com.bakery.erp.presentation.pacheria.PacheriaViewModel(get(), get(), get(), get()) }
+    single { com.bakery.erp.presentation.pacheria.PacheriaViewModel(get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.treasury.TreasuryViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.employees.PayrollRunViewModel(get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.treasury.BankAccountsViewModel(get(), get(), get()) }

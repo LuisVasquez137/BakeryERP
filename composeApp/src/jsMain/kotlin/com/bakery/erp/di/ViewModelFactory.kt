@@ -290,7 +290,8 @@ actual fun createAppViewModels(): AppViewModels {
             com.bakery.erp.data.FirebaseCostSplitRepository(firestore), attendanceRepo,
             productRepoJs, ingredientRepo, counterRemovalRepo, finishedStockRepo
         ),
-        pacheria = com.bakery.erp.presentation.pacheria.PacheriaViewModel(productionRepo, productRepoJs, branchRepo, externalCustomerRepo),
+        pacheria = com.bakery.erp.presentation.pacheria.PacheriaViewModel(productionRepo, productRepoJs, branchRepo, externalCustomerRepo,
+            com.bakery.erp.data.FirebaseCustomerDepositRepository(firestore)),
         treasury = com.bakery.erp.presentation.treasury.TreasuryViewModel(
             com.bakery.erp.data.FirebaseTreasuryRepository(firestore, expenseRepo), cashSessionRepo, branchRepo,
             bankAccountRepo, bankDepositRepo, purchaseRepo, expenseRepo, authRepo, saleRepo, fixedBudgetRepo, payrollRepo,

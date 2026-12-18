@@ -34,6 +34,7 @@ import com.bakery.erp.model.CustomerDepositItem
 import com.bakery.erp.model.Product
 import com.bakery.erp.model.deliveryDayLabel
 import com.bakery.erp.model.depositItemsDescription
+import com.bakery.erp.model.depositItemsForEdit
 import com.bakery.erp.model.depositItemsTotal
 import com.bakery.erp.ui.TimePickerDialog
 import kotlinx.datetime.LocalDateTime
@@ -109,6 +110,13 @@ data class DepositInput(
     val paidInFull: Boolean = false
 )
 
+/** Cómo se anota el encargo. El texto suelto no es del restaurante: es cualquier otra cosa. */
+private enum class DepositWhat(val label: String) {
+    CATALOG("Del catálogo"),
+    TEXT("Solo descripción"),
+    RESTAURANT("Del restaurante")
+}
+
 /** "12/10 · 10:30 AM": la entrega del pedido tal como se ve en el anticipo. */
 internal fun orderDeliveryLabel(order: com.bakery.erp.model.CustomerOrder): String {
     if (order.deliveryDate <= 0L) return order.deliveryTime
@@ -142,27 +150,49 @@ fun ReceiveDepositDialog(
     combos: List<com.bakery.erp.model.SaleCombo> = emptyList(),
     /** Sucursales donde se puede recoger; la de esta caja viene elegida. */
     branches: List<com.bakery.erp.model.Branch> = emptyList(),
-    currentBranchId: String = ""
+    currentBranchId: String = "",
+    /** Corregir este anticipo en vez de recibir uno: el mismo formulario, sin tocar el dinero. */
+    editing: CustomerDeposit? = null,
+    /** Lo que falló al guardar: el aviso normal de la caja queda tapado por esta pantalla. */
+    error: String? = null
 ) {
+    val tz = TimeZone.currentSystemDefault()
+    val editingAt = remember {
+        editing?.deliveryAt?.takeIf { it > 0L }?.let { kotlin.time.Instant.fromEpochMilliseconds(it).toLocalDateTime(tz) }
+    }
     var order by remember { mutableStateOf<com.bakery.erp.model.CustomerOrder?>(null) }
-    var pickupBranchId by remember { mutableStateOf(currentBranchId) }
+    var pickupBranchId by remember { mutableStateOf(editing?.let { it.pickupBranchId.ifBlank { it.branchId } } ?: currentBranchId) }
     var orderPickerOpen by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var isRestaurant by remember { mutableStateOf(false) }
-    var items by remember { mutableStateOf(listOf<CustomerDepositItem>()) }
-    var restaurantText by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(editing?.customerName.orEmpty()) }
+    var phone by remember { mutableStateOf(editing?.customerPhone.orEmpty()) }
+    var what by remember {
+        mutableStateOf(when {
+            editing == null || editing.items.isNotEmpty() -> DepositWhat.CATALOG
+            editing.isRestaurant -> DepositWhat.RESTAURANT
+            else -> DepositWhat.TEXT
+        })
+    }
+    val initialItems = remember {
+        depositItemsForEdit(
+            editing?.items.orEmpty(),
+            products.associate { it.id to it.salePrice },
+            combos.flatMap { it.itemProductIds + it.companionProductIds }.toSet()
+        )
+    }
+    var items by remember { mutableStateOf(initialItems) }
+    var freeText by remember { mutableStateOf(editing?.takeIf { it.items.isEmpty() }?.description.orEmpty()) }
     var productPickerOpen by remember { mutableStateOf(false) }
     // Fecha (medianoche UTC, como la devuelve el DatePicker) y hora por separado; se juntan al guardar.
-    var dateUtcMillis by remember { mutableStateOf<Long?>(null) }
-    var time by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var dateUtcMillis by remember {
+        mutableStateOf(editingAt?.let { LocalDateTime(it.date, LocalTime(0, 0)).toInstant(TimeZone.UTC).toEpochMilliseconds() })
+    }
+    var time by remember { mutableStateOf(editingAt?.let { it.hour to it.minute }) }
     var datePickerOpen by remember { mutableStateOf(false) }
     var timePickerOpen by remember { mutableStateOf(false) }
     var amountText by remember { mutableStateOf("") }
     var method by remember { mutableStateOf(SalePaymentMethod.CASH) }
     var paidInFull by remember { mutableStateOf(false) }
 
-    val tz = TimeZone.currentSystemDefault()
     val nowMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
     val selectedDate = dateUtcMillis?.let { kotlin.time.Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date }
     val deliveryAt: Long = run {
@@ -170,18 +200,25 @@ fun ReceiveDepositDialog(
         val (h, m) = time ?: return@run 0L
         LocalDateTime(date, LocalTime(h, m)).toInstant(tz).toEpochMilliseconds()
     }
+    // Un encargo atrasado se puede corregir sin moverle la fecha.
+    val sameDelivery = editingAt != null && selectedDate == editingAt.date && time == (editingAt.hour to editingAt.minute)
     // Solo se reclama cuando ya se eligieron las dos: antes, "falta" lo dice el resumen.
-    val deliveryProblem = if (selectedDate != null && time != null) depositDeliveryProblem(deliveryAt, nowMillis) else null
+    val deliveryProblem = if (selectedDate != null && time != null && !sameDelivery)
+        depositDeliveryProblem(deliveryAt, nowMillis) else null
     // Con los combos de HOY: el precio que se le dice al cliente es el que paga al recogerlo.
     val today = kotlin.time.Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(tz).date.toString()
-    val pricedItems = remember(items, combos, today) { com.bakery.erp.model.applyCombosToDeposit(items, combos, today) }
+    val pricedItems = remember(items, combos, today) {
+        // Sin tocar los productos, quedan los precios que ya se le dijeron al cliente.
+        if (editing != null && items == initialItems) editing.items
+        else com.bakery.erp.model.applyCombosToDeposit(items, combos, today)
+    }
     val itemsTotal = depositItemsTotal(pricedItems)
     val comboSaving = depositItemsTotal(items) - itemsTotal
     // Pagado completo con productos del catálogo: el monto es el total del encargo, no se teclea.
     // Así lo pagado cubre exacto lo que se entrega y al recoger no queda saldo por un centavo.
-    val amountFromItems = paidInFull && !isRestaurant && items.isNotEmpty() && itemsTotal > 0.0
-    val amount = if (amountFromItems) itemsTotal else amountText.toDecimalOrNull() ?: 0.0
-    val hasWhat = if (isRestaurant) restaurantText.isNotBlank() else items.isNotEmpty() || order != null
+    val amountFromItems = paidInFull && what == DepositWhat.CATALOG && items.isNotEmpty() && itemsTotal > 0.0
+    val amount = if (editing != null) editing.amount else if (amountFromItems) itemsTotal else amountText.toDecimalOrNull() ?: 0.0
+    val hasWhat = if (what == DepositWhat.CATALOG) items.isNotEmpty() || order != null else freeText.isNotBlank()
     val deliveryOk = deliveryAt > 0L && deliveryProblem == null
     val ready = name.isNotBlank() && hasWhat && amount > 0.0 && deliveryOk && !isSaving
     val missing = listOfNotNull(
@@ -195,7 +232,7 @@ fun ReceiveDepositDialog(
         customerName = name.trim(),
         customerPhone = phone.trim(),
         description = when {
-            isRestaurant -> restaurantText.trim()
+            what != DepositWhat.CATALOG -> freeText.trim()
             items.isNotEmpty() -> depositItemsDescription(items)
             else -> order?.depositDescription().orEmpty()
         },
@@ -207,9 +244,9 @@ fun ReceiveDepositDialog(
         method = method,
         orderId = order?.id.orEmpty(),
         orderLabel = order?.let { it.depositLabel(orderDeliveryLabel(it)) }.orEmpty(),
-        deliveryAt = deliveryAt,
-        items = if (isRestaurant) emptyList() else pricedItems,
-        isRestaurant = isRestaurant,
+        deliveryAt = if (sameDelivery) editing?.deliveryAt ?: deliveryAt else deliveryAt,
+        items = if (what == DepositWhat.CATALOG) pricedItems else emptyList(),
+        isRestaurant = what == DepositWhat.RESTAURANT,
         pickupBranchId = pickupBranchId,
         pickupBranchName = branches.firstOrNull { it.id == pickupBranchId }?.name.orEmpty(),
         paidInFull = paidInFull
@@ -261,23 +298,41 @@ fun ReceiveDepositDialog(
 
     val orderSection: @Composable () -> Unit = {
         FormSection("Encargo") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !isRestaurant, onClick = { isRestaurant = false }, label = { Text("Del catálogo") })
-                FilterChip(selected = isRestaurant, onClick = { isRestaurant = true }, label = { Text("Del restaurante") })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DepositWhat.entries.forEach { w ->
+                    FilterChip(selected = what == w, onClick = { what = w }, label = { Text(w.label) })
+                }
             }
-            if (isRestaurant) {
-                // Los platillos viven en ComandaYa: acá no hay catálogo que elegir.
-                OutlinedTextField(restaurantText, { restaurantText = it }, label = { Text("Descripción") },
-                    placeholder = { Text("Almuerzo para 10: pollo, arroz, refrescos") },
+            // Al pasar a productos un encargo escrito, lo que se anotó queda a la vista para copiarlo.
+            val noted = editing?.let { d -> d.originalDescription.ifBlank { if (d.items.isEmpty()) d.description else "" } }.orEmpty()
+            if (what == DepositWhat.CATALOG && noted.isNotBlank()) {
+                Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.PrimaryContainer) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text("Se anotó al recibirlo", style = MaterialTheme.typography.labelSmall, color = BrandColors.Primary)
+                        Text(noted, color = BrandColors.TextSlate)
+                    }
+                }
+            }
+            if (what != DepositWhat.CATALOG) {
+                // Los platillos del restaurante viven en ComandaYa: acá no hay catálogo que elegir.
+                OutlinedTextField(freeText, { freeText = it }, label = { Text("Descripción") },
+                    placeholder = {
+                        Text(if (what == DepositWhat.RESTAURANT) "Almuerzo para 10: pollo, arroz, refrescos"
+                        else "Pastel de 25 porciones con imagen")
+                    },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     modifier = Modifier.fillMaxWidth())
+                if (what == DepositWhat.TEXT) {
+                    Text("Si lleva pan o paches, mejor elígelos del catálogo: los paches entran solos al pedido y al entregar baja el inventario.",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+                }
             } else {
                 items.forEachIndexed { index, item ->
-                    DepositItemRow(
+                    androidx.compose.runtime.key(item.productId.ifBlank { item.productName }) { DepositItemRow(
                         item = item,
                         onQuantity = { q -> items = items.toMutableList().also { it[index] = item.copy(quantity = q) } },
                         onRemove = { items = items.filterIndexed { i, _ -> i != index } }
-                    )
+                    ) }
                 }
                 OutlinedButton(onClick = { productPickerOpen = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Add, null)
@@ -330,8 +385,32 @@ fun ReceiveDepositDialog(
         }
     }
 
-    val paymentSection: @Composable () -> Unit = {
+    // Al editar el dinero solo se muestra: ya está en el cuadre de la caja que lo recibió.
+    val paidSection: @Composable (CustomerDeposit) -> Unit = { d ->
         FormSection("Pago") {
+            Text((if (d.paidInFull) "Dejó pagado" else "Dejó de anticipo") + " Q ${d.remaining.fmtMoney(2)}",
+                fontWeight = FontWeight.Bold, color = BrandColors.Primary, style = MaterialTheme.typography.titleMedium)
+            if (what == DepositWhat.CATALOG && itemsTotal > 0.0) {
+                val diff = itemsTotal - d.remaining
+                Text("El encargo vale Q ${itemsTotal.fmtMoney(2)}", color = BrandColors.TextSlate)
+                Text(
+                    when {
+                        diff > 0.004 -> "Al recogerlo paga Q ${diff.fmtMoney(2)}."
+                        diff < -0.004 -> "Le quedan Q ${(-diff).fmtMoney(2)} a favor: al entregarlo se devuelven o se dejan."
+                        else -> "Queda cubierto: al recogerlo solo se entrega."
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (diff > 0.004 && d.paidInFull) BrandColors.AccentDeep else BrandColors.TextSlate
+                )
+            }
+            Text("Lo que dejó no se cambia aquí: ya está en el cuadre de la caja que lo recibió.",
+                style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+            if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+        }
+    }
+    val paymentSection: @Composable () -> Unit = {
+        if (editing != null) paidSection(editing)
+        else FormSection("Pago") {
             // Lo primero que dice el cliente: "le dejo una parte" o "se lo dejo pagado".
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = !paidInFull, onClick = { paidInFull = false }, label = { Text("Deja anticipo") })
@@ -352,7 +431,7 @@ fun ReceiveDepositDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth())
-                if (!paidInFull && !isRestaurant && itemsTotal > 0.0) {
+                if (!paidInFull && what == DepositWhat.CATALOG && itemsTotal > 0.0) {
                     Text("El encargo vale Q ${itemsTotal.fmtMoney(2)} a precio de hoy.",
                         style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
                 }
@@ -400,7 +479,7 @@ fun ReceiveDepositDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IconButton(onClick = onDismiss, enabled = !isSaving) { Icon(Icons.Default.Close, "Cancelar", tint = Color.White) }
-                        Text("Nuevo anticipo", color = Color.White, style = MaterialTheme.typography.titleMedium,
+                        Text(editing?.let { "Editar ${it.folio}" } ?: "Nuevo anticipo", color = Color.White, style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         if (wide) {
                             if (!ready && missing.isNotEmpty()) {
@@ -523,7 +602,7 @@ fun ReceiveDepositDialog(
                                     order = o
                                     name = o.customerName
                                     phone = o.customerPhone
-                                    isRestaurant = false
+                                    what = DepositWhat.CATALOG
                                     if (o.lines.isNotEmpty()) {
                                         items = o.lines.map { l -> CustomerDepositItem(l.productId, l.productName, l.requestedQuantity, l.unitPrice) }
                                     }
@@ -571,7 +650,9 @@ private fun FormSection(title: String, content: @Composable ColumnScope.() -> Un
     }
 }
 
-/** Un producto del encargo: cantidad editable con − / +. */
+private fun Double.asCount(): String = if (this % 1.0 == 0.0) toLong().toString() else toString()
+
+/** Un producto del encargo: cantidad tecleada o con − / +. */
 @Composable
 private fun DepositItemRow(item: CustomerDepositItem, onQuantity: (Double) -> Unit, onRemove: () -> Unit) {
     Surface(shape = RoundedCornerShape(10.dp), color = BrandColors.Sand) {
@@ -583,8 +664,25 @@ private fun DepositItemRow(item: CustomerDepositItem, onQuantity: (Double) -> Un
             IconButton(onClick = { if (item.quantity > 1.0) onQuantity(item.quantity - 1) else onRemove() }) {
                 Icon(Icons.Default.Remove, "Menos")
             }
-            Text(item.quantity.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() },
-                fontWeight = FontWeight.Bold)
+            // Se teclea: un encargo de 65 paches no se hace a toques.
+            var text by remember { mutableStateOf(item.quantity.asCount()) }
+            androidx.compose.runtime.LaunchedEffect(item.quantity) {
+                if (text.isNotEmpty() && text.toDecimalOrNull() != item.quantity) text = item.quantity.asCount()
+            }
+            OutlinedTextField(
+                text,
+                { typed ->
+                    text = typed.filter { it.isDigit() }.take(4)
+                    // Vacío mientras se escribe: todavía no cambia la cantidad.
+                    text.toDecimalOrNull()?.takeIf { it > 0.0 }?.let(onQuantity)
+                },
+                placeholder = { Text(item.quantity.asCount()) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Bold),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                modifier = Modifier.width(80.dp)
+            )
             IconButton(onClick = { onQuantity(item.quantity + 1) }) { Icon(Icons.Default.Add, "Más") }
         }
     }
@@ -594,8 +692,11 @@ private fun DepositItemRow(item: CustomerDepositItem, onQuantity: (Double) -> Un
 @Composable
 private fun ProductPickerDialog(products: List<Product>, onDismiss: () -> Unit, onPick: (Product) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val q = query.trim().lowercase()
-    val found = products.filter { it.active && (q.isEmpty() || it.name.lowercase().contains(q)) }.sortedBy { it.name }
+    // Por palabras y sin tildes, como las demás búsquedas: "pache arroz cerdo".
+    val words = com.bakery.erp.model.normalizeForSearch(query).split(' ').filter { it.isNotBlank() }
+    val found = products.filter { p ->
+        p.active && com.bakery.erp.model.normalizeForSearch(p.name).let { n -> words.all { it in n } }
+    }.sortedBy { it.name }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Producto del encargo") },
@@ -673,6 +774,7 @@ fun DepositPickerDialog(
  * guardando y de quién. Los de otras sucursales solo salen al buscar. Desde acá se reimprime el
  * comprobante o se devuelve el anticipo.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DepositsListDialog(
     deposits: List<CustomerDeposit>,
@@ -682,7 +784,9 @@ fun DepositsListDialog(
     onRefund: (CustomerDeposit, String) -> Unit,
     branchId: String = "",
     /** "Entregar": llena el carrito con el encargo y cobra con el anticipo aplicado. */
-    onDeliver: ((CustomerDeposit) -> Unit)? = null
+    onDeliver: ((CustomerDeposit) -> Unit)? = null,
+    /** "Editar": corregir productos, descripción o entrega (no el dinero). */
+    onEdit: ((CustomerDeposit) -> Unit)? = null
 ) {
     var query by remember { mutableStateOf("") }
     var refunding by remember { mutableStateOf<CustomerDeposit?>(null) }
@@ -707,7 +811,11 @@ fun DepositsListDialog(
                     items(found, key = { it.id }) { d ->
                         Column {
                             DepositRow(d, Modifier)
-                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                            FlowRow(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                // Ligado a un pedido, lo que lleva se cambia en el pedido.
+                                if (onEdit != null && d.customerOrderId.isBlank()) {
+                                    TextButton(onClick = { onEdit(d) }, enabled = !isBusy) { Text("Editar") }
+                                }
                                 TextButton(onClick = { onReprint(d) }, enabled = !isBusy) { Text("Reimprimir") }
                                 if (onDeliver != null) {
                                     TextButton(onClick = { onDeliver(d) }, enabled = !isBusy) {

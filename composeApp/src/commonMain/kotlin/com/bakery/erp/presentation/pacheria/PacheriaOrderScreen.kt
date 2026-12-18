@@ -43,6 +43,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import com.bakery.erp.model.deliverableItems
+import com.bakery.erp.model.deliveryDayLabel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -165,7 +172,10 @@ fun PacheriaOrderScreen(
                         )
                     }
                     WeekHeader(state, onMove = viewModel::moveWeek)
-                    state.days.forEach { DayStatus(it, state) }
+                    state.days.forEach { day ->
+                        DayStatus(day, state)
+                        DayDeposits(day, onAnswer = { included -> viewModel.answerDeposits(day.date, included) })
+                    }
                     OrderSheet(state, onChange = viewModel::setQuantity)
                     Spacer(Modifier.height(24.dp))
                 }
@@ -210,6 +220,74 @@ private fun DayStatus(day: PacheriaOrderDay, state: PacheriaUiState) {
     }
 }
 
+/** Los encargos con anticipo de ese día: cuántos paches suman y los que falta detallar. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DayDeposits(day: PacheriaOrderDay, onAnswer: (alreadyIncluded: Boolean) -> Unit) {
+    val undetailed = day.undetailedDeposits
+    val units = day.totalDepositUnits
+    if (day.access != PacheriaDayAccess.EDITABLE || (units == 0 && undetailed.isEmpty() && !day.depositsChanged)) return
+    var listOpen by remember(day.date) { mutableStateOf(false) }
+    Surface(shape = RoundedCornerShape(12.dp), color = BrandColors.PrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Encargos de clientes: $units paches", Modifier.weight(1f),
+                    fontWeight = FontWeight.SemiBold, color = BrandColors.Primary)
+                if (units > 0 || undetailed.isNotEmpty()) TextButton(onClick = { listOpen = true }) { Text("Ver") }
+            }
+            when {
+                day.needsDepositAnswer -> {
+                    Text("Este pedido se guardó sin separar los encargos. ¿Ya los habían contado?",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onAnswer(false) }) { Text("No, sumarlos") }
+                        OutlinedButton(onClick = { onAnswer(true) }) { Text("Sí, ya van incluidos") }
+                    }
+                }
+                day.depositsChanged ->
+                    Text("Los encargos cambiaron y abajo ya está ajustado. Guarda el pedido para que quede.",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.AccentDeep)
+                units > 0 && !day.isActive ->
+                    Text("Ya están sumados abajo. Agrega lo de la vitrina y guarda el pedido.",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
+                units > 0 ->
+                    Text("Ya van incluidos en el pedido.",
+                        style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
+            }
+            if (undetailed.isNotEmpty()) {
+                Text(
+                    (if (undetailed.size == 1) "1 encargo solo tiene descripción y no se suma."
+                    else "${undetailed.size} encargos solo tienen descripción y no se suman.") +
+                        " En la caja, Anticipos pendientes → Editar, ponles sus productos.",
+                    style = MaterialTheme.typography.bodySmall, color = BrandColors.AccentDeep
+                )
+            }
+        }
+    }
+    if (listOpen) {
+        val tz = kotlinx.datetime.TimeZone.currentSystemDefault()
+        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        AlertDialog(
+            onDismissRequest = { listOpen = false },
+            title = { Text("Encargos para el ${dayLabel(day.date)}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    (undetailed + day.detailedDeposits).forEach { d ->
+                        Column {
+                            Text("${d.folio} · ${d.customerName}", fontWeight = FontWeight.SemiBold, color = BrandColors.TextSlate)
+                            Text(d.description, style = MaterialTheme.typography.bodySmall, color = BrandColors.TextSlate)
+                            Text("Recoge " + deliveryDayLabel(d.deliveryAt, now, tz),
+                                style = MaterialTheme.typography.bodySmall, color = BrandColors.MutedSlate)
+                            if (d.deliverableItems().isEmpty()) BrandChip("Falta poner productos", ChipTone.PROGRESS)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { listOpen = false }) { Text("Cerrar") } }
+        )
+    }
+}
+
 @Composable
 private fun OrderSheet(state: PacheriaUiState, onChange: (kotlinx.datetime.LocalDate, String, String) -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
@@ -247,7 +325,8 @@ private fun OrderSheet(state: PacheriaUiState, onChange: (kotlinx.datetime.Local
                 }
                 state.days.forEach { d ->
                     val value = state.drafts[d.date]?.get(p.id).orEmpty()
-                    Box(Modifier.width(QtyCol).padding(horizontal = 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                    Column(Modifier.width(QtyCol).padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
                         if (d.access == PacheriaDayAccess.EDITABLE) {
                             OutlinedTextField(
                                 value = value,
@@ -265,6 +344,14 @@ private fun OrderSheet(state: PacheriaUiState, onChange: (kotlinx.datetime.Local
                             )
                         } else {
                             Text(value.ifEmpty { "—" }, color = BrandColors.MutedSlate)
+                        }
+                        val ordered = d.depositUnits[p.id] ?: 0
+                        if (ordered > 0) {
+                            // Menos de lo encargado se puede (quizá queda en tienda), pero se nota.
+                            val short = d.depositsSettled && (value.toQty() ?: 0.0) < ordered
+                            Text("$ordered encargo", style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                fontWeight = if (short) FontWeight.Bold else FontWeight.Normal,
+                                color = if (short) BrandColors.AccentDeep else BrandColors.MutedSlate)
                         }
                     }
                 }

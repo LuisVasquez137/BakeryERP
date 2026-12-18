@@ -20,6 +20,12 @@ import com.bakery.erp.model.ProductionOrder
 import com.bakery.erp.model.ProductionOrderLine
 import com.bakery.erp.model.ProductionOrderStatus
 import com.bakery.erp.model.User
+import com.bakery.erp.model.CustomerDeposit
+import com.bakery.erp.model.deliverableItems
+import com.bakery.erp.model.depositPacheUnits
+import com.bakery.erp.model.depositsForPacheriaDay
+import com.bakery.erp.model.mentionsPachesWithoutItems
+import com.bakery.erp.model.pacheOrderWithDeposits
 import com.bakery.erp.model.area
 import com.bakery.erp.model.canAccessBranch
 import com.bakery.erp.model.hasPermission
@@ -49,8 +55,32 @@ data class PacheriaOrderDay(
     val date: LocalDate,
     val access: PacheriaDayAccess,
     val existing: ProductionOrder? = null,
-    val existingLines: List<ProductionOrderLine> = emptyList()
-)
+    val existingLines: List<ProductionOrderLine> = emptyList(),
+    /** Encargos de clientes que se recogen aquí y salen de este día. Null = no se pudieron leer. */
+    val deposits: List<CustomerDeposit>? = null,
+    /** productId → paches de esos encargos. */
+    val depositUnits: Map<String, Int> = emptyMap(),
+    /**
+     * Ya se sabe que los encargos van dentro de lo que dice la hoja. False: el pedido se guardó
+     * antes de que se sumaran solos y hay que preguntar si ya los habían contado a mano.
+     */
+    val depositsSettled: Boolean = false
+) {
+    val isActive: Boolean get() = existing != null && existing.status != ProductionOrderStatus.CANCELLED
+    val totalDepositUnits: Int get() = depositUnits.values.sum()
+    /** Encargos que parecen llevar paches pero solo tienen descripción: no se suman solos. */
+    val undetailedDeposits: List<CustomerDeposit> get() = deposits.orEmpty().filter { it.mentionsPachesWithoutItems() }
+    val detailedDeposits: List<CustomerDeposit>
+        get() = deposits.orEmpty().filter { d -> d.deliverableItems().any { it.productId in depositUnits } }
+    val needsDepositAnswer: Boolean
+        get() = access == PacheriaDayAccess.EDITABLE && deposits != null && !depositsSettled && totalDepositUnits > 0
+    /** Cuántos de lo ya guardado eran de encargos (null = pedido de antes). */
+    fun savedDepositUnits(productId: String): Int? = existingLines.firstOrNull { it.productId == productId }?.depositUnits
+    /** Los encargos cambiaron desde que se guardó: hay que volver a guardar. */
+    val depositsChanged: Boolean
+        get() = isActive && depositsSettled &&
+            existingLines.any { it.depositUnits != (depositUnits[it.productId] ?: 0) }
+}
 
 /** Lo pedido por todas las sucursales para un día, para la pantalla de las pacheras. */
 data class PacheriaProductionDay(
@@ -61,7 +91,9 @@ data class PacheriaProductionDay(
     val totals: Map<String, Double>,
     /** Nombre de sucursal → piezas pedidas. */
     val byBranch: List<Pair<String, Double>>,
-    val lot: ProductionLot?
+    val lot: ProductionLot?,
+    /** Sucursal → paches encargados con anticipo que no están confirmados en su pedido. */
+    val missingDeposits: List<Pair<String, Int>> = emptyList()
 ) {
     val totalPieces: Double get() = totals.values.sum()
 }
@@ -100,7 +132,7 @@ data class PacheriaUiState(
     val hasChanges: Boolean
         get() = days.any { day ->
             day.access == PacheriaDayAccess.EDITABLE && drafts[day.date].orEmpty().let { d ->
-                products.any { p -> (d[p.id]?.toQty() ?: 0.0) != (day.existingQty(p.id)) }
+                day.depositsChanged || products.any { p -> (d[p.id]?.toQty() ?: 0.0) != (day.existingQty(p.id)) }
             }
         }
 }
@@ -122,7 +154,8 @@ class PacheriaViewModel(
     private val productionRepository: ProductionRepository,
     private val productRepository: ProductRepository,
     private val branchRepository: BranchRepository,
-    private val externalCustomerRepository: com.bakery.erp.domain.ExternalCustomerRepository? = null
+    private val externalCustomerRepository: com.bakery.erp.domain.ExternalCustomerRepository? = null,
+    private val depositRepository: com.bakery.erp.domain.CustomerDepositRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PacheriaUiState())
@@ -229,6 +262,35 @@ class PacheriaViewModel(
         }
     }
 
+    /**
+     * Pedido guardado antes de que los encargos se sumaran solos: la encargada dice si ya los
+     * había contado ([alreadyIncluded]) o hay que sumarlos. Desde ahí se lleva la cuenta sola;
+     * falta guardar el pedido para que quede anotado.
+     */
+    fun answerDeposits(date: LocalDate, alreadyIncluded: Boolean) {
+        _uiState.update { st ->
+            val day = st.days.firstOrNull { it.date == date } ?: return@update st
+            if (!day.needsDepositAnswer) return@update st
+            val draft = st.drafts[date].orEmpty().toMutableMap()
+            day.depositUnits.forEach { (id, units) ->
+                val typed = draft[id]?.toQty() ?: 0.0
+                // "Ya van incluidos" no puede ser cierto de un sabor con menos que lo encargado.
+                val total = if (alreadyIncluded) maxOf(typed, units.toDouble()) else typed + units
+                draft[id] = total.toLong().toString()
+            }
+            st.copy(
+                drafts = st.drafts + (date to draft),
+                days = st.days.map { if (it.date == date) it.copy(depositsSettled = true) else it }
+            )
+        }
+    }
+
+    /** Encargos abiertos. Null si no se pudieron leer: entonces no se suma ni se resta nada. */
+    private suspend fun openDeposits(): List<CustomerDeposit>? =
+        runCatching { depositRepository?.getOpen(companyId) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull()
+
     /** Lee los dos pedidos de la semana de la sucursal elegida (y si su día ya tiene lote). */
     fun loadWeek() {
         val st = _uiState.value
@@ -240,6 +302,10 @@ class PacheriaViewModel(
             _uiState.update { it.copy(isLoading = true) }
             runCatching {
                 coroutineScope {
+                    // Los encargos son de la sucursal donde se recogen; un cliente mayorista no tiene.
+                    val branchId = st.selectedBranch?.id
+                    val openDeposits = async { if (branchId != null) openDeposits() else null }
+                    val pacheIds = st.products.map { it.id }.toSet()
                     st.schedule.deliveryDatesOfWeek(monday).map { date ->
                         async {
                             val order = productionRepository.getOrder(companyId, orderIdFor(st, date)!!)
@@ -247,14 +313,30 @@ class PacheriaViewModel(
                             val lot = productionRepository.getLot(companyId, pacheriaLotId(plant.id, date))
                                 ?.takeIf { it.status != ProductionLotStatus.CANCELLED }
                             val access = pacheriaDayAccess(st.schedule, today(), date, isPlantUser(plant), lot != null, productionStarted(st.schedule, date))
-                            PacheriaOrderDay(date, access, order, lines)
+                            val deposits = openDeposits.await()
+                                ?.let { depositsForPacheriaDay(it, branchId.orEmpty(), date, st.schedule, tz) }
+                            val active = order != null && order.status != ProductionOrderStatus.CANCELLED
+                            PacheriaOrderDay(
+                                date, access, order, lines,
+                                deposits = deposits,
+                                depositUnits = depositPacheUnits(deposits.orEmpty(), pacheIds),
+                                depositsSettled = deposits != null && (!active || lines.any { it.depositUnits != null })
+                            )
                         }
                     }.awaitAll()
                 }
             }.onSuccess { days ->
                 val drafts = days.associate { day ->
                     day.date to st.products.associate { p ->
-                        p.id to day.existingQty(p.id).takeIf { it > 0.0 }?.let { q -> q.toLong().toString() }.orEmpty()
+                        val saved = day.existingQty(p.id)
+                        val qty = if (day.depositsSettled && day.access == PacheriaDayAccess.EDITABLE)
+                            pacheOrderWithDeposits(
+                                saved,
+                                if (day.isActive) day.savedDepositUnits(p.id) ?: 0 else 0,
+                                day.depositUnits[p.id] ?: 0
+                            )
+                        else saved
+                        p.id to qty.takeIf { it > 0.0 }?.let { q -> q.toLong().toString() }.orEmpty()
                     }
                 }
                 _uiState.update { it.copy(isLoading = false, days = days, drafts = drafts) }
@@ -290,7 +372,8 @@ class PacheriaViewModel(
                 for (day in st.days) {
                     if (day.access != PacheriaDayAccess.EDITABLE) continue
                     val draft = st.drafts[day.date].orEmpty()
-                    val unchanged = st.products.all { p -> (draft[p.id]?.toQty() ?: 0.0) == day.existingQty(p.id) }
+                    val unchanged = st.products.all { p -> (draft[p.id]?.toQty() ?: 0.0) == day.existingQty(p.id) } &&
+                        !day.depositsChanged
                     if (unchanged) continue
                     // Se revalida con datos frescos: hora (cierre) y lote.
                     val lot = productionRepository.getLot(companyId, pacheriaLotId(plant.id, day.date))
@@ -307,7 +390,10 @@ class PacheriaViewModel(
                             productId = p.id,
                             productName = p.name,
                             requestedQuantity = q,
-                            productUnit = p.unit
+                            productUnit = p.unit,
+                            // Sin leer los encargos, o sin responder si ya iban: queda como estaba.
+                            depositUnits = if (day.depositsSettled) day.depositUnits[p.id] ?: 0
+                                else day.savedDepositUnits(p.id)
                         )
                     }
                     val id = orderIdFor(st, day.date) ?: continue
@@ -399,6 +485,8 @@ class PacheriaViewModel(
                 ).filter {
                     it.productionArea == ProductionArea.PACHERIA && it.status != ProductionOrderStatus.CANCELLED
                 }
+                val allDeposits = openDeposits().orEmpty()
+                val pacheIds = st.products.map { it.id }.toSet()
                 coroutineScope {
                     dates.map { date ->
                         async {
@@ -422,14 +510,30 @@ class PacheriaViewModel(
                                 .sortedBy { it.first.lowercase() }
                             val lot = productionRepository.getLot(companyId, pacheriaLotId(plant.id, date))
                                 ?.takeIf { it.status != ProductionLotStatus.CANCELLED }
-                            PacheriaProductionDay(date, st.schedule.startMillis(date, tz), totals, byBranch, lot)
+                            // Solo antes de armar el lote: después ya no se arregla en el pedido.
+                            val missing = if (lot != null) emptyList() else allDeposits
+                                .groupBy { it.pickupBranchId.ifBlank { it.branchId } }
+                                .mapNotNull { (branchId, ds) ->
+                                    val units = depositPacheUnits(
+                                        depositsForPacheriaDay(ds, branchId, date, st.schedule, tz), pacheIds
+                                    )
+                                    val lines = linesByOrder
+                                        .filter { (o, _) -> o.sellingBranchId == branchId && !o.isForCustomer }
+                                        .flatMap { it.second }
+                                    val count = units.entries.sumOf { (id, n) ->
+                                        (n - lines.filter { it.productId == id }.sumOf { it.depositUnits ?: 0 }).coerceAtLeast(0)
+                                    }
+                                    if (count == 0) null else ds.first().effectivePickupBranchName to count
+                                }
+                                .sortedBy { it.first.lowercase() }
+                            PacheriaProductionDay(date, st.schedule.startMillis(date, tz), totals, byBranch, lot, missing)
                         }
                     }.awaitAll()
                 }
             }.onSuccess { all ->
                 // Solo los días con pedidos o lote; el próximo día de reparto siempre, aunque
                 // esté vacío, para que las pacheras sepan que nadie ha pedido todavía.
-                val days = all.filterIndexed { i, d -> i == 0 || d.totals.isNotEmpty() || d.lot != null }
+                val days = all.filterIndexed { i, d -> i == 0 || d.totals.isNotEmpty() || d.lot != null || d.missingDeposits.isNotEmpty() }
                 _uiState.update { it.copy(isProductionLoading = false, production = days) }
             }.onFailure { e ->
                 _uiState.update { it.copy(isProductionLoading = false, error = e.message ?: "No se pudo cargar") }

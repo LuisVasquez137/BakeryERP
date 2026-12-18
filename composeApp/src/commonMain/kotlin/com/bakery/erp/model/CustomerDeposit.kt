@@ -84,7 +84,12 @@ data class CustomerDeposit(
      * entrega; si se lleva algo más, lo pagado funciona como anticipo y se cobra la diferencia.
      * Es lo que se dijo al recibir: el dinero se trata igual que un anticipo.
      */
-    val paidInFull: Boolean = false
+    val paidInFull: Boolean = false,
+    /** Última vez que se corrigió el encargo (nunca el dinero, ver [edited]). 0 = nunca. */
+    val editedAt: Long = 0L,
+    val editedByUserName: String = "",
+    /** Lo que decía el encargo al recibirlo, si después se corrigió: lo que pidió el cliente. */
+    val originalDescription: String = ""
 ) {
     /** "PAGADO" o "ANTICIPO": cómo se nombra en el comprobante y en las listas. */
     val kindLabel: String get() = if (paidInFull) "PAGADO" else "ANTICIPO"
@@ -96,6 +101,59 @@ data class CustomerDeposit(
     val picksUpElsewhere: Boolean get() = pickupBranchId.isNotBlank() && pickupBranchId != branchId
     /** ¿Se recoge en [branch]? Sin sucursal de retiro (anticipos viejos), donde se dejó. */
     fun picksUpAt(branch: String): Boolean = pickupBranchId.ifBlank { branchId } == branch
+}
+
+/**
+ * Lo que se puede corregir de un anticipo ya recibido. El monto, la forma de pago y la caja NO:
+ * ese dinero ya está en un cuadre. Si el encargo cambia de valor, la diferencia sale al entregar.
+ */
+data class CustomerDepositEdit(
+    val customerName: String,
+    val customerPhone: String,
+    val description: String,
+    val deliveryAt: Long,
+    val deliveryLabel: String,
+    val items: List<CustomerDepositItem>,
+    val isRestaurant: Boolean,
+    val pickupBranchId: String,
+    val pickupBranchName: String
+)
+
+/** El anticipo con la corrección puesta. Deja quién, cuándo y qué decía al principio. */
+fun CustomerDeposit.edited(edit: CustomerDepositEdit, byUserName: String, now: Long): CustomerDeposit = copy(
+    customerName = edit.customerName,
+    customerPhone = edit.customerPhone,
+    description = edit.description,
+    deliveryAt = edit.deliveryAt,
+    deliveryLabel = edit.deliveryLabel,
+    items = edit.items,
+    isRestaurant = edit.isRestaurant,
+    // El nombre va con su id: si la lista de sucursales no cargó, queda la que tenía.
+    pickupBranchId = if (edit.pickupBranchName.isBlank()) pickupBranchId else edit.pickupBranchId,
+    pickupBranchName = edit.pickupBranchName.ifBlank { pickupBranchName },
+    // "Pagado" deja de ser cierto si el encargo corregido vale más de lo que dejó.
+    paidInFull = paidInFull && depositItemsTotal(edit.items) <= remaining + 0.004,
+    editedAt = now,
+    editedByUserName = byUserName,
+    originalDescription = originalDescription.ifBlank { if (edit.description != description) description else "" }
+)
+
+/**
+ * Los productos de un encargo para volver a editarlos: un renglón por producto. Lo que se guardó
+ * a precio de combo vuelve al precio normal ([catalogPrices]), porque el combo se calcula de nuevo
+ * sobre el total; lo demás conserva el precio que se le dijo al cliente.
+ */
+fun depositItemsForEdit(
+    items: List<CustomerDepositItem>,
+    catalogPrices: Map<String, Double>,
+    comboProductIds: Set<String>
+): List<CustomerDepositItem> = items.groupBy { it.productId.ifBlank { it.productName } }.map { (_, same) ->
+    val first = same.first()
+    val highest = same.maxOf { it.unitPrice }
+    val price = if (first.productId in comboProductIds || same.any { it.unitPrice != highest })
+        catalogPrices[first.productId]?.takeIf { it > 0.0 } ?: highest
+    else highest
+    first.copy(quantity = same.sumOf { it.quantity }, unitPrice = price)
 }
 
 /** Un producto del catálogo dentro de un encargo. El precio es el de hoy: sirve de referencia. */
