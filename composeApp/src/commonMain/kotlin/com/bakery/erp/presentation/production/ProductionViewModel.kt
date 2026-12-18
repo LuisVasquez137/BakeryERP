@@ -89,6 +89,7 @@ import com.bakery.erp.model.DISPATCH_TRIP_FIRST
 import com.bakery.erp.model.DISPATCH_TRIP_SECOND
 import com.bakery.erp.model.defaultOrderAllocationsForShiftA
 import com.bakery.erp.model.pinOrderAllocation
+import com.bakery.erp.model.trayAlignedAllocationA
 import com.bakery.erp.model.rebalanceOrderAllocation
 import com.bakery.erp.model.rebalanceShiftSplit
 import com.bakery.erp.model.splitOrderAllocations
@@ -414,6 +415,12 @@ data class ProductionUiState(
     val isConsolidatedLoading: Boolean = false,
     /** Guardando el ajuste a bandejas completas en el pedido de la tienda de la planta. */
     val isAdjustingTrays: Boolean = false,
+    /**
+     * Líneas que salieron del pedido de la tienda porque el ajuste a bandejas las dejó en cero
+     * (`orderId → líneas en 0 con su trayRoundingUnits`). Sin esto no habría qué deshacer. Vive
+     * solo mientras la app está abierta; después se corrige editando el pedido.
+     */
+    val trayDroppedLines: Map<String, List<ProductionOrderLine>> = emptyMap(),
     /**
      * Masas del consolidado que no llegan al mínimo de la amasadora (nov 2026). Se muestran
      * junto a las bandejas a medias para decidir las dos cosas a la vez; el aviso del form
@@ -3853,13 +3860,35 @@ class ProductionViewModel(
                 if (trip == DISPATCH_TRIP_FIRST || trip == DISPATCH_TRIP_SECOND) order.id to trip else null
             }.toMap()
 
+            // Mitad y mitad, y después cada turno a bandejas completas moviendo solo pan de la
+            // tienda de la planta (ver `model/TrayShiftSplit.kt`).
+            val plantOrderIds = pendingOrders
+                .filter { it.sellingBranchId == producingBranchId }.map { it.id }.toSet()
+            val unitsPerTrayById = products.associate { it.id to it.unitsPerTray }
             val orderAllocationA = consolidated.associate { line ->
-                line.productId to defaultOrderAllocationsForShiftA(
-                    orderRequested = orderRequestedFor(line.productId, orderLinesMap),
-                    pinned = pinnedA[line.productId] ?: emptyMap(),
-                    allowedInA = line.productId !in excludedA,
-                    allowedInB = line.productId !in excludedB,
-                    restrictedTrip = restrictedTrip
+                val requested = orderRequestedFor(line.productId, orderLinesMap)
+                val pinned = pinnedA[line.productId] ?: emptyMap()
+                val allowedInA = line.productId !in excludedA
+                val allowedInB = line.productId !in excludedB
+                line.productId to trayAlignedAllocationA(
+                    allocationA = defaultOrderAllocationsForShiftA(
+                        orderRequested = requested,
+                        pinned = pinned,
+                        allowedInA = allowedInA,
+                        allowedInB = allowedInB,
+                        restrictedTrip = restrictedTrip
+                    ),
+                    orderRequested = requested,
+                    unitsPerTray = unitsPerTrayById[line.productId] ?: 0,
+                    plantOrderIds = plantOrderIds,
+                    // "Para el primer viaje" en la tienda de la planta es preferencia, no camión:
+                    // se mueve a la bandeja más cercana, salvo que lleve nota de encargo.
+                    pinnedA = pinned.filterKeys {
+                        it !in plantOrderIds || earlyNotes[line.productId]?.containsKey(it) == true
+                    },
+                    restrictedTrip = restrictedTrip,
+                    allowedInA = allowedInA,
+                    allowedInB = allowedInB
                 )
             }
 
@@ -4742,6 +4771,10 @@ class ProductionViewModel(
         val specialByProduct = mutableMapOf<String, ProductionOrderLine>()
         /** `orderId → viaje único` de las sucursales que solo reciben en uno. */
         val restrictedTrip = mutableMapOf<String, Int>()
+        /** Pedidos de la tienda de la planta: los únicos que se mueven para cuadrar bandejas. */
+        val plantOrderIds = mutableSetOf<String>()
+        /** Encargos con nota (`productId, orderId`): no se mueven ni en la tienda de la planta. */
+        val notedEarly = mutableSetOf<Pair<String, String>>()
         val branchById = runCatching { branchRepository.getBranches(companyId) }
             .getOrElse { emptyList() }.associateBy { it.id }
         for (orderId in sourceOrderIds) {
@@ -4751,6 +4784,7 @@ class ProductionViewModel(
             runCatching { productionRepository.getOrder(companyId, orderId) }
                 .getOrNull()?.let { order ->
                     branchNameByOrderId[orderId] = order.sellingBranchName
+                    if (order.sellingBranchId == lotA.producingBranchId) plantOrderIds += orderId
                     // El horario de la sucursal no depende del pedido: editar uno
                     // no puede empezar a mandarle pan al viaje en que está cerrada.
                     val trip = branchById[order.sellingBranchId]?.receivesOnlyInTrip ?: DISPATCH_TRIP_BOTH
@@ -4769,6 +4803,9 @@ class ProductionViewModel(
                 // El encargo que declaró la sucursal manda sobre cualquier reajuste
                 // automático: editar un pedido no puede moverle a otra sucursal las
                 // unidades que pidió para el primer viaje.
+                if (ol.earlyShiftQuantity != null && ol.earlyShiftNote.isNotBlank()) {
+                    notedEarly += ol.productId to orderId
+                }
                 ol.earlyShiftQuantity?.let { early ->
                     declaredEarlyByProductAndOrder.getOrPut(ol.productId) { mutableMapOf() }[orderId] =
                         early.coerceIn(0.0, ol.requestedQuantity)
@@ -4882,7 +4919,21 @@ class ProductionViewModel(
                     allowedInA = productId !in excludedA,
                     allowedInB = productId !in excludedB,
                     branchNameByOrderId = branchNameByOrderId
-                )
+                ).let { split ->
+                    // Cambió lo pedido: vuelve a cuadrar cada turno en bandejas. Sin cambio no se
+                    // toca (pudo acomodarlo la encargada), ni con excedente del mínimo retenido
+                    // en planta, que ya se redondeó a bandejas junto con lo pedido.
+                    if (orderedTotal == oldOrderedTotal || retainedA > 0.0 || retainedB > 0.0) split
+                    else trayAlignedSplit(
+                        split, requestedNow, productsById[productId]?.unitsPerTray ?: 0, plantOrderIds,
+                        declaredEarlyByProductAndOrder[productId].orEmpty()
+                            .filterKeys { it !in plantOrderIds || (productId to it) in notedEarly },
+                        restrictedTrip,
+                        allowedInA = productId !in excludedA,
+                        allowedInB = productId !in excludedB,
+                        branchNameByOrderId = branchNameByOrderId
+                    )
+                }
             }
 
             // Con los dos turnos abiertos el desglose manda sobre el total: un
@@ -4918,6 +4969,30 @@ class ProductionViewModel(
                 )
             }
         }
+    }
+
+    /** [trayAlignedAllocationA] sobre las listas que guardan las líneas. Conserva: B = pedido − A. */
+    private fun trayAlignedSplit(
+        split: Pair<List<SourceOrderAllocation>, List<SourceOrderAllocation>>,
+        requested: Map<String, Double>,
+        unitsPerTray: Int,
+        plantOrderIds: Set<String>,
+        pinnedA: Map<String, Double>,
+        restrictedTrip: Map<String, Int>,
+        allowedInA: Boolean,
+        allowedInB: Boolean,
+        branchNameByOrderId: Map<String, String>
+    ): Pair<List<SourceOrderAllocation>, List<SourceOrderAllocation>> {
+        val current = split.first.associate { it.orderId to it.quantity }
+        val aligned = trayAlignedAllocationA(
+            current, requested, unitsPerTray, plantOrderIds, pinnedA, restrictedTrip, allowedInA, allowedInB
+        )
+        if (aligned == current) return split
+        val names = (split.first + split.second).associate { it.orderId to it.branchName } + branchNameByOrderId
+        fun toList(quantityOf: (String) -> Double) = requested.keys.mapNotNull { id ->
+            quantityOf(id).takeIf { it > 0.0 }?.let { SourceOrderAllocation(id, names[id].orEmpty(), it) }
+        }
+        return toList { aligned[it] ?: 0.0 } to toList { (requested[it] ?: 0.0) - (aligned[it] ?: 0.0) }
     }
 
     /**
@@ -5681,13 +5756,15 @@ class ProductionViewModel(
         companyId: String,
         producingBranchId: String,
         date: Long,
-        shiftId: String
+        shiftId: String,
+        /** Recarga después de guardar: no borrar el aviso de lo que no se pudo hacer. */
+        keepError: Boolean = false
     ) {
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isConsolidatedLoading = true,
-                    error = null,
+                    error = if (keepError) it.error else null,
                     lotForConsolidatedView = null
                 )
             }
@@ -5741,8 +5818,8 @@ class ProductionViewModel(
     }
 
     /**
-     * Completa bandejas en el consolidado (nov 2026): suma o quita [delta] unidades de
-     * [productId] en el pedido de la **tienda de la misma planta** (el pedido cuyo
+     * Completa bandejas en el consolidado (nov 2026): suma o quita las unidades de [deltas]
+     * en el pedido de la **tienda de la misma planta** (el pedido cuyo
      * `sellingBranchId` es la planta: Bombero → Bombero, Calvario → Calvario). Ver
      * `model/TrayRounding.kt`.
      *
@@ -5757,104 +5834,136 @@ class ProductionViewModel(
         producingBranchName: String,
         date: Long,
         shiftId: String,
-        productId: String,
-        delta: Int,
+        /** `productId → unidades a sumar (+) o quitar (−)`. Todas van en una sola escritura por pedido. */
+        deltas: Map<String, Int>,
         user: User?
     ) {
-        if (delta == 0 || _uiState.value.isAdjustingTrays) return
+        val changes = deltas.filterValues { it != 0 }
+        if (changes.isEmpty() || _uiState.value.isAdjustingTrays) return
         val state = _uiState.value
         if (state.lotForConsolidatedView != null) {
             _uiState.update { it.copy(error = "Ya hay un lote para este día: el pedido no se puede ajustar desde aquí.") }
             return
         }
         val storeOrders = state.consolidatedOrders.filter { it.sellingBranchId == producingBranchId }
-        val target = storeOrders.firstOrNull { o ->
+        fun targetFor(productId: String) = storeOrders.firstOrNull { o ->
             state.consolidatedLinesMap[o.id].orEmpty().any { it.productId == productId }
         } ?: storeOrders.firstOrNull()
-        val sampleLine = state.consolidatedLinesMap.values.flatten().firstOrNull { it.productId == productId }
+        val sampleByProduct = state.consolidatedLinesMap.values.flatten().associateBy { it.productId }
+        fun newLine(productId: String, delta: Int): ProductionOrderLine? = sampleByProduct[productId]?.let {
+            ProductionOrderLine(
+                productId = it.productId,
+                productName = it.productName,
+                productUnit = it.productUnit,
+                requestedQuantity = delta.toDouble(),
+                trayRoundingUnits = delta
+            )
+        }
         _uiState.update { it.copy(isAdjustingTrays = true) }
         viewModelScope.launch {
+            // Lo que no se pudo ajustar (la tienda cambió su pedido mientras tanto): se avisa y
+            // lo demás sí se guarda.
+            val problems = mutableListOf<String>()
+            val dropped = state.trayDroppedLines.toMutableMap()
             val result = runCatching {
-                if (target == null) {
-                    // La tienda de la planta no pidió nada ese día: se le abre un pedido con
-                    // solo lo que completa la bandeja. Sin esto el consolidado quedaría
-                    // trabado (completar bandejas es obligatorio y no habría dónde sumarlo).
-                    if (delta < 0) error("$producingBranchName no tiene pedido: no hay de dónde quitar.")
-                    val template = state.consolidatedOrders.firstOrNull() ?: error("No hay pedidos en el consolidado.")
-                    val sample = sampleLine ?: error("No se encontró el producto en el consolidado.")
-                    productionRepository.saveOrder(
-                        companyId,
-                        template.copy(
-                            id = "",
-                            sellingBranchId = producingBranchId,
-                            sellingBranchName = producingBranchName,
-                            status = ProductionOrderStatus.PENDING,
-                            isLateOrder = false,
-                            excludedFromLotPlanning = false,
-                            notes = PLANT_TRAY_ORDER_NOTE,
-                            createdByUserId = user?.id.orEmpty(),
-                            createdByUserName = user?.let { it.displayName.ifEmpty { it.email } }.orEmpty(),
-                            createdAt = 0L,
-                            updatedAt = 0L,
-                            lineCount = 1,
-                            includedCustomerLineIds = emptyList(),
-                            customerId = "",
-                            customerName = ""
-                        ),
-                        listOf(
-                            ProductionOrderLine(
-                                productId = sample.productId,
-                                productName = sample.productName,
-                                productUnit = sample.productUnit,
-                                requestedQuantity = delta.toDouble(),
-                                trayRoundingUnits = delta
-                            )
+                changes.entries.groupBy { targetFor(it.key) }.forEach { (target, entries) ->
+                    if (target == null) {
+                        // La tienda de la planta no pidió nada ese día: se le abre un pedido con
+                        // solo lo que completa la bandeja. Sin esto el consolidado quedaría
+                        // trabado (completar bandejas es obligatorio y no habría dónde sumarlo).
+                        if (entries.any { it.value < 0 }) problems += "$producingBranchName no tiene pedido: no hay de dónde quitar."
+                        val newLines = entries.filter { it.value > 0 }.mapNotNull { (id, delta) -> newLine(id, delta) }
+                        if (newLines.isEmpty()) return@forEach
+                        val template = state.consolidatedOrders.firstOrNull() ?: error("No hay pedidos en el consolidado.")
+                        productionRepository.saveOrder(
+                            companyId,
+                            template.copy(
+                                id = "",
+                                sellingBranchId = producingBranchId,
+                                sellingBranchName = producingBranchName,
+                                status = ProductionOrderStatus.PENDING,
+                                isLateOrder = false,
+                                excludedFromLotPlanning = false,
+                                notes = PLANT_TRAY_ORDER_NOTE,
+                                createdByUserId = user?.id.orEmpty(),
+                                createdByUserName = user?.let { it.displayName.ifEmpty { it.email } }.orEmpty(),
+                                createdAt = 0L,
+                                updatedAt = 0L,
+                                lineCount = newLines.size,
+                                includedCustomerLineIds = emptyList(),
+                                customerId = "",
+                                customerName = ""
+                            ),
+                            newLines
                         )
-                    )
-                    return@runCatching
-                }
-                val order = productionRepository.getOrder(companyId, target.id)
-                    ?: error("No se encontró el pedido de la tienda.")
-                if (order.status != ProductionOrderStatus.PENDING) {
-                    error("El pedido de ${order.sellingBranchName} ya no está pendiente.")
-                }
-                val lines = productionRepository.getOrderLines(companyId, order.id)
-                val existing = lines.firstOrNull { it.productId == productId }
-                val newLines = if (existing != null) {
-                    val qty = existing.requestedQuantity + delta
-                    // Lo que viene de revendedores no se toca: es pan comprometido con un
-                    // cliente, la tienda solo puede ceder lo que pidió para sí misma.
-                    val ownQty = existing.requestedQuantity - existing.customerLineRefs.sumOf { it.quantity }
-                    if (ownQty + delta < 0.0) error("${order.sellingBranchName} pidió ${ownQty.toInt()} para su tienda: no alcanza para quitar ${-delta}.")
-                    if (qty <= 0.0) lines.filter { it.id != existing.id }
-                    else lines.map {
-                        if (it.id != existing.id) it else it.copy(
-                            requestedQuantity = qty,
-                            trayRoundingUnits = it.trayRoundingUnits + delta,
-                            // El primer viaje no puede pedir más de lo que queda en la línea.
-                            earlyShiftQuantity = it.earlyShiftQuantity?.coerceAtMost(qty)
-                        )
+                        return@forEach
                     }
-                } else {
-                    if (delta < 0) error("${order.sellingBranchName} no pidió este pan: no hay de dónde quitar.")
-                    val sample = sampleLine ?: error("No se encontró el producto en el consolidado.")
-                    lines + ProductionOrderLine(
-                        productId = sample.productId,
-                        productName = sample.productName,
-                        productUnit = sample.productUnit,
-                        requestedQuantity = delta.toDouble(),
-                        trayRoundingUnits = delta
-                    )
+                    val order = productionRepository.getOrder(companyId, target.id)
+                        ?: error("No se encontró el pedido de la tienda.")
+                    if (order.status != ProductionOrderStatus.PENDING) {
+                        error("El pedido de ${order.sellingBranchName} ya no está pendiente.")
+                    }
+                    val original = productionRepository.getOrderLines(companyId, order.id)
+                    var lines = original
+                    val ghosts = dropped[order.id].orEmpty()
+                        .filter { g -> original.none { it.productId == g.productId } }
+                        .associateBy { it.productId }.toMutableMap()
+                    for ((productId, delta) in entries) {
+                        // Un ajuste anterior la sacó del pedido: vuelve con su nota, su orden y
+                        // su cuenta de ajustes, para que deshacer la deje como la pidió la tienda.
+                        if (delta > 0) ghosts.remove(productId)?.let { lines = lines + it }
+                        val existing = lines.firstOrNull { it.productId == productId }
+                        if (existing == null) {
+                            val added = if (delta > 0) newLine(productId, delta) else null
+                            if (added != null) lines = lines + added
+                            else problems += "${order.sellingBranchName} no pidió ${sampleByProduct[productId]?.productName ?: "este pan"}: no hay de dónde quitar."
+                            continue
+                        }
+                        // Lo que viene de revendedores no se toca: es pan comprometido con un
+                        // cliente, la tienda solo puede ceder lo que pidió para sí misma.
+                        val ownQty = existing.requestedQuantity - existing.customerLineRefs.sumOf { it.quantity }
+                        if (ownQty + delta < 0.0) {
+                            problems += "${existing.productName}: ${order.sellingBranchName} pidió ${ownQty.toInt()} para su tienda, no alcanza para quitar ${-delta}."
+                            continue
+                        }
+                        val qty = existing.requestedQuantity + delta
+                        if (qty <= 0.0) {
+                            val left = existing.trayRoundingUnits + delta
+                            // En 0 = la línea la había puesto la propia planta: no hay qué devolver.
+                            if (left != 0) ghosts[productId] = existing.copy(requestedQuantity = 0.0, trayRoundingUnits = left)
+                        }
+                        lines = if (qty <= 0.0) lines.filter { it !== existing }
+                        else lines.map {
+                            if (it !== existing) it else it.copy(
+                                requestedQuantity = qty,
+                                trayRoundingUnits = it.trayRoundingUnits + delta,
+                                // El primer viaje no puede pedir más de lo que queda en la línea.
+                                earlyShiftQuantity = it.earlyShiftQuantity?.coerceAtMost(qty)
+                            )
+                        }
+                    }
+                    if (lines.isEmpty() && original.isNotEmpty()) {
+                        // Un pedido vacío entraría al lote y armaría una nota de despacho sin nada.
+                        if (order.notes == PLANT_TRAY_ORDER_NOTE) {
+                            productionRepository.updateOrderStatus(companyId, order.id, ProductionOrderStatus.CANCELLED)
+                        } else {
+                            problems += "El pedido de ${order.sellingBranchName} quedaría vacío: no se cambió."
+                        }
+                        return@forEach
+                    }
+                    if (lines != original) productionRepository.updateOrder(companyId, order, lines)
+                    dropped[order.id] = ghosts.values.toList()
                 }
-                productionRepository.updateOrder(companyId, order, newLines)
             }
             _uiState.update {
                 it.copy(
                     isAdjustingTrays = false,
+                    trayDroppedLines = dropped,
                     error = result.exceptionOrNull()?.let { e -> e.message ?: "No se pudo ajustar el pedido." }
+                        ?: problems.takeIf { p -> p.isNotEmpty() }?.joinToString(" ")
                 )
             }
-            loadConsolidatedView(companyId, producingBranchId, date, shiftId)
+            loadConsolidatedView(companyId, producingBranchId, date, shiftId, keepError = true)
         }
     }
 
@@ -5988,7 +6097,7 @@ class ProductionViewModel(
                         ?.joinToString("\n", prefix = "No se pudo quitar de todos los pedidos:\n")
                 )
             }
-            loadConsolidatedView(companyId, producingBranchId, date, shiftId)
+            loadConsolidatedView(companyId, producingBranchId, date, shiftId, keepError = true)
         }
     }
 

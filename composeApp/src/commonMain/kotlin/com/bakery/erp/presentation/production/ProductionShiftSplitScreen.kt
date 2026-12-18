@@ -70,6 +70,8 @@ import com.bakery.erp.model.flourGramsAsPounds
 import com.bakery.erp.model.shortfallText
 import com.bakery.erp.model.progressText
 import com.bakery.erp.model.flourGramsForLines
+import com.bakery.erp.model.packBreakdownLabel
+import com.bakery.erp.model.trayRoundingOf
 import com.bakery.erp.presentation.auth.AuthViewModel
 import com.bakery.erp.presentation.products.ProductViewModel
 import com.bakery.erp.ui.LoadingOverlay
@@ -245,6 +247,9 @@ fun ProductionShiftSplitScreen(
                 state = state,
                 shiftA = shifts[0],
                 shiftB = shifts[1],
+                unitsPerTrayById = remember(productState.productList) {
+                    productState.productList.associate { it.id to it.unitsPerTray }
+                },
                 notes = notesText,
                 onNotesChange = { notesText = it },
                 onRebalance = { productId, isA, value -> viewModel.rebalanceShiftSplitLine(productId, isA, value) },
@@ -316,6 +321,7 @@ private fun ShiftSplitEditor(
     state: ProductionUiState,
     shiftA: ProductionShift,
     shiftB: ProductionShift,
+    unitsPerTrayById: Map<String, Int>,
     notes: String,
     onNotesChange: (String) -> Unit,
     onRebalance: (productId: String, isA: Boolean, value: Double) -> Unit,
@@ -411,6 +417,17 @@ private fun ShiftSplitEditor(
                     )
                 }
                 state.shiftSplitTripRestrictionWarnings.forEach { WarningBanner(it) }
+                val halfTrays = state.shiftSplitLines.filter { line ->
+                    val perTray = if (line.isSpecial) 0 else unitsPerTrayById[line.productId] ?: 0
+                    trayRoundingOf(state.shiftSplitQuantityA[line.productId] ?: 0.0, perTray) != null ||
+                        trayRoundingOf(state.shiftSplitQuantityB[line.productId] ?: 0.0, perTray) != null
+                }
+                if (halfTrays.isNotEmpty()) {
+                    WarningBanner(
+                        "Con bandejas a medias en algún turno: ${halfTrays.joinToString(", ") { it.productName }}. " +
+                            "Los demás ya van en bandejas completas."
+                    )
+                }
                 if (state.shiftSplitProductsWithoutWeight.isNotEmpty()) {
                     val names = state.shiftSplitLines
                         .filter { it.productId in state.shiftSplitProductsWithoutWeight }
@@ -482,6 +499,7 @@ private fun ShiftSplitEditor(
                     }
                     ShiftSplitRow(
                         line = line,
+                        unitsPerTray = if (line.isSpecial) 0 else unitsPerTrayById[line.productId] ?: 0,
                         shiftAName = shiftA.name,
                         shiftBName = shiftB.name,
                         excludedFromA = line.productId in shiftA.excludedProductIds,
@@ -705,6 +723,7 @@ private fun contributingOrdersFor(
 @Composable
 private fun ShiftSplitRow(
     line: ProductionLotLine,
+    unitsPerTray: Int,
     shiftAName: String,
     shiftBName: String,
     excludedFromA: Boolean,
@@ -810,6 +829,7 @@ private fun ShiftSplitRow(
                     label = shiftAName,
                     value = quantityA,
                     excluded = excludedFromA,
+                    unitsPerTray = unitsPerTray,
                     onChange = onChangeA,
                     modifier = Modifier.weight(1f)
                 )
@@ -817,6 +837,7 @@ private fun ShiftSplitRow(
                     label = shiftBName,
                     value = quantityB,
                     excluded = excludedFromB,
+                    unitsPerTray = unitsPerTray,
                     onChange = onChangeB,
                     modifier = Modifier.weight(1f)
                 )
@@ -926,7 +947,9 @@ private fun ShiftQuantityField(
     value: Double,
     excluded: Boolean,
     onChange: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 0 = no mostrar bandejas (el diálogo por sucursal: la bandeja es del turno). */
+    unitsPerTray: Int = 0
 ) {
     if (excluded) {
         Surface(
@@ -956,6 +979,16 @@ private fun ShiftQuantityField(
         label = { Text(label) },
         modifier = modifier,
         singleLine = true,
+        supportingText = packBreakdownLabel(value.toInt(), unitsPerTray)?.let { trays ->
+            {
+                val halfTray = trayRoundingOf(value, unitsPerTray) != null
+                Text(
+                    trays,
+                    color = if (halfTray) BrandColors.AccentDeep else BrandColors.MutedSlate,
+                    fontWeight = if (halfTray) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
     )
 }

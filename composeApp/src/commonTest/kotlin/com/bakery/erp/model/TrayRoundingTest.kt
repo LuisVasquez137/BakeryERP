@@ -9,6 +9,14 @@ import kotlin.test.assertTrue
 class TrayRoundingTest {
 
     @Test
+    fun `corregir una bandeja no deja el pan en cero ni quita mas de lo de la tienda`() {
+        assertTrue(TrayAdjustment(units = 5, total = 80, unitsPerTray = 40, storeOwnUnits = 45).canRemoveTray)
+        assertFalse(TrayAdjustment(units = 5, total = 40, unitsPerTray = 40, storeOwnUnits = 40).canRemoveTray)
+        assertFalse(TrayAdjustment(units = 5, total = 80, unitsPerTray = 40, storeOwnUnits = 39).canRemoveTray)
+        assertFalse(TrayAdjustment(units = 5, total = 80, unitsPerTray = 0, storeOwnUnits = 45).canAddTray)
+    }
+
+    @Test
     fun `28 bandejas y 5 sueltos de frances`() {
         val r = trayRoundingOf(28.0 * 60 + 5, 60)!!
         assertEquals(28, r.fullTrays)

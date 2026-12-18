@@ -85,3 +85,21 @@ fun stripCountLabel(qty: Int, unitsPerStrip: Int): String? {
         if (rest > 0) append(" + $rest")
     }
 }
+
+/**
+ * Un pan que la planta ya ajustó para cuadrar bandejas, visto en el consolidado para poder
+ * corregirlo si se equivocaron: deshacerlo o irse a una bandeja más o una menos.
+ */
+data class TrayAdjustment(
+    /** Lo que lleva sumado (+) o quitado (−) la planta. Deshacer = aplicar lo contrario. */
+    val units: Int,
+    /** Total del día entre todas las sucursales, ya ajustado. */
+    val total: Int,
+    val unitsPerTray: Int,
+    /** Lo que la tienda de la planta tiene pedido para sí, ya ajustado. */
+    val storeOwnUnits: Int
+) {
+    /** Dejar el pan en cero no es corregir una bandeja: para eso está "No hacer". */
+    val canRemoveTray: Boolean get() = unitsPerTray in 1 until total && storeOwnUnits >= unitsPerTray
+    val canAddTray: Boolean get() = unitsPerTray > 0
+}

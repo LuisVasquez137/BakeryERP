@@ -877,6 +877,15 @@ El manojo de hojas de maxan no pesa lo mismo cada vez, así que no tiene `unitWe
 - **El conteo no cambia la receta escalada**: `quantityToKnead()` sale de `plannedQuantity` (+ extra), no de `producedQuantity`. Anotar "salieron 92" es el reporte, no una orden; antes la receta se encogía a mitad del turno.
 - Encabezado de cada masa en la lista del panadero: los botones de merma (triángulo) y conteo (lápiz) son `LotHeaderActionButton` (36dp, fondo, borde, sombra) separados 12dp.
 
+### Bandejas completas también por turno + completar todas (18 dic 2026)
+
+El día cuadraba en bandejas pero el reparto mitad y mitad las volvía a partir (88% de los panes de Bombero).
+- `trayAlignedAllocationA` (`model/TrayShiftSplit.kt`, `TrayShiftSplitTest`) corre después de `defaultOrderAllocationsForShiftA` y, si cambió lo pedido, en `recomputeSplitLotLinesFromSources`. Solo mueve pan de la **tienda de la planta**; a las demás sucursales les llega lo mismo por viaje. Su "para el primer viaje" es preferencia y se mueve, salvo que lleve nota de encargo (la tienda Bombero lo llena en ~17 panes al día).
+- **Una sola bandeja en el día** → turno del primer viaje (noche), salvo que una sucursal solo pueda recibirla en el segundo o la pidiera con 0 temprano. La exclusión de turno manda. Necesidades opuestas: queda a medias y la pantalla lo avisa.
+- El reparto muestra "8 band." bajo cada turno y un aviso con los que quedaron a medias.
+- **"Completar todas las bandejas"** (`CompleteAllTraysDialog`): propone lo más cercano (`TrayProposal`), se revisa y se guarda de una vez (`adjustPlantStoreOrderForTrays` recibe un mapa). Sumar más de media bandeja no se escoge solo.
+- **Corregir si se confundieron**: antes del lote, tarjeta "N panes ajustados a bandejas" en el consolidado (`AdjustedTraysCard`: −1/+1 bandeja, Deshacer, Deshacer todo). Sale de `trayRoundingUnits`; las líneas que quedaron en cero se guardan en `trayDroppedLines` (solo en memoria). En el reparto las cantidades se editan a mano; con el lote creado, "Ajustar pedido".
+
 ## Trabajos de planta en el pedido: pirujo con ajo y miga (23 nov 2026)
 
 Lógica pura en `model/PlantTask.kt` (`PlantTaskTest`). Los dos los encarga la encargada de la planta en **su propio pedido** (`isOrderableIn`: para existencia, incluido lo transformado, solo si `sellingBranchId == producingBranchId`). La línea guarda `ProductionOrderLine.plantTask` porque el despacho la lee sin catálogo: **estas líneas no viajan en nota** (`createDispatchNotesForLot` las filtra, `adjustNoteLineForOrder` las ignora).
