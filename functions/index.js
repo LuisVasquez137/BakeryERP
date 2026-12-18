@@ -147,6 +147,9 @@ exports.avisarTrasladosSinRecibir = require("./transferReminders").avisarTraslad
 // Conteo de pan terminado que lleva 30 min sin cerrar: aviso al Supervisor. Ver countUnclosed.js.
 exports.avisarConteosSinCerrar = require("./countReminders").avisarConteosSinCerrar;
 
+// 7:30 pm: sucursales que no han mandado su pedido de pan a la planta. Ver orderMissing.js.
+exports.avisarPedidosFaltantes = require("./orderReminders").avisarPedidosFaltantes;
+
 // ── Facturación electrónica (FEL, Digifact) ──────────────────────────────────
 // Ver fel/felFunctions.js. Las credenciales de cada NIT viven en `FelCredentials`, una
 // colección que las reglas no abren a la app.

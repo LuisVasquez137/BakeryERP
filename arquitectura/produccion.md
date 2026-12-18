@@ -886,6 +886,10 @@ El día cuadraba en bandejas pero el reparto mitad y mitad las volvía a partir 
 - **"Completar todas las bandejas"** (`CompleteAllTraysDialog`): propone lo más cercano (`TrayProposal`), se revisa y se guarda de una vez (`adjustPlantStoreOrderForTrays` recibe un mapa). Sumar más de media bandeja no se escoge solo.
 - **Corregir si se confundieron**: antes del lote, tarjeta "N panes ajustados a bandejas" en el consolidado (`AdjustedTraysCard`: −1/+1 bandeja, Deshacer, Deshacer todo). Sale de `trayRoundingUnits`; las líneas que quedaron en cero se guardan en `trayDroppedLines` (solo en memoria). En el reparto las cantidades se editan a mano; con el lote creado, "Ajustar pedido".
 
+### Recordatorio de pedidos que faltan (18 dic 2026)
+
+`functions/orderReminders.js` (`avisarPedidosFaltantes`, lun–sáb 7:30 pm Guatemala; lógica en `orderMissing.js` con pruebas) manda **un solo aviso** a las sucursales que no han pedido y a la planta. Quién debe pedir sale de los últimos 14 días (≥3 días con pedido), sin configurar nada. Solo Bombero (`PLANTS`). Desplegar: `firebase deploy --only functions:avisarPedidosFaltantes`.
+
 ## Trabajos de planta en el pedido: pirujo con ajo y miga (23 nov 2026)
 
 Lógica pura en `model/PlantTask.kt` (`PlantTaskTest`). Los dos los encarga la encargada de la planta en **su propio pedido** (`isOrderableIn`: para existencia, incluido lo transformado, solo si `sellingBranchId == producingBranchId`). La línea guarda `ProductionOrderLine.plantTask` porque el despacho la lee sin catálogo: **estas líneas no viajan en nota** (`createDispatchNotesForLot` las filtra, `adjustNoteLineForOrder` las ignora).

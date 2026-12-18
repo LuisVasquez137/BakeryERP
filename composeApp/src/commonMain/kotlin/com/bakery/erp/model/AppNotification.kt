@@ -109,6 +109,9 @@ object NotificationType {
      */
     const val RESTAURANT_DISH_NEW = "RESTAURANT_DISH_NEW"
 
+    /** Sucursales que a las 7:30 pm no han mandado su pedido de pan. Lo escribe el servidor. */
+    const val ORDER_MISSING = "ORDER_MISSING"
+
     fun label(type: String) = when (type) {
         ORDER_RECEIVED -> "Pedido recibido"
         ORDER_IN_LOT -> "Pedido tomado"
@@ -124,6 +127,7 @@ object NotificationType {
         PROMOTION_CREATED -> "Oferta nueva"
         COUNT_SHORTAGE -> "Faltante en conteo"
         RESTAURANT_DISH_NEW -> "Platillo nuevo"
+        ORDER_MISSING -> "Falta un pedido"
         else -> "Aviso"
     }
 }
