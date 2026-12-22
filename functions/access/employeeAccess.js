@@ -205,5 +205,5 @@ exports.empleadoVerificarPin = onCall(OPTS, async (request) => {
   };
 });
 
-// Para las pruebas.
-exports._internos = { motivoPinInvalido, hashPin, pinCoincide, nuevoHash, evaluarIntento, MAX_FALLOS, BLOQUEO_MS };
+// Para las pruebas y para cashPickup.js (misma autorización).
+exports._internos = { personalDeLaEmpresa, motivoPinInvalido, hashPin, pinCoincide, nuevoHash, evaluarIntento, MAX_FALLOS, BLOQUEO_MS };

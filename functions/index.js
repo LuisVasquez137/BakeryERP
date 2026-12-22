@@ -168,6 +168,11 @@ exports.empleadoFijarPin = access.empleadoFijarPin;
 exports.empleadoCambiarPin = access.empleadoCambiarPin;
 exports.empleadoVerificarPin = access.empleadoVerificarPin;
 
+// Código al teléfono del administrador que se lleva efectivo de una caja.
+const cashPickup = require("./access/cashPickup");
+exports.retiroPedirCodigo = cashPickup.retiroPedirCodigo;
+exports.retiroVerificarCodigo = cashPickup.retiroVerificarCodigo;
+
 // ── Fotos del catálogo ──────────────────────────────────────────────────────
 // Cada foto que entra a `products/` se achica sola (1024 px; WebP si es sin fondo). Ver productImages.js.
 exports.achicarFotoProducto = require("./productImages").achicarFotoProducto;

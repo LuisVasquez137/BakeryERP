@@ -53,6 +53,7 @@ Toda escritura debe usar `Map<String, Any?>` explícito.
 ### Colecciones Firestore
 
 ```
+cashPickupCodes/{uid}                      ← raíz; código de "Retiro de administración", solo lo lee ese usuario (ver pos-ventas.md)
 companies/{c}/
   products/{id}                            ← doc plano
   ingredients/{id}                         ← doc plano (sin currentStock); usage=PRODUCTION|SUPPLY

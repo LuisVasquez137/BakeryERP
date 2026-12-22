@@ -126,6 +126,8 @@ fun POSScreen(
     counterRemovalViewModel: CounterRemovalViewModel? = null,
     /** Recordatorios: encargos por entregar y traslados por recibir en esta sucursal. */
     remindersViewModel: PosRemindersViewModel? = null,
+    /** "Retiro de administración": a quién se le entrega el efectivo y su código. */
+    cashPickupViewModel: CashPickupViewModel? = null,
     /** Órdenes del restaurante para llevar (solo empresas conectadas a ComandaYa). */
     restaurantOrderViewModel: RestaurantOrderViewModel? = null,
     /** Abre el traslado para recibirlo. */
@@ -666,7 +668,7 @@ fun POSScreen(
                                         leadingIcon = { Icon(Icons.Default.Receipt, null) }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Entregar efectivo al dueño") },
+                                        text = { Text(CASH_PICKUP_LABEL) },
                                         onClick = { overflowOpen = false; showPickup = true },
                                         leadingIcon = { Icon(Icons.Default.Payments, null) }
                                     )
@@ -1507,7 +1509,7 @@ fun POSScreen(
         }
     }
 
-    if (showPickup) {
+    if (showPickup && cashPickupViewModel != null) {
         state.session?.let { sess ->
             user?.let { u ->
                 CashPickupDialog(
@@ -1520,7 +1522,8 @@ fun POSScreen(
                         // El efectivo esperado bajó: igual que al anotar un ingreso.
                         viewModel.load(companyId, sessionId)
                     },
-                    viewModel = cashSessionViewModel
+                    viewModel = cashSessionViewModel,
+                    pickupViewModel = cashPickupViewModel
                 )
             }
         }

@@ -1454,6 +1454,7 @@ fun AppNavigation(
                     counterRemovalViewModel = vms.counterRemoval,
                     remindersViewModel = vms.posReminders,
                     restaurantOrderViewModel = vms.restaurantOrder,
+                    cashPickupViewModel = vms.cashPickup,
                     onOpenTransfer = { id -> navController.navigate(Screen.StockTransferDetail.route(id)) }
                 )
             }
@@ -3151,6 +3152,13 @@ fun AppNavigation(
         }
         if (welcome == null && !state.needsOperator && greetUser != null) {
             com.bakery.erp.presentation.home.BirthdayGreetingOverlays(vms.birthdayGreeting)
+        }
+
+        // Código para retirar efectivo de una caja: a los administradores, estén donde estén en la app.
+        LaunchedEffect(deviceAccount?.id, deviceAccount?.role) { vms.cashPickup.listenForCodes(deviceAccount) }
+        val pickupCode by vms.cashPickup.incoming.collectAsState()
+        pickupCode?.let {
+            com.bakery.erp.presentation.pos.CashPickupCodeDialog(it, onDismiss = vms.cashPickup::dismissIncoming)
         }
 
         if (showSplash) {

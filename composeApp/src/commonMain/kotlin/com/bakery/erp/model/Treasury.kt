@@ -221,8 +221,8 @@ data class PendingPickup(
 data class DrawerGeneralCash(val session: CashSession, val movement: CashMovement, val amount: Double)
 
 /**
- * Movimientos de la gaveta que van a la caja general o vienen de ella: "Entregar efectivo al
- * dueño" (WITHDRAWAL sin otro origen) e "Ingreso de caja general" (FUND_ADDITION). Los retiros
+ * Movimientos de la gaveta que van a la caja general o vienen de ella: "Retiro de
+ * administración" (WITHDRAWAL sin otro origen) e "Ingreso de caja general" (FUND_ADDITION). Los retiros
  * con origen —adelanto, devolución de anticipo, cuadre sorpresa, traslado, depósito al banco—
  * tienen su propio camino, y las correcciones ya van dentro del neto del original.
  */

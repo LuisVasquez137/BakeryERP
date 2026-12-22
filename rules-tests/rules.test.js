@@ -342,6 +342,29 @@ describe('colaboradores', () => {
     await assertFails(setDoc(doc(as('ownerA'), 'employeePins/orgA__e1'), { hash: 'z' }));
   });
 
+  test('código de retiro: solo lo lee el administrador al que se le mandó, y nadie lo escribe', async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'cashPickupCodes/ownerA'), { companyId: 'orgA', code: '048213', vigente: true }));
+    await assertSucceeds(getDoc(doc(as('ownerA'), 'cashPickupCodes/ownerA')));
+    for (const otro of ['cajeraA', 'encargadaA', 'adminA', 'ownerB']) {
+      await assertFails(getDoc(doc(as(otro), 'cashPickupCodes/ownerA')));
+    }
+    await assertFails(getDocs(collection(as('ownerA'), 'cashPickupCodes')));
+    await assertFails(setDoc(doc(as('ownerA'), 'cashPickupCodes/ownerA'), { code: '111111' }));
+    // Sin código todavía: escucharlo no debe fallar.
+    await assertSucceeds(getDoc(doc(as('adminA'), 'cashPickupCodes/adminA')));
+  });
+
+  test('un aparato se registra solo a nombre de quien tiene la sesión', async () => {
+    const tok = (u) => doc(as(u), 'companies/orgA/deviceTokens/t1');
+    await assertSucceeds(setDoc(tok('ownerA'), { token: 't1', userId: 'ownerA', platform: 'android' }));
+    await assertFails(setDoc(doc(as('cajeraA'), 'companies/orgA/deviceTokens/t2'), { token: 't2', userId: 'ownerA', platform: 'android' }));
+    await assertFails(updateDoc(tok('cajeraA'), { token: 'otro' }));
+    // El mismo aparato cambia de cuenta, y al salir se borra.
+    await assertSucceeds(setDoc(tok('cajeraA'), { token: 't1', userId: 'cajeraA', platform: 'android' }));
+    await assertSucceeds(deleteDoc(tok('cajeraA')));
+  });
+
   test('cuenta de equipo: la marca el OWNER, nadie se la pone o quita solo ni nace con ella', async () => {
     await assertSucceeds(updateDoc(doc(as('ownerA'), 'users/cajeraA'), { isDeviceAccount: true }));
     await assertFails(updateDoc(doc(as('encargadaA'), 'users/encargadaA'), { isDeviceAccount: true }));

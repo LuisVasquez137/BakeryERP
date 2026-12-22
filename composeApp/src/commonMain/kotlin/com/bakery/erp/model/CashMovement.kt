@@ -51,7 +51,9 @@ data class CashMovement(
      */
     val sourceDepositId: String = "",
     /** Depósito al banco ([BankDeposit]) que sacó este efectivo de la gaveta. */
-    val sourceBankDepositId: String = ""
+    val sourceBankDepositId: String = "",
+    /** Administrador que se llevó el efectivo, confirmado con su código (ver `CashPickup.kt`). */
+    val receivedByUserId: String = ""
 )
 
 object CashMovementType {

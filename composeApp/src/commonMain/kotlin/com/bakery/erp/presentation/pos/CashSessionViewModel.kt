@@ -593,7 +593,9 @@ class CashSessionViewModel(
     }
 
     fun addMovement(
-        companyId: String, sessionId: String, type: String, amount: Double, reason: String, currentUser: User
+        companyId: String, sessionId: String, type: String, amount: Double, reason: String, currentUser: User,
+        /** Solo en el retiro de administración: quién se lo llevó. */
+        receivedByUserId: String = ""
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
@@ -607,7 +609,8 @@ class CashSessionViewModel(
                         reason = reason.trim(),
                         createdByUserId = currentUser.id,
                         createdByUserName = currentUser.displayName,
-                        createdByEmployeeId = currentUser.operatorEmployeeId
+                        createdByEmployeeId = currentUser.operatorEmployeeId,
+                        receivedByUserId = receivedByUserId
                     )
                 )
                 sessionRepository.listMovements(companyId, sessionId)

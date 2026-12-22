@@ -156,6 +156,7 @@ val appModule = module {
     single<EmployeeRepository> { FirebaseEmployeeRepository(get()) }
     single<com.bakery.erp.domain.HomeShortcutRepository> { com.bakery.erp.data.FirebaseHomeShortcutRepository(get()) }
     single<com.bakery.erp.domain.EmployeeAccessRepository> { com.bakery.erp.data.FirebaseEmployeeAccessRepository() }
+    single<com.bakery.erp.domain.CashPickupRepository> { com.bakery.erp.data.FirebaseCashPickupRepository(get()) }
     single<AttendanceRepository> { FirebaseAttendanceRepository(get()) }
     single<com.bakery.erp.domain.BirthdayGreetingRepository> { com.bakery.erp.data.FirebaseBirthdayGreetingRepository(get()) }
     single<PayrollRepository> { FirebasePayrollRepository(get()) }
@@ -239,6 +240,7 @@ val appModule = module {
     single { FixedAssetViewModel(get(), get(), get()) }
     single { POSViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single<com.bakery.erp.domain.CashAuditRepository> { com.bakery.erp.data.FirebaseCashAuditRepository(get()) }
+    single { com.bakery.erp.presentation.pos.CashPickupViewModel(get(), get()) }
     single { CashSessionViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { SaleHistoryViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { com.bakery.erp.presentation.pos.CounterRemovalViewModel(get(), get(), get(), get(), get(), get()) }

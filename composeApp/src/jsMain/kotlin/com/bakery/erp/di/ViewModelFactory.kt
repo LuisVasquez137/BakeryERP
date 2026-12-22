@@ -218,6 +218,9 @@ actual fun createAppViewModels(): AppViewModels {
             bankAccountRepo,
             creditRepo
         ),
+        cashPickup = com.bakery.erp.presentation.pos.CashPickupViewModel(
+            com.bakery.erp.data.FirebaseCashPickupRepository(firestore), authRepo
+        ),
         saleHistory = SaleHistoryViewModel(saleRepo, cashSessionRepo, branchRepo, felRepo, JsReceiptPrinter(), authRepo, notificationRepo, cashAuditRepo),
         promotion = com.bakery.erp.presentation.pos.PromotionViewModel(
             promotionRepo, productRepoJs, posCategoryRepo, branchRepo, notificationRepo

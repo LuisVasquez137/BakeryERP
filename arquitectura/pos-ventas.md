@@ -174,6 +174,32 @@ contar sin autorización. Decisiones tomadas con él:
   - **No hecho**: aviso automático "lleva N horas sin boleta" (requiere función programada) y
     "visto en el estado de cuenta" por parte del dueño.
 
+### "Retiro de administración" con código (21 dic 2026, sin desplegar ni probar en dispositivo)
+
+Antes "Entregar efectivo al dueño", con el nombre de quien se lo llevó escrito a mano: cualquiera
+podía sacar dinero a nombre del dueño. Ahora son tres pasos (`CashPickupDialog`): escoger al
+administrador → el código de 6 números que le llega a SU teléfono → cuánto.
+
+- **Administradores** = cuentas OWNER/ADMIN activas que no son de equipo (`cashPickupAdmins`), no
+  colaboradores. Si quien está en la caja con su propia cuenta es quien se lo lleva, no hay código.
+- **El código no va por la campana**: `notifications` la lee toda la empresa, también la tablet.
+  Vive en `cashPickupCodes/{uid}` (raíz; solo lo lee esa cuenta, solo lo escribe el servidor) y
+  `functions/access/cashPickup.js` manda el push directo a los aparatos de esa persona. La tablet
+  nunca recibe el código, solo `solicitudId`.
+- **Respaldo del push**: la app del administrador escucha su documento (`listenForCodes`) y le
+  muestra el código en pantalla. Hace falta: en Android el push no suena con la app abierta, y
+  iPhone y web no lo reciben.
+- Vence en 10 min, un solo uso, 5 fallos lo queman, 30 s entre un código y otro. Pedir otro deja
+  sin valor el anterior.
+- `deviceTokens`: por regla, un aparato se registra solo a nombre de su propia sesión; si no, una
+  tablet podría apuntarse como teléfono del dueño. **El código le llega a TODO aparato con la
+  cuenta del administrador abierta**: no dejarla abierta en una tablet de sucursal.
+- Necesita internet (el resto de la caja no).
+- El movimiento guarda `receivedByUserId`. La tesorería no cambió: anotado por la cajera queda "en
+  camino" hasta Recibí, porque el código dice quién se lo llevó, no cuánto contó.
+- El control vive en la app: las reglas no exigen el código para escribir un `WITHDRAWAL`.
+- Qué aparatos tiene cada administrador: `functions/tools/inspect-admin-devices.js` (solo lectura).
+
 ### POS: carrito a la derecha en tablet horizontal
 
 - `POSScreen` pasa a dos columnas (catálogo | `CartPanel`) con **ancho ≥ 840dp y en

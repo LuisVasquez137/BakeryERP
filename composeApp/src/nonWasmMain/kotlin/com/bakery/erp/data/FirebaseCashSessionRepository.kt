@@ -526,7 +526,8 @@ class FirebaseCashSessionRepository(
         "sourceMovementId" to sourceMovementId,
         "sourceCreditMovementId" to sourceCreditMovementId,
         "sourceDepositId" to sourceDepositId,
-        "sourceBankDepositId" to sourceBankDepositId
+        "sourceBankDepositId" to sourceBankDepositId,
+        "receivedByUserId" to receivedByUserId
     )
 
     private fun DocumentSnapshot.toMovement() = CashMovement(
@@ -546,7 +547,8 @@ class FirebaseCashSessionRepository(
         sourceMovementId = get<String?>("sourceMovementId") ?: "",
         sourceCreditMovementId = get<String?>("sourceCreditMovementId") ?: "",
         sourceDepositId = runCatching { get<String?>("sourceDepositId") }.getOrNull() ?: "",
-        sourceBankDepositId = runCatching { get<String?>("sourceBankDepositId") }.getOrNull() ?: ""
+        sourceBankDepositId = runCatching { get<String?>("sourceBankDepositId") }.getOrNull() ?: "",
+        receivedByUserId = runCatching { get<String?>("receivedByUserId") }.getOrNull() ?: ""
     )
 
     private fun DocumentSnapshot.readMillis(field: String): Long =

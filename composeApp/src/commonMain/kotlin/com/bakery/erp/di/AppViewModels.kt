@@ -75,6 +75,8 @@ data class AppViewModels(
     val finishedStock: FinishedStockViewModel,
     val pos: POSViewModel,
     val cashSession: CashSessionViewModel,
+    /** Código al teléfono del administrador que se lleva efectivo de una caja. */
+    val cashPickup: com.bakery.erp.presentation.pos.CashPickupViewModel,
     val saleHistory: SaleHistoryViewModel,
     /** Sacar del mostrador sin venta: merma, accidente, regalo. */
     val counterRemoval: com.bakery.erp.presentation.pos.CounterRemovalViewModel,

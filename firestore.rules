@@ -221,7 +221,11 @@ service cloud.firestore {
         && (collection != 'promotions' || promotionWriteOk(companyId))
         // Salario mínimo y aguinaldo/Bono 14 acordados: el mismo corte que el salario de la ficha.
         && (collection != 'payrollSettings' || hasPermission('VIEW_EMPLOYEE_SALARY'))
-        && (collection != 'breadAudits' || hasPermission('VIEW_COUNT_SHORTAGES'));
+        && (collection != 'breadAudits' || hasPermission('VIEW_COUNT_SHORTAGES'))
+        // Un aparato se registra solo a nombre de quien tiene la sesión: si no, una tablet podría
+        // apuntarse como teléfono del administrador y recibir su código de retiro.
+        && (collection != 'deviceTokens' || request.method == 'delete'
+            || request.resource.data.userId == uid());
     }
 
     // Auditoría del pan (nov 2026, model/BreadAudit.kt): dice quién estaba en cada paso y qué
@@ -384,6 +388,13 @@ service cloud.firestore {
     // Hash del PIN: solo el Admin SDK. Ni el dueño lo lee desde la app.
     match /employeePins/{id} {
       allow read, write: if false;
+    }
+
+    // Código para retirar efectivo de una caja (functions/access/cashPickup.js). Lo ve solo el
+    // administrador al que se le mandó: ni la tablet que lo pidió ni otro administrador.
+    match /cashPickupCodes/{userId} {
+      allow get: if isAuth() && uid() == userId;
+      allow list, write: if false;
     }
 
     // Revendedor recién registrado: completa su ficha y escoge sucursal antes

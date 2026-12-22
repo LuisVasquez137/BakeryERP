@@ -489,7 +489,7 @@ saldo solo. Lo que no se sabe a qué cuenta va como "Por resolver" (`TreasuryGap
 | Tarjeta del turno (`totalCardSales`) | + cuenta de la terminal, − comisión del día | al cerrar (caja abierta: ya) |
 | Transferencias del turno | + la cuenta que la cajera eligió (`Sale.transferAccountId`); lo que ningún cobro asigna → la única cuenta "recibe transferencias", o por resolver si hay 2+ | al cerrar |
 | "Anotar ingreso → De caja general" (`FUND_ADDITION`, neto de correcciones) | − Caja general (`DRAWER_FUND`) | al anotarlo |
-| "Entregar efectivo al dueño" a medio turno (`WITHDRAWAL` sin otro origen, ver `movesGeneralCash`) | dueño: + Caja general; otra persona: "En camino" → Recibí (id `retiro_{movimiento}`) | al anotarlo |
+| "Retiro de administración" a medio turno (`WITHDRAWAL` sin otro origen, ver `movesGeneralCash`) | dueño: + Caja general; otra persona: "En camino" → Recibí (id `retiro_{movimiento}`) | al anotarlo |
 | Boleta del banco por turno (`posSettlement`) | − comisión (`POS_COMMISSION`), − IVA de la comisión 12 % (`POS_COMMISSION_VAT`, es costo: pequeño contribuyente no lo recupera), − retención % de ventas (`POS_TAX_RETENTION`, impuesto adelantado, no gasto) | al cerrar |
 | Renta de terminal | − cuenta de la terminal, una vez al mes | inicio de mes |
 | Compra pagada al registrarla (`Purchase.paidFromAccountId`) | − esa cuenta (paidAmount − abonos) | fecha de la compra |
