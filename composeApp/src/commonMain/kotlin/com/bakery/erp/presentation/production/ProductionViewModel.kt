@@ -130,6 +130,11 @@ import com.bakery.erp.model.batchUsage
 import com.bakery.erp.model.recipePiecesFor
 import com.bakery.erp.model.isBatch
 import com.bakery.erp.model.KneadPart
+import com.bakery.erp.model.PotPlan
+import com.bakery.erp.model.isPotSection
+import com.bakery.erp.model.mixesRecadoIntoMasa
+import com.bakery.erp.model.potPlanFor
+import com.bakery.erp.model.splitIntoPots
 import com.bakery.erp.model.SpongeUse
 import com.bakery.erp.model.allSpongeUses
 import com.bakery.erp.model.contributionGrams
@@ -2679,7 +2684,8 @@ class ProductionViewModel(
     private fun buildBatchRecipeView(
         recipe: Recipe,
         lines: List<ProductionLotLine>,
-        part: KneadPart? = null
+        part: KneadPart? = null,
+        sectionBatches: Map<String, Double> = emptyMap()
     ): ScaledRecipeView? {
         val spec = recipe.batchSpec ?: return null
         val share = part?.share ?: 1.0
@@ -2695,7 +2701,9 @@ class ProductionViewModel(
         val spongeLeft = spongeUses.contributionGrams(::spongePreparationOf).toMutableMap()
         val rows = recipe.allComponents.sortedBy { it.order }.map { c ->
             val unitWeight = c.pieceWeightGrams(_uiState.value.ingredientsById[c.ingredientId]?.countingWeightGrams ?: 0.0)
-            val scaledQty = c.inputQuantity * batches
+            // Paches: la masa y el recado pueden estar viendo ollas distintas.
+            val rowBatches = sectionBatches[c.section.trim()] ?: batches
+            val scaledQty = c.inputQuantity * rowBatches
             val recipeGrams = if (c.isProduct || c.eggPart.isNotEmpty()) null
                 else toGramsOrNull(scaledQty, c.ingredientUnit, unitWeight)
             val fromSponge = if (recipeGrams == null) 0.0
@@ -2713,7 +2721,7 @@ class ProductionViewModel(
                 gramsFromSponge = fromSponge,
                 finalGrams = 0.0,
                 isBase = false,
-                displayQuantity = if (finalQty == null || fromSponge <= 0.0) c.scaledBatchText(batches)
+                displayQuantity = if (finalQty == null || fromSponge <= 0.0) c.scaledBatchText(rowBatches)
                     else "${c.batchQuantityText(finalQty)} $unit",
                 section = c.section.trim(),
                 spongeNote = if (finalQty == null || fromSponge <= 0.0) ""
@@ -2854,6 +2862,54 @@ class ProductionViewModel(
         }
         return kneadPartsForGroup(lines, extraDoughGrams, recipeId)
             .takeIf { it.isNotEmpty() }?.let(::flourPartsLabel)
+    }
+
+    // ── Paches por ollas (`model/PotParts.kt`) ───────────────────────────────
+
+    /** Recetas que hay que hacer de esta masa (46.0), con cada tamaño en lo que rinde. */
+    fun batchFactorForGroup(lines: List<ProductionLotLine>, recipeId: String): Double {
+        val recipe = _uiState.value.recipesById[recipeId] ?: return 0.0
+        val spec = recipe.batchSpec ?: return 0.0
+        return spec.factorFor(lines.sumOf { recipe.recipePiecesFor(it.productId, effectiveQuantity(it)) })
+    }
+
+    /** Partes de la receta que se dividen en ollas (Masa, Recado). Vacío = esta masa no aplica. */
+    fun potSectionsForGroup(recipeId: String): List<String> {
+        val recipe = _uiState.value.recipesById[recipeId] ?: return emptyList()
+        if (recipe.batchSpec?.proportional != true || recipe.kneadInParts) return emptyList()
+        return recipe.allComponents.sortedBy { it.order }.map { it.section.trim() }.distinct().filter(::isPotSection)
+    }
+
+    /** Ollas hechas y totales de la masa, para la tarjeta. null = no se dividió ni se ha marcado nada. */
+    fun potProgressForGroup(lines: List<ProductionLotLine>, recipeId: String): Pair<Int, Int>? {
+        val sections = potSectionsForGroup(recipeId)
+        val plans = sections.map { lines.potPlanFor(it) }
+        if (plans.all { it.size <= 0.0 && it.done.isEmpty() }) return null
+        val total = batchFactorForGroup(lines, recipeId)
+        val pots = plans.map { splitIntoPots(total, it.size).size }
+        return plans.indices.sumOf { i -> plans[i].done.count { it < pots[i] } } to pots.sum()
+    }
+
+    /** Paches tradicionales que rinde una receta, para decir "alcanza para 120". */
+    fun batchYieldOf(recipeId: String): Double = _uiState.value.recipesById[recipeId]?.batchSpec?.fullYield ?: 0.0
+
+    fun mixesRecadoIntoMasa(recipeId: String): Boolean =
+        _uiState.value.recipesById[recipeId]?.mixesRecadoIntoMasa() == true
+
+    /** Guarda las ollas de una parte. Solo guía: no toca cantidades ni descuenta nada. */
+    fun setPotPlan(companyId: String, lotId: String, lines: List<ProductionLotLine>, recipeId: String, plan: PotPlan) {
+        if (lines.isEmpty()) return
+        val ids = lines.map { it.id }
+        // De lo que hay AHORA en el estado: dos toques seguidos no se pisan.
+        val current = _uiState.value.editableLotLines.filter { it.id in ids }
+        val plans = potSectionsForGroup(recipeId).map { if (it == plan.section) plan else current.potPlanFor(it) }
+        _uiState.update { s ->
+            s.copy(editableLotLines = s.editableLotLines.map { if (it.id in ids) it.copy(potPlans = plans) else it })
+        }
+        viewModelScope.launch {
+            runCatching { productionRepository.updatePotPlans(companyId, lotId, ids, plans) }
+                .onFailure { err -> _uiState.update { it.copy(error = err.message) } }
+        }
     }
 
     /** Cómo se llama una parte: "Quintal", "Receta"; "Amasada" en recetas por peso. */
@@ -3025,13 +3081,15 @@ class ProductionViewModel(
         fallbackRecipeId: String = "",
         fallbackRecipeName: String = "",
         /** Una sola amasada de las de [kneadPartsForGroup]. null = la masa completa. */
-        part: KneadPart? = null
+        part: KneadPart? = null,
+        /** Recetas que se ven de cada parte ([potSectionsForGroup]). Lo que no esté va completo. */
+        sectionBatches: Map<String, Double> = emptyMap()
     ): ScaledRecipeView? {
         val first = lines.firstOrNull()
         val recipeId = first?.recipeId ?: fallbackRecipeId
         if (recipeId.isEmpty()) return null
         val recipe = _uiState.value.recipesById[recipeId] ?: return null
-        if (recipe.isBatch) return buildBatchRecipeView(recipe, lines, part)
+        if (recipe.isBatch) return buildBatchRecipeView(recipe, lines, part, sectionBatches)
         val share = part?.share ?: 1.0
         val totalDoughGrams = (lines.sumOf { doughGramsOf(it) } + extraDoughGrams) * share
         if (totalDoughGrams <= 0.0) return null

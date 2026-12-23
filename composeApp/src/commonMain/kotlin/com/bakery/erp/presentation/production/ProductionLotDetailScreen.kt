@@ -64,6 +64,10 @@ import com.bakery.erp.model.ProductionLotStatus
 import com.bakery.erp.model.ProductionOrder
 import com.bakery.erp.model.PrintMasaGroup
 import com.bakery.erp.model.KneadPart
+import com.bakery.erp.model.isRecadoSection
+import com.bakery.erp.model.potPlanFor
+import com.bakery.erp.model.potSizeFor
+import com.bakery.erp.model.splitIntoPots
 import com.bakery.erp.model.spongeUsesOf
 import com.bakery.erp.model.PrintProductLine
 import com.bakery.erp.model.ProductionOrderLine
@@ -417,6 +421,21 @@ fun ProductionLotDetailScreen(
         kneadParts.getOrNull(pickedPart ?: -1)
             ?: kneadParts.firstOrNull { it.index !in kneadDone }
             ?: kneadParts.lastOrNull()
+    // Paches: masa y recado se dividen en ollas por separado. Por parte, la olla elegida a mano
+    // (-1 = "Ver total"); sin elegir, la primera que falta.
+    val potTotal = selectedGroup?.let { viewModel.batchFactorForGroup(it.items, it.key) } ?: 0.0
+    val potSections = selectedGroup?.takeIf {
+        selectedBatterId == null && recipeScope == RecipeScope.ALL && it.items.isNotEmpty() && potTotal > 0.0
+    }?.let { viewModel.potSectionsForGroup(it.key) }.orEmpty()
+    var pickedPots by remember(selectedGroupKey) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    fun potPlanOf(section: String) = selectedGroup?.items.orEmpty().potPlanFor(section)
+    fun currentPotOf(section: String): KneadPart? {
+        val plan = potPlanOf(section)
+        val pots = splitIntoPots(potTotal, plan.size)
+        val picked = pickedPots[section]
+        if (picked == -1) return null
+        return pots.getOrNull(picked ?: -1) ?: pots.firstOrNull { it.index !in plan.done } ?: pots.lastOrNull()
+    }
     val scaledView = selectedGroup?.takeIf { selectedBatterId == null }?.let {
         if (recipeScope == RecipeScope.EXTRA && hasExtraToMake) {
             viewModel.buildExtraOnlyRecipeForGroup(
@@ -438,7 +457,8 @@ fun ProductionLotDetailScreen(
                 extraDoughGrams = viewModel.extraDoughGramsForRecipe(lines, it.key),
                 fallbackRecipeId = it.key,
                 fallbackRecipeName = it.title,
-                part = currentPart
+                part = currentPart,
+                sectionBatches = potSections.associateWith { s -> currentPotOf(s)?.size ?: potTotal }
             )
         }
     }
@@ -510,6 +530,44 @@ fun ProductionLotDetailScreen(
                 onRemove = { viewModel.removeSpongeFromGroup(companyId, lotId, group.items, currentPart) }
             )
         }
+    }
+
+    /** "¿En cuántas ollas?" dentro de la tarjeta de la masa o del recado del pache. */
+    @Composable
+    fun PotControls(section: String) {
+        val group = selectedGroup ?: return
+        val lotId = lot?.id ?: return
+        if (section !in potSections) return
+        val plan = potPlanOf(section)
+        val current = currentPotOf(section)
+        val recadoShare = if (current != null && current.count > 1 && !isRecadoSection(section) &&
+            viewModel.mixesRecadoIntoMasa(group.key)
+        ) current.share else null
+        PotPartsBar(
+            sectionName = section,
+            total = potTotal,
+            pots = splitIntoPots(potTotal, plan.size),
+            done = plan.done,
+            current = current,
+            yieldPerBatch = viewModel.batchYieldOf(group.key),
+            recadoShare = recadoShare,
+            canEdit = canManage && canEditSponge,
+            onCount = { count ->
+                pickedPots = pickedPots - section
+                viewModel.setPotPlan(
+                    companyId, lotId, group.items, group.key, plan.copy(size = potSizeFor(potTotal, count))
+                )
+            },
+            onSelect = { pickedPots = pickedPots + (section to (it?.index ?: -1)) },
+            onDone = { pot, done ->
+                viewModel.setPotPlan(
+                    companyId, lotId, group.items, group.key,
+                    plan.copy(done = if (done) plan.done + pot.index else plan.done - pot.index)
+                )
+                // Hecha: a la siguiente que falte. Deshecha: se queda en ésa.
+                pickedPots = if (done) pickedPots - section else pickedPots + (section to pot.index)
+            }
+        )
     }
 
     // Pedido tardío pendiente de confirmación (cuando lote está IN_PROGRESS).
@@ -825,7 +883,7 @@ fun ProductionLotDetailScreen(
                             ).takeIf { it.isNotEmpty() && group.items.isNotEmpty() }?.let { parts ->
                                 val done = group.items.first().kneadPartsDone
                                 parts.count { it.index in done } to parts.size
-                            },
+                            } ?: viewModel.potProgressForGroup(group.items, group.key),
                             spongeGrams = viewModel.spongeGramsOfGroup(group.items),
                             extraDoughGrams = viewModel.extraDoughGramsForRecipe(lines, group.key),
                             extraDoughContributions = viewModel.extraDoughContributionsForRecipe(lines, group.key),
@@ -964,6 +1022,7 @@ fun ProductionLotDetailScreen(
                                 view = scaledView,
                                 modifier = Modifier.fillMaxSize(),
                                 onClose = { selectedGroupKey = null },
+                                sectionExtra = { PotControls(it) },
                                 headerExtra = { RecipeHeaderExtra() }
                             )
                             scaledIssue != null -> RecipeIssuePanel(
@@ -988,6 +1047,7 @@ fun ProductionLotDetailScreen(
                             scaledView != null -> ScaledRecipePanel(
                                 view = scaledView,
                                 onClose = { selectedGroupKey = null },
+                                sectionExtra = { PotControls(it) },
                                 headerExtra = { RecipeHeaderExtra() }
                             )
                             scaledIssue != null -> RecipeIssuePanel(

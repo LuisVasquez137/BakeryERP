@@ -5,6 +5,7 @@ import com.bakery.erp.domain.report.ProductionSummary
 import com.bakery.erp.model.OrderPattern
 import com.bakery.erp.model.ProductionLot
 import com.bakery.erp.model.ProductionLotLine
+import com.bakery.erp.model.PotPlan
 import com.bakery.erp.model.ProductionOrder
 import com.bakery.erp.model.ProductionOrderLine
 import com.bakery.erp.model.ProductionShift
@@ -309,6 +310,9 @@ interface ProductionRepository {
 
     /** Solo las amasadas marcadas: parcial, para no pisar conteo ni esponja de otra tablet. */
     suspend fun updateKneadPartsDone(companyId: String, lotId: String, lineId: String, done: List<Int>)
+
+    /** Ollas de los paches (tamaño y cuáles van hechas), en todas las líneas de la masa. Parcial. */
+    suspend fun updatePotPlans(companyId: String, lotId: String, lineIds: List<String>, plans: List<PotPlan>)
     /** Elimina una línea del lote. Falla si el lote no está OPEN. */
     suspend fun deleteLotLine(companyId: String, lotId: String, lineId: String)
     suspend fun completeLot(

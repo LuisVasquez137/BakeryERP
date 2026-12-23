@@ -101,7 +101,7 @@ internal fun KneadPartsBar(
 }
 
 @Composable
-private fun PartChip(text: String, selected: Boolean, done: Boolean, onClick: () -> Unit) {
+internal fun PartChip(text: String, selected: Boolean, done: Boolean, onClick: () -> Unit) {
     val ink = when {
         selected -> Color.White
         done -> BrandColors.Success

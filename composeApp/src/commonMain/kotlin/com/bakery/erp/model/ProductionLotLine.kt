@@ -77,6 +77,8 @@ data class ProductionLotLine(
     val spongeUses: List<SpongeUse> = emptyList(),
     /** Amasadas (0-based) que el panadero ya marcó como hechas. Solo guía, no descuenta nada. */
     val kneadPartsDone: List<Int> = emptyList(),
+    /** Paches: en cuántas ollas va la masa y el recado (`model/PotParts.kt`). Vacío = sin dividir. */
+    val potPlans: List<PotPlan> = emptyList(),
     // Snapshot de los adornos del producto al crear la línea, con el batch elegido.
     val decorationsSnapshot: List<ProductionLotDecoration> = emptyList(),
     /**

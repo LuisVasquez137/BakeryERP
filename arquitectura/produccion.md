@@ -829,6 +829,22 @@ sábado anterior y puede cambiar hasta el martes (jueves) y hasta el jueves (sá
 - **Notas de clientes salían como Bombero (17 nov 2026).** Los pedidos `pache_c_…` del 14 nov no tenían `customerId`/`customerName` en el documento (guardados con una versión anterior y reescritos al cambiar de estado por `updateOrderStatus`, que hacía `set()` del pedido completo y borra lo que el teléfono no conoce). Sin cliente, la nota iba a la planta: nombre "Bombero" y, como `isSelfDispatch`, el diálogo de "cuánto queda en planta" en vez de solo marcar. Arreglo: `updateOrderStatus` es escritura parcial (`status`, `updatedAt`); `toOrder` saca el cliente del id (`customerIdFromPacheriaOrderId`) si falta el campo; `createDispatchNotesForLot` lee el nombre de la ficha del cliente si viene vacío; la pantalla de pacheras hace lo mismo con `customers`. Teléfonos con APK viejo (Pacajá seguía guardando pedidos sin esos campos) hay que actualizarlos.
 - **Receta por partes en tarjetas (17 nov 2026)**: `ScaledRecipePanel` pinta una tarjeta por parte (franja azul con número, nombre en mayúsculas y cuántos ingredientes), agrupada por nombre de parte; sin partes, la tabla de siempre.
 
+#### Paches por ollas (22 dic 2026, sin probar en dispositivo)
+46 recetas de arroz no caben en una olla, y el recado se hace aparte. Dentro de la tarjeta de cada
+parte de la receta (Masa, Recado) la pachera elige "¿En cuántas ollas?" (`PotPartsBar.kt`) y ve la
+receta de UNA; marca "Ya hice" y salta a la siguiente. Lógica pura en `model/PotParts.kt`
+(`PotPartsTest`).
+- **Se guarda el tamaño, no cuántas** (`PotPlan.size`, recetas por olla, cerradas si se puede: 46 en 6 →
+  8,8,8,8,8,6). Un encargo tarde cae al final y no cambia las ollas ya hechas. Por eso no usa
+  `splitIntoKneadParts`, que reparte el sobrante hacia atrás.
+- En `ProductionLotLine.potPlans` (arreglos paralelos `potSections/potSizes/potDone`), escritura parcial
+  `updatePotPlans`. Solo cambia cómo se lee la receta; una app vieja que guarde la línea lo borra.
+- Aplica a recetas por tanda proporcionales con partes "Masa"/"Recado". Relleno y "Para envolver"
+  siempre van sobre el total.
+- **Papa**: el recado se revuelve con la masa, así que cada olla dice qué % echarle. Se reconoce por
+  "papa" en el nombre de la receta (`mixesRecadoIntoMasa`): si la renombran, el aviso desaparece.
+  En arroz y dulce el recado va aparte (confirmado por el dueño, 23 dic).
+
 #### Color de pita (nov 2026)
 Cada pache lleva amarrada una pita cuyo color dice el sabor. `Product.pitaColor` guarda una clave de
 la lista cerrada `model/PitaColor.kt` (AZUL, AMARILLO…; vacío = sin pita) y solo se guarda en
@@ -845,7 +861,8 @@ mitad y mitad, o una X si es cruzada. Un APK anterior lee esas claves como "sin 
 producto, las borra.
 
 #### Tamales navideños (16 dic 2026)
-9 sabores nuevos (especial Q16, grande Q22), 11 por receta con `unitsPerBatch` en las tres recetas de
+9 sabores nuevos (especial Q16, grande Q22). Los grandes rinden 11 por receta y los especiales 15, igual que
+el tradicional (corregido el 22 dic; antes 11), con `unitsPerBatch` en las tres recetas de
 siempre; "Pache De Espinazo" es la "papa cerdo grande" (Q22, 11 por receta). Tradicionales Q12.
 "Paches mayoreo" va por precio: Q12→9, Q16→14, Q22→20; **si cambia un precio público hay que cambiar el
 escalón** o el cliente paga precio público. Script y respaldo: `functions/tools/create-tamales-navidenos-2026-12-16.js`.

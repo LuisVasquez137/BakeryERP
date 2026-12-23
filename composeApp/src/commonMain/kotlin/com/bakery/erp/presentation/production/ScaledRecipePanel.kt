@@ -90,6 +90,8 @@ fun ScaledRecipePanel(
      * dejan al usuario adivinando cuál se va a mover.
      */
     scrollable: Boolean = true,
+    /** Controles dentro de la tarjeta de una parte (las ollas de la masa y del recado). */
+    sectionExtra: @Composable ColumnScope.(section: String) -> Unit = {},
     headerExtra: @Composable ColumnScope.() -> Unit = {}
 ) {
     val sponge = view.sponge
@@ -220,7 +222,8 @@ fun ScaledRecipePanel(
                         number = i + 1,
                         count = rows.size,
                         quantityTitle = quantityTitle,
-                        rows = rows
+                        rows = rows,
+                        extra = { sectionExtra(name) }
                     )
                 }
             } else {
@@ -339,7 +342,8 @@ private fun RecipeSectionCard(
     number: Int,
     count: Int,
     quantityTitle: String,
-    rows: List<ScaledRecipeRow>
+    rows: List<ScaledRecipeRow>,
+    extra: @Composable ColumnScope.() -> Unit = {}
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -380,6 +384,7 @@ private fun RecipeSectionCard(
                     color = Color.White.copy(alpha = 0.85f)
                 )
             }
+            extra()
             IngredientHeader(quantityTitle)
             HorizontalDivider(color = BrandColors.DividerGray)
             rows.forEachIndexed { idx, row ->

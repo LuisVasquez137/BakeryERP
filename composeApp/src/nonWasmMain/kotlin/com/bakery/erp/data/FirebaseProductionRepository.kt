@@ -19,6 +19,7 @@ import com.bakery.erp.model.withoutOrder
 import com.bakery.erp.model.ProductionLot
 import com.bakery.erp.model.ProductionLotDecoration
 import com.bakery.erp.model.ProductionLotLine
+import com.bakery.erp.model.PotPlan
 import com.bakery.erp.model.summarizeProductionWaste
 import com.bakery.erp.model.ProductionLotStatus
 import com.bakery.erp.model.CustomerLineRef
@@ -946,6 +947,19 @@ class FirebaseProductionRepository(
         lotLinesCol(companyId, lotId).document(lineId).update(mapOf("kneadPartsDone" to done.map { it.toDouble() }))
     }
 
+    override suspend fun updatePotPlans(companyId: String, lotId: String, lineIds: List<String>, plans: List<PotPlan>) {
+        val batch = firestore.batch()
+        lineIds.forEach { batch.update(lotLinesCol(companyId, lotId).document(it), plans.toPotFields()) }
+        batch.commit()
+    }
+
+    /** Arreglos paralelos (GitLive no serializa listas de objetos). Hechas: "0,2". */
+    private fun List<PotPlan>.toPotFields(): Map<String, Any?> = mapOf(
+        "potSections" to map { it.section },
+        "potSizes" to map { it.size },
+        "potDone" to map { p -> p.done.sorted().joinToString(",") }
+    )
+
     override suspend fun deleteLotLine(companyId: String, lotId: String, lineId: String) {
         val lot = getLot(companyId, lotId) ?: return
         if (lot.status != ProductionLotStatus.OPEN) {
@@ -1316,6 +1330,9 @@ class FirebaseProductionRepository(
         "spuBatchNames" to spongeUses.map { it.batchName },
         "spuGrams" to spongeUses.map { it.grams },
         "kneadPartsDone" to kneadPartsDone.map { it.toDouble() },
+        "potSections" to potPlans.map { it.section },
+        "potSizes" to potPlans.map { it.size },
+        "potDone" to potPlans.map { p -> p.done.sorted().joinToString(",") },
         // Arreglos paralelos en vez de List<Map<String, Any?>>: GitLive no tiene
         // serializer para `Any` (ver feedback_gitlive_any_serializer) — con el
         // formato anterior decorationsSnapshot/customerSpecs siempre volvían
@@ -1419,6 +1436,17 @@ class FirebaseProductionRepository(
         }.getOrElse { emptyList() },
         kneadPartsDone = runCatching { get<List<Double>?>("kneadPartsDone") }.getOrNull()
             ?.map { it.toInt() } ?: emptyList(),
+        potPlans = runCatching {
+            val sizes = get<List<Double>?>("potSizes") ?: emptyList()
+            val done = get<List<String>?>("potDone") ?: emptyList()
+            (get<List<String>?>("potSections") ?: emptyList()).mapIndexed { i, section ->
+                PotPlan(
+                    section = section,
+                    size = sizes.getOrElse(i) { 0.0 },
+                    done = done.getOrElse(i) { "" }.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+                )
+            }
+        }.getOrElse { emptyList() },
         decorationsSnapshot = runCatching {
             val preparationIds = get<List<String>?>("decoPreparationIds") ?: emptyList()
             val preparationNames = get<List<String>?>("decoPreparationNames") ?: emptyList()
